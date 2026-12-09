@@ -175,6 +175,15 @@ def main() -> None:
             data = overrides[bn]
             overridden_list.append(bn)
         if name == b"lib/modules/5.15/modules.load":
+            # Load the crash-log writer first: its thread waits for the
+            # UFS/GPT partition to appear, then dumps the whole kmsg ring
+            # buffer, so even a boot that dies inside a later early module
+            # still leaves a complete 5.15 log in the crash partition.
+            load_lines = [l.strip() for l in data.decode().splitlines() if l.strip()]
+            if "oplus_kmsg_wb.ko" in load_lines:
+                load_lines.remove("oplus_kmsg_wb.ko")
+                load_lines.insert(0, "oplus_kmsg_wb.ko")
+                data = ("\n".join(load_lines) + "\n").encode()
             modules_load_text = data.decode()
         elif name == b"lib/modules/5.15/modules.dep":
             modules_dep_text = data.decode()

@@ -28,7 +28,7 @@
 #include <linux/wait.h>
 
 #define OPRKL_TAG		"[op_kernel_log] "
-#define RETRY_GET_DEVICE	50
+#define RETRY_GET_DEVICE	1200
 #define WAIT_GET_DEVICE_MS	100
 #define PER_LOOP_MSEC		500
 #define PANIC_FLUSH_POLL_MS	10
@@ -195,6 +195,7 @@ static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode)
 	struct block_device *bdev = NULL;
 	const char *label = NULL;
 	int retry = RETRY_GET_DEVICE;
+	int attempt = 0;
 	dev_t dev;
 
 	while (retry-- && !kthread_should_stop()) {
@@ -224,6 +225,9 @@ static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode)
 			pr_warn(OPRKL_TAG "blkdev_get_by_dev(%s) err=%ld\n",
 				label, PTR_ERR(bdev));
 		}
+		if (!(++attempt % 100))
+			pr_info(OPRKL_TAG "still waiting for crash log partition (part_name=%s attempts=%d)\n",
+				part_name ? part_name : "null", attempt);
 		msleep_interruptible(WAIT_GET_DEVICE_MS);
 	}
 	pr_err(OPRKL_TAG "failed to open crash log partition (part_name=%s)\n",
@@ -452,6 +456,9 @@ out_free:
 static int __init oplus_kmsg_wb_init(void)
 {
 	int err;
+
+	pr_info(OPRKL_TAG "init enter part_name=%s continuous=%d\n",
+		part_name ? part_name : "null", continuous);
 
 	err = atomic_notifier_chain_register(&panic_notifier_list, &oplus_panic_nb);
 	if (err)
