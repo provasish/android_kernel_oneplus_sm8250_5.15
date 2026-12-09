@@ -163,6 +163,54 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         "allocated_phandles": {},
     }
 
+    # --- R00: Migrate /soc/rsc@18200000 (apps_rsc) to 5.15 drv@2 layout ---
+    # Must run BEFORE R01 so gcc/dispcc/gpucc can resolve rpmhcc phandle.
+    syms = root.get("/__symbols__")
+    apps_rsc = root.get("/soc/rsc@18200000")
+    rpmhcc_ph = None
+    if apps_rsc:
+        apps_rsc.props["qcom,drv-count"] = "<0x03>"
+        drv2 = apps_rsc.children.get("drv@2")
+        if drv2 is None:
+            drv2 = DTNode("drv@2")
+            apps_rsc.children["drv@2"] = drv2
+        drv2.props["qcom,drv-id"] = "<0x02>"
+        drv2.props["qcom,tcs-offset"] = "<0xd00>"
+
+        # Move qcom,rpmhclk -> drv@2/clock-controller
+        old_clk = apps_rsc.children.pop("qcom,rpmhclk", None)
+        if old_clk is not None:
+            old_clk.name = "clock-controller"
+            old_clk.props["compatible"] = '"qcom,sm8250-rpmh-clk"'
+            drv2.children["clock-controller"] = old_clk
+        rpmhcc = drv2.children.get("clock-controller")
+        if rpmhcc:
+            rpmhcc.props["compatible"] = '"qcom,sm8250-rpmh-clk"'
+            if "phandle" in rpmhcc.props:
+                rpmhcc_ph = parse_u32_cells(rpmhcc.props["phandle"])[0]
+            else:
+                rpmhcc_ph = alloc.alloc("rpmhcc")
+                rpmhcc.props["phandle"] = f"<0x{rpmhcc_ph:x}>"
+
+        # Move all rpmh-regulator-* children into drv@2/
+        for cname in list(apps_rsc.children.keys()):
+            if cname.startswith("rpmh-regulator-"):
+                drv2.children[cname] = apps_rsc.children.pop(cname)
+
+        # Keep __symbols__ consistent for any DTBO references into apps_rsc
+        if syms:
+            for sk, sv in list(syms.props.items()):
+                if not sv:
+                    continue
+                if sv == '"/soc/rsc@18200000/qcom,rpmhclk"':
+                    syms.props[sk] = '"/soc/rsc@18200000/drv@2/clock-controller"'
+                elif sv.startswith('"/soc/rsc@18200000/rpmh-regulator-'):
+                    syms.props[sk] = sv.replace(
+                        '"/soc/rsc@18200000/rpmh-regulator-',
+                        '"/soc/rsc@18200000/drv@2/rpmh-regulator-',
+                        1,
+                    )
+
     # --- R01: GCC controller + usb3 pipe clock + full-tree clock ID remapping ---
     gcc = root.get("/soc/qcom,gcc@100000")
     if gcc is None:
@@ -189,17 +237,6 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         clocks_node.children["usb3-phy-wrapper-gcc-usb30-pipe-clk"] = pipe_clk
     else:
         pipe_ph = parse_u32_cells(pipe_clk.props["phandle"])[0]
-
-    # Ensure rpmhcc uses 5.15 compatible and resolve its phandle + sleep_clk phandle
-    rpmhcc = root.get("/soc/rsc@18200000/drv@2/clock-controller")
-    rpmhcc_ph = None
-    if rpmhcc:
-        rpmhcc.props["compatible"] = '"qcom,sm8250-rpmh-clk"'
-        if "phandle" in rpmhcc.props:
-            rpmhcc_ph = parse_u32_cells(rpmhcc.props["phandle"])[0]
-        else:
-            rpmhcc_ph = alloc.alloc("rpmhcc")
-            rpmhcc.props["phandle"] = f"<0x{rpmhcc_ph:x}>"
 
     sleep_clk = root.get("/soc/clocks/sleep-clk")
     sleep_ph = None
@@ -404,6 +441,26 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             noc_ph["gem_noc"], 0x02, noc_ph["config_noc"], 0x222,
         ])
         ufs.props["interconnect-names"] = r'"ufs-ddr\0cpu-ufs"'
+        ufs.props["qcom,ufs-bus-bw,name"] = '"ufshc_mem"'
+        ufs.props["qcom,ufs-bus-bw,num-cases"] = "<0x1a>"
+        ufs.props["qcom,ufs-bus-bw,num-paths"] = "<0x02>"
+        ufs.props["qcom,ufs-bus-bw,vectors-KBps"] = (
+            "<0x00 0x00 0x00 0x00 0x39a 0x00 0x3e8 0x00 0x734 0x00 0x3e8 0x00 "
+            "0xe68 0x00 0x3e8 0x00 0x1cd0 0x00 0x3e8 0x00 0x734 0x00 0x3e8 0x00 "
+            "0xe68 0x00 0x3e8 0x00 0x1cd0 0x00 0x3e8 0x00 0x39a0 0x00 0x3e8 0x00 "
+            "0x1f334 0x00 0x3e8 0x00 0x3e667 0x00 0x3e8 0x00 0x200000 0x00 0x19000 0x00 "
+            "0x400000 0x00 0x32000 0x00 0x3e667 0x00 0x3e8 0x00 0x7cccd 0x00 0x3e8 0x00 "
+            "0x400000 0x00 0x32000 0x00 0x800000 0x00 0x64000 0x00 0x247ae 0x00 0x3e8 0x00 "
+            "0x48ccd 0x00 0x3e8 0x00 0x200000 0x00 0x19000 0x00 0x400000 0x00 0x32000 0x00 "
+            "0x48ccd 0x00 0x3e8 0x00 0x9199a 0x00 0x3e8 0x00 0x400000 0x00 0x32000 0x64000 "
+            "0x800000 0x00 0x64000 0x64000 0x74a000 0x00 0x4b000 0x00>"
+        )
+
+    apps_smmu = root.get("/soc/apps-smmu@15000000")
+    if apps_smmu:
+        apps_smmu.props["interconnects"] = fmt_u32_cells([
+            noc_ph["system_noc"], 0x35, noc_ph["config_noc"], 0x210,
+        ])
 
     ssusb = root.get("/soc/ssusb@a600000")
     if ssusb:
@@ -425,7 +482,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
 
     pdc = root.get("/soc/interrupt-controller@b220000")
     if pdc and '"qcom,pdc"' not in (pdc.props.get("compatible") or ""):
-        pdc.props["compatible"] = r'"qcom,sm8250-pdc\0qcom,pdc"'
+        pdc.props["compatible"] = r'"qcom,kona-pdc\0qcom,pdc"'
 
     tlmm = root.get("/soc/pinctrl@f000000")
     if tlmm:
@@ -435,10 +492,18 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             if mux and mux.props.get("function") == '"func2"':
                 mux.props["function"] = '"gpio"'
 
-    for rsc_path in ("/soc/rsc@18200000", "/soc/rsc@af20000"):
-        rsc = root.get(rsc_path)
-        if rsc and "qcom,drv-count" not in rsc.props:
-            rsc.props["qcom,drv-count"] = "<0x03>"
+    disp_rsc = root.get("/soc/rsc@af20000")
+    if disp_rsc:
+        disp_rsc.props["qcom,drv-count"] = "<0x01>"
+        if dispcc and "phandle" in dispcc.props:
+            dispcc_ph = parse_u32_cells(dispcc.props["phandle"])[0]
+            disp_rsc.props["clocks"] = fmt_u32_cells([dispcc_ph, 0x34])
+        drv0 = disp_rsc.children.get("drv@0")
+        if drv0 is None:
+            drv0 = DTNode("drv@0")
+            disp_rsc.children["drv@0"] = drv0
+        drv0.props["qcom,drv-id"] = "<0x00>"
+        drv0.props["qcom,tcs-offset"] = "<0xd00>"
 
     # --- R09: USB QMP PHY (3-cell -> 2-cell) + DWC3 + MDSS/KGSL ---
     ssphy = root.get("/soc/ssphy@88e8000")
