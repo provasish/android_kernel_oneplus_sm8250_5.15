@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * OPLUS continuous kernel kmsg writeback + panic flush driver.
+ *
+ * Writes kmsg continuously (O_DSYNC) into an 8-slot PHOENIX2.0 ring buffer
+ * starting at 4 MiB inside a dedicated crash partition, and flushes on panic.
+ * Supports OPPO (oplusreserve5 / opporeserve5) and OnePlus (kernel_log) GPT
+ * layouts via automatic runtime detection or the part_name module parameter.
+ */
+
+#include <linux/atomic.h>
+#include <linux/blkdev.h>
+#include <linux/delay.h>
+#include <linux/fs.h>
+#include <linux/init.h>
+#include <linux/kdev_t.h>
+#include <linux/kernel.h>
+#include <linux/kmsg_dump.h>
+#include <linux/kthread.h>
+#include <linux/module.h>
+#include <linux/moduleparam.h>
+#include <linux/notifier.h>
+#include <linux/panic_notifier.h>
+#include <linux/slab.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#include <linux/uio.h>
+#include <linux/wait.h>
+
+#define OPRKL_TAG		"[op_kernel_log] "
+#define RETRY_GET_DEVICE	50
+#define WAIT_GET_DEVICE_MS	100
+#define PER_LOOP_MSEC		500
+#define PANIC_FLUSH_POLL_MS	10
+#define PANIC_FLUSH_TIMEOUT_MS	1500
+
+#define BUF_SIZE_OF_LINE	2048
+#define WB_BLOCK_SIZE		4096
+#define HEADER_BLOCK		1
+#define KERNEL_HEAD_OFFSET	(4LL * 1024 * 1024)
+#define PER_LOG_BLOCKS		512
+#define MAX_LOG_NUM		8
+#define MIN_PART_BYTES		(KERNEL_HEAD_OFFSET + \
+				 ((loff_t)(HEADER_BLOCK + MAX_LOG_NUM * PER_LOG_BLOCKS) * \
+				  WB_BLOCK_SIZE))
+
+static bool continuous = true;
+module_param(continuous, bool, 0644);
+MODULE_PARM_DESC(continuous, "Keep flushing kmsg continuously (default: true)");
+
+static char *part_name = "auto";
+module_param(part_name, charp, 0444);
+MODULE_PARM_DESC(part_name, "Target GPT partition label (default: auto = oplusreserve5/opporeserve5/kernel_log)");
+
+static const char * const auto_part_labels[] = {
+	"oplusreserve5",
+	"opporeserve5",
+	"kernel_log",
+};
+
+static const char LOG_THREAD_MAGIC[] = "PHOENIX2.0";
+
+struct kernel_log_thread_header {
+	u64 bootcount;
+	char magic[12];
+	char is_monitoring;
+	char is_needfeedback;
+	u64 last_bootcount;
+	u64 nobootcount;
+};
+
+static struct task_struct *wb_tsk;
+static struct task_struct *panic_tsk;
+static struct block_device *wb_bdev;
+static fmode_t wb_bdev_mode;
+static DECLARE_WAIT_QUEUE_HEAD(wb_wq);
+static DECLARE_WAIT_QUEUE_HEAD(flush_wq);
+static atomic_t flush_issuing = ATOMIC_INIT(0);
+static atomic_t flush_issued = ATOMIC_INIT(0);
+static atomic_t force_flush_req = ATOMIC_INIT(0);
+
+static void setup_bdev_file(struct file *filp, struct block_device *bdev)
+{
+	memset(filp, 0, sizeof(*filp));
+	filp->f_mapping = bdev->bd_inode->i_mapping;
+	filp->f_inode = bdev->bd_inode;
+	filp->f_flags = O_DSYNC | __O_SYNC | O_NOATIME;
+	filp->f_mode = FMODE_READ | FMODE_WRITE;
+}
+
+static int write_bdev_sync(struct block_device *bdev, struct file *filp,
+			   loff_t pos, const char *buf, size_t len)
+{
+	struct kvec iov;
+	struct iov_iter iter;
+	struct kiocb kiocb;
+	ssize_t ret;
+	int err;
+
+	if (!len)
+		return 0;
+
+	init_sync_kiocb(&kiocb, filp);
+	kiocb.ki_pos = pos;
+	iov.iov_base = (void *)buf;
+	iov.iov_len = len;
+	iov_iter_kvec(&iter, WRITE, &iov, 1, len);
+
+	ret = generic_write_checks(&kiocb, &iter);
+	if (ret <= 0)
+		return ret ? (int)ret : -EIO;
+
+	ret = generic_perform_write(filp, &iter, kiocb.ki_pos);
+	if (ret <= 0)
+		return ret ? (int)ret : -EIO;
+
+	err = file_write_and_wait_range(filp, pos, pos + ret - 1);
+	if (err)
+		return err;
+
+	err = blkdev_issue_flush(bdev);
+	if (err && err != -EOPNOTSUPP)
+		pr_warn_ratelimited(OPRKL_TAG "blkdev_issue_flush err=%d\n", err);
+
+	return (int)ret;
+}
+
+static int read_header(struct block_device *bdev, void *head, int len, loff_t pos)
+{
+	struct file dev_map_file;
+	struct kiocb kiocb;
+	struct iov_iter iter;
+	struct kvec iov;
+	ssize_t read_size;
+
+	setup_bdev_file(&dev_map_file, bdev);
+	init_sync_kiocb(&kiocb, &dev_map_file);
+	kiocb.ki_pos = pos;
+	iov.iov_base = head;
+	iov.iov_len = len;
+	iov_iter_kvec(&iter, READ, &iov, 1, len);
+
+	read_size = generic_file_read_iter(&kiocb, &iter);
+	if (read_size <= 0) {
+		pr_err(OPRKL_TAG "read header failed: %zd\n", read_size);
+		return -EIO;
+	}
+	return 0;
+}
+
+static int write_header(struct block_device *bdev, const void *head, int len,
+			loff_t pos)
+{
+	struct file dev_map_file;
+	int ret;
+
+	setup_bdev_file(&dev_map_file, bdev);
+	ret = write_bdev_sync(bdev, &dev_map_file, pos, head, len);
+	if (ret < 0) {
+		pr_err(OPRKL_TAG "write header failed: %d\n", ret);
+		return ret;
+	}
+	return 0;
+}
+
+static dev_t resolve_target_part(const char **matched_label)
+{
+	char spec[64];
+	dev_t dev;
+	int i;
+
+	if (part_name && strcmp(part_name, "auto") != 0 && part_name[0] != '\0') {
+		snprintf(spec, sizeof(spec), "PARTLABEL=%s", part_name);
+		dev = name_to_dev_t(spec);
+		if (dev && matched_label)
+			*matched_label = part_name;
+		return dev;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(auto_part_labels); i++) {
+		snprintf(spec, sizeof(spec), "PARTLABEL=%s", auto_part_labels[i]);
+		dev = name_to_dev_t(spec);
+		if (dev) {
+			if (matched_label)
+				*matched_label = auto_part_labels[i];
+			return dev;
+		}
+	}
+
+	return 0;
+}
+
+static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode)
+{
+	struct block_device *bdev = NULL;
+	const char *label = NULL;
+	int retry = RETRY_GET_DEVICE;
+	dev_t dev;
+
+	while (retry-- && !kthread_should_stop()) {
+		dev = resolve_target_part(&label);
+		if (dev) {
+			fmode_t mode = FMODE_READ | FMODE_WRITE | FMODE_EXCL;
+			loff_t bdev_size;
+
+			bdev = blkdev_get_by_dev(dev, mode, THIS_MODULE);
+			if (IS_ERR(bdev) && PTR_ERR(bdev) == -EBUSY) {
+				mode = FMODE_READ | FMODE_WRITE;
+				bdev = blkdev_get_by_dev(dev, mode, NULL);
+			}
+			if (!IS_ERR(bdev)) {
+				bdev_size = i_size_read(bdev->bd_inode);
+				if (bdev_size < MIN_PART_BYTES) {
+					pr_err(OPRKL_TAG "partition %s too small (%lld < %lld bytes)\n",
+					       label, bdev_size, MIN_PART_BYTES);
+					blkdev_put(bdev, mode);
+					return NULL;
+				}
+				*out_mode = mode;
+				pr_info(OPRKL_TAG "opened %s dev=%u:%u size=%lld mode=0x%x\n",
+					label, MAJOR(dev), MINOR(dev), bdev_size, mode);
+				return bdev;
+			}
+			pr_warn(OPRKL_TAG "blkdev_get_by_dev(%s) err=%ld\n",
+				label, PTR_ERR(bdev));
+		}
+		msleep_interruptible(WAIT_GET_DEVICE_MS);
+	}
+	pr_err(OPRKL_TAG "failed to open crash log partition (part_name=%s)\n",
+	       part_name ? part_name : "null");
+	return NULL;
+}
+
+static int init_header(struct block_device *bdev,
+		       struct kernel_log_thread_header *head)
+{
+	int ret;
+
+	memset(head, 0, sizeof(*head));
+	ret = read_header(bdev, head, sizeof(*head), KERNEL_HEAD_OFFSET);
+	if (ret)
+		return ret;
+
+	pr_info(OPRKL_TAG "header magic=%02x %02x %02x bootcount=%llu\n",
+		(u8)head->magic[0], (u8)head->magic[1], (u8)head->magic[2],
+		head->bootcount);
+
+	if (memcmp(head->magic, LOG_THREAD_MAGIC, strlen(LOG_THREAD_MAGIC)) == 0) {
+		head->bootcount++;
+	} else {
+		pr_info(OPRKL_TAG "initializing PHOENIX2.0 header\n");
+		memset(head, 0, sizeof(*head));
+		memcpy(head->magic, LOG_THREAD_MAGIC, strlen(LOG_THREAD_MAGIC));
+		head->bootcount = 1;
+	}
+
+	return write_header(bdev, head, sizeof(*head), KERNEL_HEAD_OFFSET);
+}
+
+static int flush_chunk(struct block_device *bdev, struct file *filp,
+		       loff_t slot_base, loff_t *cur_pos, int *block_cnt,
+		       char *buf, int *temp_size, bool advance)
+{
+	int ret;
+
+	if (*temp_size <= 0)
+		return 0;
+
+	ret = write_bdev_sync(bdev, filp, *cur_pos, buf, *temp_size);
+	if (ret < 0)
+		return ret;
+
+	if (advance) {
+		*cur_pos += *temp_size;
+		(*block_cnt)++;
+		memset(buf, 0, WB_BLOCK_SIZE);
+		*temp_size = 0;
+		if (*block_cnt >= PER_LOG_BLOCKS) {
+			*cur_pos = slot_base;
+			*block_cnt = 0;
+			pr_info(OPRKL_TAG "slot wrapped at %lld bytes, continuing\n",
+				slot_base);
+		}
+	}
+	return 0;
+}
+
+static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
+			 char *buf, char *line_buf)
+{
+	struct file dev_map_file;
+	struct kmsg_dump_iter dumper;
+	loff_t cur_pos = slot_base;
+	int temp_size = 0;
+	int block_cnt = 0;
+	int line_count = 0;
+	size_t len = 0;
+	int ret;
+
+	setup_bdev_file(&dev_map_file, bdev);
+	memset(&dumper, 0, sizeof(dumper));
+	kmsg_dump_rewind(&dumper);
+	memset(buf, 0, WB_BLOCK_SIZE);
+
+	pr_info(OPRKL_TAG "start writeback at offset=%llu\n",
+		(unsigned long long)slot_base);
+
+	while (!kthread_should_stop()) {
+		bool wrote_any = false;
+
+		while (kmsg_dump_get_line(&dumper, true, line_buf,
+					  BUF_SIZE_OF_LINE, &len)) {
+			if (len == 0)
+				continue;
+			if (len >= WB_BLOCK_SIZE)
+				len = WB_BLOCK_SIZE - 1;
+
+			if (temp_size + (int)len >= WB_BLOCK_SIZE) {
+				ret = flush_chunk(bdev, &dev_map_file, slot_base,
+						  &cur_pos, &block_cnt, buf,
+						  &temp_size, true);
+				if (ret < 0) {
+					pr_err(OPRKL_TAG "write failed: %d\n", ret);
+					return ret;
+				}
+			}
+
+			memcpy(buf + temp_size, line_buf, len);
+			temp_size += (int)len;
+			line_count++;
+			wrote_any = true;
+			len = 0;
+		}
+
+		if (temp_size > 0 && (wrote_any || atomic_xchg(&force_flush_req, 0))) {
+			ret = flush_chunk(bdev, &dev_map_file, slot_base,
+					  &cur_pos, &block_cnt, buf,
+					  &temp_size, false);
+			if (ret < 0) {
+				pr_err(OPRKL_TAG "periodic flush failed: %d\n", ret);
+				return ret;
+			}
+		}
+
+		if (!continuous && block_cnt >= PER_LOG_BLOCKS)
+			break;
+
+		wait_event_interruptible_timeout(wb_wq,
+			kthread_should_stop() || atomic_read(&force_flush_req) > 0,
+			msecs_to_jiffies(PER_LOOP_MSEC));
+	}
+
+	if (temp_size > 0)
+		flush_chunk(bdev, &dev_map_file, slot_base, &cur_pos,
+			    &block_cnt, buf, &temp_size, true);
+
+	pr_info(OPRKL_TAG "stopped after lines=%d blocks=%d\n",
+		line_count, block_cnt);
+	return 0;
+}
+
+static int panic_flush_thread(void *data)
+{
+	while (!kthread_should_stop()) {
+		wait_event_interruptible(flush_wq,
+			kthread_should_stop() || atomic_read(&flush_issuing) > 0);
+		if (kthread_should_stop())
+			break;
+		if (atomic_read(&flush_issuing) > 0) {
+			if (wb_bdev) {
+				int rc = blkdev_issue_flush(wb_bdev);
+
+				pr_emerg(OPRKL_TAG "panic_flush blkdev_issue_flush rc=%d\n",
+					 rc);
+			}
+			atomic_inc(&flush_issued);
+			atomic_dec(&flush_issuing);
+		}
+	}
+	return 0;
+}
+
+static int oplus_panic_notifier_cb(struct notifier_block *nb,
+				   unsigned long event, void *data)
+{
+	int timeout = PANIC_FLUSH_TIMEOUT_MS;
+
+	pr_emerg(OPRKL_TAG "panic notifier triggered, requesting flush\n");
+	atomic_set(&force_flush_req, 1);
+	wake_up_interruptible(&wb_wq);
+
+	if (atomic_inc_return(&flush_issuing) == 1) {
+		atomic_set(&flush_issued, 0);
+		wake_up_interruptible(&flush_wq);
+		while (timeout > 0 && atomic_read(&flush_issued) == 0) {
+			mdelay(PANIC_FLUSH_POLL_MS);
+			timeout -= PANIC_FLUSH_POLL_MS;
+		}
+		pr_emerg(OPRKL_TAG "panic_flush wait finished, remaining=%dms\n",
+			 timeout);
+	}
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block oplus_panic_nb = {
+	.notifier_call = oplus_panic_notifier_cb,
+	.priority = INT_MAX,
+};
+
+static int reserve_log_main(void *arg)
+{
+	struct kernel_log_thread_header head;
+	char *data_buf;
+	char *line_buf;
+	loff_t slot_offset;
+	u64 slot_idx;
+
+	wb_bdev = get_reserve_partition_bdev(&wb_bdev_mode);
+	if (!wb_bdev)
+		return -ENODEV;
+
+	data_buf = kzalloc(WB_BLOCK_SIZE, GFP_KERNEL);
+	line_buf = kzalloc(BUF_SIZE_OF_LINE, GFP_KERNEL);
+	if (!data_buf || !line_buf)
+		goto out_free;
+
+	if (init_header(wb_bdev, &head))
+		goto out_free;
+
+	slot_idx = head.bootcount % MAX_LOG_NUM;
+	slot_offset = KERNEL_HEAD_OFFSET +
+		      ((loff_t)(HEADER_BLOCK + slot_idx * PER_LOG_BLOCKS) *
+		       WB_BLOCK_SIZE);
+
+	pr_info(OPRKL_TAG "bootcount=%llu slot=[%llu/%d] offset=%lld\n",
+		head.bootcount, slot_idx, MAX_LOG_NUM, slot_offset);
+
+	wb_kernel_log(wb_bdev, slot_offset, data_buf, line_buf);
+
+out_free:
+	kfree(line_buf);
+	kfree(data_buf);
+	if (wb_bdev) {
+		struct block_device *bdev = wb_bdev;
+
+		wb_bdev = NULL;
+		blkdev_put(bdev, wb_bdev_mode);
+	}
+	return 0;
+}
+
+static int __init oplus_kmsg_wb_init(void)
+{
+	int err;
+
+	err = atomic_notifier_chain_register(&panic_notifier_list, &oplus_panic_nb);
+	if (err)
+		pr_warn(OPRKL_TAG "panic_notifier_list register err=%d\n", err);
+
+	panic_tsk = kthread_run(panic_flush_thread, NULL, "panic_flush");
+	if (IS_ERR(panic_tsk)) {
+		pr_warn(OPRKL_TAG "panic_flush thread err=%ld\n",
+			PTR_ERR(panic_tsk));
+		panic_tsk = NULL;
+	}
+
+	wb_tsk = kthread_run(reserve_log_main, NULL, "op_kernel_log");
+	if (IS_ERR(wb_tsk)) {
+		err = PTR_ERR(wb_tsk);
+		wb_tsk = NULL;
+		if (panic_tsk) {
+			kthread_stop(panic_tsk);
+			panic_tsk = NULL;
+		}
+		atomic_notifier_chain_unregister(&panic_notifier_list,
+						 &oplus_panic_nb);
+		return err;
+	}
+
+	return 0;
+}
+
+static void __exit oplus_kmsg_wb_exit(void)
+{
+	atomic_notifier_chain_unregister(&panic_notifier_list, &oplus_panic_nb);
+	if (wb_tsk) {
+		kthread_stop(wb_tsk);
+		wb_tsk = NULL;
+	}
+	if (panic_tsk) {
+		kthread_stop(panic_tsk);
+		panic_tsk = NULL;
+	}
+}
+
+module_init(oplus_kmsg_wb_init);
+module_exit(oplus_kmsg_wb_exit);
+MODULE_DESCRIPTION("OPLUS continuous kmsg writeback and panic flush");
+MODULE_LICENSE("GPL v2");
