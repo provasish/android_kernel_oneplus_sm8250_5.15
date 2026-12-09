@@ -124,6 +124,10 @@ def main() -> None:
     ap.add_argument("--dtb", required=True, type=Path)
     ap.add_argument("--override-dir", type=Path)
     ap.add_argument("--enforcing", choices=("yes", "no"), default="yes")
+    ap.add_argument("--truncate-after", type=str, default="",
+                    help="Diagnostic only: load early modules only up to and "
+                         "including this .ko (e.g. ufs_qcom.ko) to bisect a "
+                         "first-boot panic inside the early load cohort")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--report", type=Path)
     args = ap.parse_args()
@@ -183,7 +187,13 @@ def main() -> None:
             if "oplus_kmsg_wb.ko" in load_lines:
                 load_lines.remove("oplus_kmsg_wb.ko")
                 load_lines.insert(0, "oplus_kmsg_wb.ko")
-                data = ("\n".join(load_lines) + "\n").encode()
+            if args.truncate_after:
+                if args.truncate_after not in load_lines:
+                    raise SystemExit(
+                        f"GATE FAIL: --truncate-after {args.truncate_after} "
+                        "not in donor modules.load")
+                load_lines = load_lines[: load_lines.index(args.truncate_after) + 1]
+            data = ("\n".join(load_lines) + "\n").encode()
             modules_load_text = data.decode()
         elif name == b"lib/modules/5.15/modules.dep":
             modules_dep_text = data.decode()
@@ -281,6 +291,7 @@ def main() -> None:
         "dtb_sha256": sha256_bytes(new_dtb),
         "early_ko_count": mod_count,
         "modules_load_count": len(load_mods),
+        "truncate_after": args.truncate_after or None,
         "overridden_ko": overridden_list,
         "enforcing": args.enforcing,
         "cmdline": cmdline,
