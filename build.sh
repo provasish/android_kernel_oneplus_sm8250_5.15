@@ -28,6 +28,7 @@ Commands:
   modules           Build enabled oplus/ kernel modules against shared KDIR
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
   dt-migrate        Migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
+  pack-boot         Assemble 5.15 boot.img from stock ramdisk + migrated DTB
   help              Show this message
 
 Environment overrides:
@@ -118,6 +119,36 @@ cmd_dt_migrate() {
 		--report "${out_dir}/migration-report.json"
 }
 
+cmd_pack_boot() {
+	local stock_boot=""
+	local donor_boot=""
+	local out_img=""
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--stock-boot) stock_boot="$2"; shift 2 ;;
+		--donor-boot) donor_boot="$2"; shift 2 ;;
+		--out)        out_img="$2"; shift 2 ;;
+		*) echo "Unknown arg: $1" >&2; exit 2 ;;
+		esac
+	done
+	eval "$(eval_env)"
+	local dtb="${ROOT_DIR}/out/${OPLUS_TARGET}/dtb/kona-5.15-${OPLUS_TARGET}.dtb"
+	out_img="${out_img:-${ROOT_DIR}/out/${OPLUS_TARGET}/boot-${OPLUS_TARGET}-v1.img}"
+	if [[ -z "$stock_boot" || -z "$donor_boot" ]]; then
+		echo "error: --stock-boot and --donor-boot are required" >&2
+		exit 2
+	fi
+	python3 "${ROOT_DIR}/tools/sm8250/pack_boot.py" \
+		--board "$OPLUS_TARGET" \
+		--stock-boot "$stock_boot" \
+		--donor-boot "$donor_boot" \
+		--dtb "$dtb" \
+		--override-dir "${ROOT_DIR}/out/shared-ko" \
+		--enforcing "$OPLUS_FEATURE_SELINUX_ENFORCING" \
+		--out "$out_img" \
+		--report "${out_img%.img}.validation.json"
+}
+
 cmd="${1:-help}"
 shift || true
 
@@ -126,6 +157,7 @@ info)          cmd_info ;;
 modules)       cmd_modules "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;
 dt-migrate)    cmd_dt_migrate "$@" ;;
+pack-boot)     cmd_pack_boot "$@" ;;
 help|-h|--help) usage ;;
 *)
 	echo "Unknown command: $cmd" >&2
