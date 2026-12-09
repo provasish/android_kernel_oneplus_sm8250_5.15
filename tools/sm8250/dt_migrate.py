@@ -574,6 +574,21 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             noc_ph["gem_noc"], 0x02, noc_ph["config_noc"], 0x20e,
         ])
         mdp.props["interconnect-names"] = r'"qcom,sde-data-bus0\0qcom,sde-data-bus1\0qcom,sde-reg-bus"'
+        # 5.15 sde_power_reg_bus_parse reads a flat
+        # qcom,sde-reg-bus,vectors-KBps (VOTE_INDEX_MAX*2 cells) on the
+        # mdss node; 4.19 keeps those vectors only in the child node's
+        # qcom,msm-bus,vectors-KBps (src,dst,ab,ib) rows. Flatten the
+        # (ab,ib) columns, as boot52 does.
+        regbus_child = mdp.children.get("qcom,sde-reg-bus")
+        if regbus_child is not None:
+            vec = parse_u32_cells(
+                regbus_child.props.get("qcom,msm-bus,vectors-KBps", ""))
+            flat = []
+            for idx in range(0, len(vec) - 3, 4):
+                flat.extend((vec[idx + 2], vec[idx + 3]))
+            if len(flat) == 8:
+                mdp.props["qcom,sde-reg-bus,vectors-KBps"] = (
+                    fmt_u32_cells(flat))
         unsec_cb = mdp.children.get("qcom,smmu_sde_unsec_cb")
         if unsec_cb:
             unsec_cb.props["qcom,mdp-only-splash-memory"] = None
@@ -606,7 +621,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     return report
 
 
-def gate_rpmh_channels(root: DTNode) -> None:
+def gate_migrated_dt(root: DTNode) -> None:
     """Fail the build if any migrated RPMh drv@N lacks channel@0.
 
     The 5.15 rpmh-rsc driver derives channels/TCSes exclusively from
@@ -633,6 +648,18 @@ def gate_rpmh_channels(root: DTNode) -> None:
             raise SystemExit(
                 f"GATE FAIL: {rsc_path}/{drv_name}/channel@0 "
                 f"qcom,tcs-config has {len(cells)} cells, expected 10")
+
+    # Likewise, sde_power_reg_bus_parse requires the flat 8-cell
+    # qcom,sde-reg-bus,vectors-KBps on the mdss node; 4.19 keeps the
+    # vectors only in the child's qcom,msm-bus,vectors-KBps rows.
+    mdp = root.get("/soc/qcom,mdss_mdp@ae00000")
+    if mdp is not None:
+        raw = mdp.props.get("qcom,sde-reg-bus,vectors-KBps", "")
+        cells = parse_u32_cells(raw) if raw else []
+        if len(cells) != 8:
+            raise SystemExit(
+                f"GATE FAIL: mdss_mdp qcom,sde-reg-bus,vectors-KBps "
+                f"has {len(cells)} cells, expected 8")
 
 
 def find_tool(name: str, fallback: str | None = None) -> str:
@@ -683,7 +710,7 @@ def main() -> None:
 
     alloc = PhandleAllocator(used_phandles)
     report = migrate_tree(root, alloc, gcc_map)
-    gate_rpmh_channels(root)
+    gate_migrated_dt(root)
 
     args.out_dtb.parent.mkdir(parents=True, exist_ok=True)
     out_dts = args.out_dtb.with_suffix(".dts")
