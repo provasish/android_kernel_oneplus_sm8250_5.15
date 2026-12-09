@@ -177,6 +177,16 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         drv2.props["qcom,drv-id"] = "<0x02>"
         drv2.props["qcom,tcs-offset"] = "<0xd00>"
 
+        # 5.15 rpmh-rsc only reads TCS layout from drv@N/channel@*
+        # children (10 cells = 5 (type,count) pairs); without it
+        # num_channels stays 0 and every ACTIVE_ONLY vote fails.
+        chan2 = drv2.children.get("channel@0")
+        if chan2 is None:
+            chan2 = DTNode("channel@0")
+            drv2.children["channel@0"] = chan2
+        chan2.props["qcom,tcs-config"] = (
+            "<0x02 0x02 0x00 0x03 0x01 0x03 0x03 0x00 0x04 0x00>")
+
         # Move qcom,rpmhclk -> drv@2/clock-controller
         old_clk = apps_rsc.children.pop("qcom,rpmhclk", None)
         if old_clk is not None:
@@ -526,7 +536,20 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             drv0 = DTNode("drv@0")
             disp_rsc.children["drv@0"] = drv0
         drv0.props["qcom,drv-id"] = "<0x00>"
-        drv0.props["qcom,tcs-offset"] = "<0xd00>"
+        drv0.props["qcom,tcs-offset"] = "<0x1c00>"
+        chan0 = drv0.children.get("channel@0")
+        if chan0 is None:
+            chan0 = DTNode("channel@0")
+            drv0.children["channel@0"] = chan0
+        chan0.props["qcom,tcs-config"] = (
+            "<0x02 0x00 0x00 0x01 0x01 0x01 0x03 0x00 0x04 0x00>")
+        sde_rsc = disp_rsc.children.pop("sde_rsc_rpmh", None)
+        if sde_rsc is not None:
+            drv0.children["sde_rsc_rpmh"] = sde_rsc
+            if syms:
+                for sk, sv in list(syms.props.items()):
+                    if sv == '"/soc/rsc@af20000/sde_rsc_rpmh"':
+                        syms.props[sk] = '"/soc/rsc@af20000/drv@0/sde_rsc_rpmh"'
 
     # --- R09: USB QMP PHY (3-cell -> 2-cell) + DWC3 + MDSS/KGSL ---
     ssphy = root.get("/soc/ssphy@88e8000")
@@ -583,6 +606,35 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     return report
 
 
+def gate_rpmh_channels(root: DTNode) -> None:
+    """Fail the build if any migrated RPMh drv@N lacks channel@0.
+
+    The 5.15 rpmh-rsc driver derives channels/TCSes exclusively from
+    drv@N/channel@* children with a 10-cell qcom,tcs-config. The flat
+    4.19 property on the rsc node is ignored, leaving num_channels=0:
+    ACTIVE_ONLY votes then fail (-EBUSY) or block forever, which
+    silently kills rpmh clocks/regulators and ICC keepalive votes.
+    """
+    for rsc_path, drv_name in (("/soc/rsc@18200000", "drv@2"),
+                               ("/soc/rsc@af20000", "drv@0")):
+        rsc = root.get(rsc_path)
+        if rsc is None:
+            continue
+        drv = rsc.children.get(drv_name)
+        if drv is None:
+            raise SystemExit(f"GATE FAIL: {rsc_path}/{drv_name} missing")
+        chan = drv.children.get("channel@0")
+        if chan is None:
+            raise SystemExit(
+                f"GATE FAIL: {rsc_path}/{drv_name} has no channel@0")
+        raw = chan.props.get("qcom,tcs-config", "")
+        cells = parse_u32_cells(raw) if raw else []
+        if len(cells) != 10:
+            raise SystemExit(
+                f"GATE FAIL: {rsc_path}/{drv_name}/channel@0 "
+                f"qcom,tcs-config has {len(cells)} cells, expected 10")
+
+
 def find_tool(name: str, fallback: str | None = None) -> str:
     found = shutil.which(name)
     if found:
@@ -624,6 +676,7 @@ def main() -> None:
 
     alloc = PhandleAllocator(used_phandles)
     report = migrate_tree(root, alloc, gcc_map)
+    gate_rpmh_channels(root)
 
     args.out_dtb.parent.mkdir(parents=True, exist_ok=True)
     out_dts = args.out_dtb.with_suffix(".dts")
