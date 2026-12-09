@@ -461,6 +461,29 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         apps_smmu.props["interconnects"] = fmt_u32_cells([
             noc_ph["system_noc"], 0x35, noc_ph["config_noc"], 0x210,
         ])
+        tbu_iova = {
+            "anoc_1_tbu@15185000": "<0x24>",
+            "anoc_2_tbu@15189000": "<0x24>",
+            "anoc_1_pcie_tbu@151a1000": "<0x24>",
+            "adsp_tbu@1519d000": "<0x20>",
+            "compute_dsp_0_tbu@15199000": "<0x20>",
+            "compute_dsp_1_tbu@15195000": "<0x20>",
+            "mnoc_hf_0_tbu@1518d000": "<0x20>",
+            "mnoc_hf_1_tbu@15191000": "<0x20>",
+            "mnoc_sf_0_tbu@151a5000": "<0x20>",
+            "mnoc_sf_1_tbu@151a9000": "<0x20>",
+        }
+        for tname, width in tbu_iova.items():
+            tnode = apps_smmu.children.get(tname)
+            if tnode and "qcom,iova-width" not in tnode.props:
+                tnode.props["qcom,iova-width"] = width
+
+    kgsl_smmu_tbu = root.get("/soc/kgsl-smmu@3da0000")
+    if kgsl_smmu_tbu:
+        for tname in ("gfx_0_tbu@3dc5000", "gfx_1_tbu@3dc9000"):
+            tnode = kgsl_smmu_tbu.children.get(tname)
+            if tnode and "qcom,iova-width" not in tnode.props:
+                tnode.props["qcom,iova-width"] = "<0x31>"
 
     ssusb = root.get("/soc/ssusb@a600000")
     if ssusb:
