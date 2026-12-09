@@ -1,0 +1,3 @@
+# OPPO Find X3 (20061) incremental vendor modules
+oplus_bsp_tp_syna_comnon.ko
+oplus_bsp_tp_tcm_oncell.ko

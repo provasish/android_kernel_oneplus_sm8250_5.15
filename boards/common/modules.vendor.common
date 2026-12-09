@@ -1,0 +1,36 @@
+# Shared second-stage vendor modules (/vendor/lib/modules/5.15/) loaded by
+# vendor_modprobe under SELinux Enforcing across all SM8250 targets.
+
+# OPLUS platform & touch base
+oplus_project.ko
+oplusboot.ko
+buildvariant.ko
+panel_event_notifier.ko
+oplus_bsp_fw_update.ko
+oplus_bsp_tp_comon.ko
+oplus_bsp_tp_custom.ko
+
+# Fingerprint (runtime DT-driven: G3S on Find X3, G5/G6 on OnePlus 8T/9R/8)
+oplus_fp_common.ko
+goodix_optical_fp.ko
+
+# Sensors / PMIC PON / UART / BT
+oplus_sensor.ko
+qpnp_power_on.ko
+msm_geni_serial.ko
+btpower.ko
+
+# PCIe / CNSS / Wi-Fi (QCA6390) / SDX55M Baseband (ESOC + MHI + QMAP rmnet)
+pci_msm_drv.ko
+cnss_prealloc.ko
+cnss_utils.ko
+cnss_nl.ko
+cnss_plat_ipc_qmi_svc.ko
+wlan_firmware_service.ko
+cnss2.ko
+cfg80211.ko
+qca_cld3_wlan.ko
+qrtr_mhi.ko
+qcom_esoc.ko
+mhi_pci_generic.ko
+rmnet.ko

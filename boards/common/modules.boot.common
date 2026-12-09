@@ -1,0 +1,25 @@
+# Shared first-stage ramdisk modules (/lib/modules/5.15/) for all SM8250 targets.
+# Keep minimal to stay well within the 96 MiB (100,663,296 B) boot partition cap.
+# Every entry added to modules.load MUST have a matching entry in modules.dep.
+
+# Core SoC / SPMI / PMIC / Clocks / IOMMU / Storage / USB
+pinctrl-spmi-gpio.ko
+
+# Display & GPU
+msm_drm.ko
+msm_kgsl.ko
+
+# Audio / DSP native boot
+adsp_loader_dlkm.ko
+q6_dlkm.ko
+bolero_cdc_dlkm.ko
+fx3_cdsp_boot.ko
+
+# TEE / Secure Heap
+qcom_dma_heaps.ko
+qcom_dma_heap_probe.ko
+qseecom.ko
+
+# Crash capture & reboot mode
+oplus_kmsg_wb.ko
+fx3_reboot_mode.ko
