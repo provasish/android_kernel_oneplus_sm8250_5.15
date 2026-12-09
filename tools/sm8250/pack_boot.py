@@ -206,17 +206,32 @@ def main() -> None:
     ).stdout
     new_ramdisk = new_rd_gz + stock_footer
 
-    # Build cmdline: keep board's stock cmdline + required 5.15 SM8250 boot flags
+    # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
+    # fault on unclocked UART MMIO in 5.15, then append required 5.15 flags.
     sel_val = "0" if args.enforcing == "yes" else "1"
+    drop_prefixes = (
+        "console=ttyMSM0",
+        "earlycon=msm_geni_serial",
+        "androidboot.console=ttyMSM0",
+        "video=vfb:",
+        "msm_rtb.filter=",
+    )
+    tokens = [
+        tok for tok in stock["cmdline"].split()
+        if not any(tok.startswith(p) for p in drop_prefixes)
+    ]
+    cmdline = " ".join(tokens)
     add_flags = [
-        "androidboot.boot_devices=soc/1d84000.ufshc",
+        "fx3.mod_strict_abi=1",
         "fx3.ufs_no_pm=1",
         f"fx3sel.permissive={sel_val}",
+        "fx3sel.lazy_label=1",
+        "fx3sel.hb_ms=250",
+        "androidboot.boot_devices=soc/1d84000.ufshc",
         "printk.devkmsg=on",
         "log_buf_len=1M",
         "panic=5",
     ]
-    cmdline = stock["cmdline"]
     for flag in add_flags:
         key = flag.split("=", 1)[0]
         if f"{key}=" not in cmdline:
