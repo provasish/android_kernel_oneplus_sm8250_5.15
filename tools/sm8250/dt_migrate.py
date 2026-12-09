@@ -673,6 +673,13 @@ def main() -> None:
 
     raw_map = json.loads(GCC_MAP_PATH.read_text())
     gcc_map = {int(k): int(v["new_id"]) for k, v in raw_map.items()}
+    # GCC_DISP_AHB_CLK (kona id 24) is an always-on hardware clock that
+    # the 5.15 gcc-sm8250 driver intentionally does not register (hole
+    # at index 23), so clk_get() by consumers fails with -ENOENT and
+    # sde_power_resource_init aborts the MDSS probe. Map it to its
+    # sibling GCC_DISP_HF_AXI_CLK (sm8250 id 24), as boot52 does; the
+    # dispcc node's cfg_ahb_clk is explicitly re-set to 0x17 in R01.
+    gcc_map[24] = 24
 
     alloc = PhandleAllocator(used_phandles)
     report = migrate_tree(root, alloc, gcc_map)
