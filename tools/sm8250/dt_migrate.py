@@ -174,7 +174,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     gcc_phandle = gcc_phandle_cells[0]
     report["gcc_phandle"] = hex(gcc_phandle)
 
-    gcc.props["compatible"] = '"qcom,gcc-sm8250"'
+    gcc.props["compatible"] = '"qcom,gcc-sm8250\\0syscon"'
 
     # Inject fixed usb3 pipe clock referenced by 5.15 gcc-sm8250 if absent
     clocks_node = root.ensure("/soc/clocks")
@@ -190,8 +190,34 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     else:
         pipe_ph = parse_u32_cells(pipe_clk.props["phandle"])[0]
 
+    # Ensure rpmhcc uses 5.15 compatible and resolve its phandle + sleep_clk phandle
+    rpmhcc = root.get("/soc/rsc@18200000/drv@2/clock-controller")
+    rpmhcc_ph = None
+    if rpmhcc:
+        rpmhcc.props["compatible"] = '"qcom,sm8250-rpmh-clk"'
+        if "phandle" in rpmhcc.props:
+            rpmhcc_ph = parse_u32_cells(rpmhcc.props["phandle"])[0]
+        else:
+            rpmhcc_ph = alloc.alloc("rpmhcc")
+            rpmhcc.props["phandle"] = f"<0x{rpmhcc_ph:x}>"
+
+    sleep_clk = root.get("/soc/clocks/sleep-clk")
+    sleep_ph = None
+    if sleep_clk:
+        if "phandle" in sleep_clk.props:
+            sleep_ph = parse_u32_cells(sleep_clk.props["phandle"])[0]
+        else:
+            sleep_ph = alloc.alloc("sleep_clk")
+            sleep_clk.props["phandle"] = f"<0x{sleep_ph:x}>"
+
+    if rpmhcc_ph is not None and sleep_ph is not None:
+        gcc.props["clocks"] = fmt_u32_cells([rpmhcc_ph, 0, rpmhcc_ph, 1, sleep_ph, 0, pipe_ph])
+        gcc.props["clock-names"] = r'"bi_tcxo\0bi_tcxo_ao\0sleep_clk\0usb3_phy_wrapper_gcc_usb30_pipe_clk"'
+
     # Remap every <&gcc old_id> pair in 'clocks' properties across the whole tree
     for path, node in root.walk():
+        if path == "/soc/qcom,gcc@100000":
+            continue
         if "clocks" not in node.props or node.props["clocks"] is None:
             continue
         cells = parse_u32_cells(node.props["clocks"])
@@ -209,6 +235,19 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
                 i += 1
         if changed:
             node.props["clocks"] = fmt_u32_cells(cells)
+
+    # Ensure dispcc / gpucc parent clocks match 5.15 drivers
+    dispcc = root.get("/soc/qcom,dispcc@af00000")
+    if dispcc and rpmhcc_ph is not None:
+        dispcc.props["compatible"] = r'"qcom,kona-dispcc\0syscon"'
+        dispcc.props["clocks"] = fmt_u32_cells([gcc_phandle, 0x17, rpmhcc_ph, 0, rpmhcc_ph, 1])
+        dispcc.props["clock-names"] = r'"cfg_ahb_clk\0bi_tcxo\0bi_tcxo_ao"'
+
+    gpucc = root.get("/soc/qcom,gpucc@3d90000")
+    if gpucc and rpmhcc_ph is not None:
+        gpucc.props["compatible"] = r'"qcom,gpucc-kona\0syscon"'
+        gpucc.props["clocks"] = fmt_u32_cells([rpmhcc_ph, 0, gcc_phandle, 0x22, gcc_phandle, 0x23])
+        gpucc.props["clock-names"] = r'"bi_tcxo\0gcc_gpu_gpll0_clk_src\0gcc_gpu_gpll0_div_clk_src"'
 
     # --- R02: CPUFreq-HW / EPSS ---
     cpufreq = root.get("/soc/qcom,cpufreq-hw")
@@ -314,6 +353,67 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         cnss.props["qcom,wlan"] = None
         cnss.props["qcom,same-dt-multi-dev"] = None
 
+    # --- R07: 5.15 Kona Interconnect (qnoc-kona) topology + bcm_voter ---
+    bcm_voter = root.ensure("/soc/rsc@18200000/drv@2/bcm_voter")
+    bcm_voter.props["compatible"] = '"qcom,bcm-voter"'
+    if "phandle" in bcm_voter.props:
+        bcm_ph = parse_u32_cells(bcm_voter.props["phandle"])[0]
+    else:
+        bcm_ph = alloc.alloc("bcm_voter")
+        bcm_voter.props["phandle"] = f"<0x{bcm_ph:x}>"
+
+    soc = root.ensure("/soc")
+    noc_specs = [
+        ("interconnect@1500000", "config_noc", '"qcom,kona-config_noc"', "<0x1500000 0x28000>", False, None),
+        ("interconnect@16e0000", "aggre1_noc", '"qcom,kona-aggre1_noc"', "<0x16e0000 0x1f180>", False, [gcc_phandle, 6, gcc_phandle, 7, gcc_phandle, 8]),
+        ("interconnect@1620000", "system_noc", '"qcom,kona-system_noc"', "<0x1620000 0x1c200>", False, None),
+        ("interconnect@9100000", "gem_noc", '"qcom,kona-gem_noc"', "<0x9100000 0xae200>", True, None),
+        ("interconnect@2", "mc_virt", '"qcom,kona-mc_virt"', None, True, None),
+        ("interconnect@1740000", "mmss_noc", '"qcom,kona-mmss_noc"', "<0x1740000 0x1f080>", True, None),
+    ]
+    noc_ph: dict[str, int] = {}
+    for node_name, key, compat, reg, dual_voter, clks in noc_specs:
+        n = soc.children.get(node_name)
+        if n is None:
+            n = DTNode(node_name)
+            soc.children[node_name] = n
+        n.props["compatible"] = compat
+        n.props["#interconnect-cells"] = "<0x01>"
+        n.props["qcom,skip-qos"] = None
+        if reg:
+            n.props["reg"] = reg
+        if clks:
+            n.props["clocks"] = fmt_u32_cells(clks)
+        if dual_voter:
+            n.props["qcom,bcm-voters"] = fmt_u32_cells([bcm_ph, bcm_ph])
+            n.props["qcom,bcm-voter-names"] = r'"hlos\0disp"'
+        else:
+            n.props["qcom,bcm-voters"] = fmt_u32_cells([bcm_ph])
+            n.props["qcom,bcm-voter-names"] = '"hlos"'
+        if "phandle" in n.props:
+            ph = parse_u32_cells(n.props["phandle"])[0]
+        else:
+            ph = alloc.alloc(key)
+            n.props["phandle"] = f"<0x{ph:x}>"
+        noc_ph[key] = ph
+
+    ufs = root.get("/soc/ufshc@1d84000")
+    if ufs:
+        ufs.props["interconnects"] = fmt_u32_cells([
+            noc_ph["aggre1_noc"], 0x2d, noc_ph["mc_virt"], 0x200,
+            noc_ph["gem_noc"], 0x02, noc_ph["config_noc"], 0x222,
+        ])
+        ufs.props["interconnect-names"] = r'"ufs-ddr\0cpu-ufs"'
+
+    ssusb = root.get("/soc/ssusb@a600000")
+    if ssusb:
+        ssusb.props["interconnects"] = fmt_u32_cells([
+            noc_ph["aggre1_noc"], 0x2e, noc_ph["mc_virt"], 0x200,
+            noc_ph["aggre1_noc"], 0x2e, noc_ph["config_noc"], 0x211,
+            noc_ph["gem_noc"], 0x02, noc_ph["config_noc"], 0x223,
+        ])
+        ssusb.props["interconnect-names"] = r'"usb-ddr\0usb-ipa\0ddr-usb"'
+
     # --- R08: Core SoC contract fixes ---
     scm = root.ensure("/firmware/qcom_scm")
     if "compatible" not in scm.props:
@@ -357,9 +457,39 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     mdp = root.get("/soc/qcom,mdss_mdp@ae00000")
     if mdp:
         mdp.props["qcom,sde-ubwc-version"] = "<0x40000000>"
+        mdp.props["interconnects"] = fmt_u32_cells([
+            noc_ph["mmss_noc"], 0x21, noc_ph["mc_virt"], 0x200,
+            noc_ph["mmss_noc"], 0x22, noc_ph["mc_virt"], 0x200,
+            noc_ph["gem_noc"], 0x02, noc_ph["config_noc"], 0x20e,
+        ])
+        mdp.props["interconnect-names"] = r'"qcom,sde-data-bus0\0qcom,sde-data-bus1\0qcom,sde-reg-bus"'
         unsec_cb = mdp.children.get("qcom,smmu_sde_unsec_cb")
         if unsec_cb:
             unsec_cb.props["qcom,mdp-only-splash-memory"] = None
+
+    kgsl = root.get("/soc/qcom,kgsl-3d0@3d00000")
+    if kgsl:
+        kgsl.props["interconnects"] = fmt_u32_cells([noc_ph["gem_noc"], 0x14, noc_ph["mc_virt"], 0x200])
+        kgsl.props["interconnect-names"] = '"gpu_icc_path"'
+        rsvd = root.get("/reserved-memory")
+        if rsvd:
+            for rname, rnode in rsvd.children.items():
+                if rname.startswith("pil_gpu_region@"):
+                    if "phandle" in rnode.props:
+                        gpu_mem_ph = parse_u32_cells(rnode.props["phandle"])[0]
+                    else:
+                        gpu_mem_ph = alloc.alloc("pil_gpu_region")
+                        rnode.props["phandle"] = f"<0x{gpu_mem_ph:x}>"
+                    zap = kgsl.children.get("zap-shader") or DTNode("zap-shader")
+                    zap.props["memory-region"] = f"<0x{gpu_mem_ph:x}>"
+                    kgsl.children["zap-shader"] = zap
+                    break
+
+    gmu = root.get("/soc/qcom,gmu@3d6a000")
+    kgsl_smmu = root.get("/soc/kgsl-smmu@3da0000")
+    if gmu and kgsl_smmu and "phandle" in kgsl_smmu.props:
+        smmu_ph = parse_u32_cells(kgsl_smmu.props["phandle"])[0]
+        gmu.props["iommus"] = fmt_u32_cells([smmu_ph, 0x05, 0x400])
 
     report["allocated_phandles"] = {k: hex(v) for k, v in alloc.allocated.items()}
     return report
