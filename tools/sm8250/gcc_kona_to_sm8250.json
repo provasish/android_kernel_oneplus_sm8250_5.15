@@ -1,0 +1,794 @@
+{
+  "10": {
+    "name": "GCC_BOOT_ROM_AHB_CLK",
+    "new_id": 9
+  },
+  "100": {
+    "name": "GCC_QUPV3_WRAP0_S6_CLK",
+    "new_id": 99
+  },
+  "101": {
+    "name": "GCC_QUPV3_WRAP0_S6_CLK_SRC",
+    "new_id": 100
+  },
+  "102": {
+    "name": "GCC_QUPV3_WRAP0_S7_CLK",
+    "new_id": 101
+  },
+  "103": {
+    "name": "GCC_QUPV3_WRAP0_S7_CLK_SRC",
+    "new_id": 102
+  },
+  "104": {
+    "name": "GCC_QUPV3_WRAP1_CORE_2X_CLK",
+    "new_id": 103
+  },
+  "105": {
+    "name": "GCC_QUPV3_WRAP1_CORE_CLK",
+    "new_id": 104
+  },
+  "106": {
+    "name": "GCC_QUPV3_WRAP1_S0_CLK",
+    "new_id": 105
+  },
+  "107": {
+    "name": "GCC_QUPV3_WRAP1_S0_CLK_SRC",
+    "new_id": 106
+  },
+  "108": {
+    "name": "GCC_QUPV3_WRAP1_S1_CLK",
+    "new_id": 107
+  },
+  "109": {
+    "name": "GCC_QUPV3_WRAP1_S1_CLK_SRC",
+    "new_id": 108
+  },
+  "11": {
+    "name": "GCC_CAMERA_AHB_CLK",
+    "new_id": 10
+  },
+  "110": {
+    "name": "GCC_QUPV3_WRAP1_S2_CLK",
+    "new_id": 109
+  },
+  "111": {
+    "name": "GCC_QUPV3_WRAP1_S2_CLK_SRC",
+    "new_id": 110
+  },
+  "112": {
+    "name": "GCC_QUPV3_WRAP1_S3_CLK",
+    "new_id": 111
+  },
+  "113": {
+    "name": "GCC_QUPV3_WRAP1_S3_CLK_SRC",
+    "new_id": 112
+  },
+  "114": {
+    "name": "GCC_QUPV3_WRAP1_S4_CLK",
+    "new_id": 113
+  },
+  "115": {
+    "name": "GCC_QUPV3_WRAP1_S4_CLK_SRC",
+    "new_id": 114
+  },
+  "116": {
+    "name": "GCC_QUPV3_WRAP1_S5_CLK",
+    "new_id": 115
+  },
+  "117": {
+    "name": "GCC_QUPV3_WRAP1_S5_CLK_SRC",
+    "new_id": 116
+  },
+  "118": {
+    "name": "GCC_QUPV3_WRAP2_CORE_2X_CLK",
+    "new_id": 117
+  },
+  "119": {
+    "name": "GCC_QUPV3_WRAP2_CORE_CLK",
+    "new_id": 118
+  },
+  "12": {
+    "name": "GCC_CAMERA_HF_AXI_CLK",
+    "new_id": 11
+  },
+  "120": {
+    "name": "GCC_QUPV3_WRAP2_S0_CLK",
+    "new_id": 119
+  },
+  "121": {
+    "name": "GCC_QUPV3_WRAP2_S0_CLK_SRC",
+    "new_id": 120
+  },
+  "122": {
+    "name": "GCC_QUPV3_WRAP2_S1_CLK",
+    "new_id": 121
+  },
+  "123": {
+    "name": "GCC_QUPV3_WRAP2_S1_CLK_SRC",
+    "new_id": 122
+  },
+  "124": {
+    "name": "GCC_QUPV3_WRAP2_S2_CLK",
+    "new_id": 123
+  },
+  "125": {
+    "name": "GCC_QUPV3_WRAP2_S2_CLK_SRC",
+    "new_id": 124
+  },
+  "126": {
+    "name": "GCC_QUPV3_WRAP2_S3_CLK",
+    "new_id": 125
+  },
+  "127": {
+    "name": "GCC_QUPV3_WRAP2_S3_CLK_SRC",
+    "new_id": 126
+  },
+  "128": {
+    "name": "GCC_QUPV3_WRAP2_S4_CLK",
+    "new_id": 127
+  },
+  "129": {
+    "name": "GCC_QUPV3_WRAP2_S4_CLK_SRC",
+    "new_id": 128
+  },
+  "13": {
+    "name": "GCC_CAMERA_SF_AXI_CLK",
+    "new_id": 12
+  },
+  "130": {
+    "name": "GCC_QUPV3_WRAP2_S5_CLK",
+    "new_id": 129
+  },
+  "131": {
+    "name": "GCC_QUPV3_WRAP2_S5_CLK_SRC",
+    "new_id": 130
+  },
+  "132": {
+    "name": "GCC_QUPV3_WRAP_0_M_AHB_CLK",
+    "new_id": 131
+  },
+  "133": {
+    "name": "GCC_QUPV3_WRAP_0_S_AHB_CLK",
+    "new_id": 132
+  },
+  "134": {
+    "name": "GCC_QUPV3_WRAP_1_M_AHB_CLK",
+    "new_id": 133
+  },
+  "135": {
+    "name": "GCC_QUPV3_WRAP_1_S_AHB_CLK",
+    "new_id": 134
+  },
+  "136": {
+    "name": "GCC_QUPV3_WRAP_2_M_AHB_CLK",
+    "new_id": 135
+  },
+  "137": {
+    "name": "GCC_QUPV3_WRAP_2_S_AHB_CLK",
+    "new_id": 136
+  },
+  "138": {
+    "name": "GCC_SDCC2_AHB_CLK",
+    "new_id": 137
+  },
+  "139": {
+    "name": "GCC_SDCC2_APPS_CLK",
+    "new_id": 138
+  },
+  "14": {
+    "name": "GCC_CAMERA_XO_CLK",
+    "new_id": 13
+  },
+  "140": {
+    "name": "GCC_SDCC2_APPS_CLK_SRC",
+    "new_id": 139
+  },
+  "141": {
+    "name": "GCC_SDCC4_AHB_CLK",
+    "new_id": 140
+  },
+  "142": {
+    "name": "GCC_SDCC4_APPS_CLK",
+    "new_id": 141
+  },
+  "143": {
+    "name": "GCC_SDCC4_APPS_CLK_SRC",
+    "new_id": 142
+  },
+  "144": {
+    "name": "GCC_SYS_NOC_CPUSS_AHB_CLK",
+    "new_id": 143
+  },
+  "145": {
+    "name": "GCC_TSIF_AHB_CLK",
+    "new_id": 144
+  },
+  "146": {
+    "name": "GCC_TSIF_INACTIVITY_TIMERS_CLK",
+    "new_id": 145
+  },
+  "147": {
+    "name": "GCC_TSIF_REF_CLK",
+    "new_id": 146
+  },
+  "148": {
+    "name": "GCC_TSIF_REF_CLK_SRC",
+    "new_id": 147
+  },
+  "149": {
+    "name": "GCC_UFS_1X_CLKREF_EN",
+    "new_id": 148
+  },
+  "15": {
+    "name": "GCC_CFG_NOC_USB3_PRIM_AXI_CLK",
+    "new_id": 14
+  },
+  "150": {
+    "name": "GCC_UFS_CARD_AHB_CLK",
+    "new_id": 149
+  },
+  "151": {
+    "name": "GCC_UFS_CARD_AXI_CLK",
+    "new_id": 150
+  },
+  "152": {
+    "name": "GCC_UFS_CARD_AXI_CLK_SRC",
+    "new_id": 151
+  },
+  "154": {
+    "name": "GCC_UFS_CARD_ICE_CORE_CLK",
+    "new_id": 152
+  },
+  "155": {
+    "name": "GCC_UFS_CARD_ICE_CORE_CLK_SRC",
+    "new_id": 153
+  },
+  "157": {
+    "name": "GCC_UFS_CARD_PHY_AUX_CLK",
+    "new_id": 154
+  },
+  "158": {
+    "name": "GCC_UFS_CARD_PHY_AUX_CLK_SRC",
+    "new_id": 155
+  },
+  "16": {
+    "name": "GCC_CFG_NOC_USB3_SEC_AXI_CLK",
+    "new_id": 15
+  },
+  "160": {
+    "name": "GCC_UFS_CARD_RX_SYMBOL_0_CLK",
+    "new_id": 156
+  },
+  "161": {
+    "name": "GCC_UFS_CARD_RX_SYMBOL_1_CLK",
+    "new_id": 157
+  },
+  "162": {
+    "name": "GCC_UFS_CARD_TX_SYMBOL_0_CLK",
+    "new_id": 158
+  },
+  "163": {
+    "name": "GCC_UFS_CARD_UNIPRO_CORE_CLK",
+    "new_id": 159
+  },
+  "164": {
+    "name": "GCC_UFS_CARD_UNIPRO_CORE_CLK_SRC",
+    "new_id": 160
+  },
+  "166": {
+    "name": "GCC_UFS_PHY_AHB_CLK",
+    "new_id": 161
+  },
+  "167": {
+    "name": "GCC_UFS_PHY_AXI_CLK",
+    "new_id": 162
+  },
+  "168": {
+    "name": "GCC_UFS_PHY_AXI_CLK_SRC",
+    "new_id": 163
+  },
+  "17": {
+    "name": "GCC_CPUSS_AHB_CLK",
+    "new_id": 16
+  },
+  "170": {
+    "name": "GCC_UFS_PHY_ICE_CORE_CLK",
+    "new_id": 164
+  },
+  "171": {
+    "name": "GCC_UFS_PHY_ICE_CORE_CLK_SRC",
+    "new_id": 165
+  },
+  "173": {
+    "name": "GCC_UFS_PHY_PHY_AUX_CLK",
+    "new_id": 166
+  },
+  "174": {
+    "name": "GCC_UFS_PHY_PHY_AUX_CLK_SRC",
+    "new_id": 167
+  },
+  "176": {
+    "name": "GCC_UFS_PHY_RX_SYMBOL_0_CLK",
+    "new_id": 168
+  },
+  "177": {
+    "name": "GCC_UFS_PHY_RX_SYMBOL_1_CLK",
+    "new_id": 169
+  },
+  "178": {
+    "name": "GCC_UFS_PHY_TX_SYMBOL_0_CLK",
+    "new_id": 170
+  },
+  "179": {
+    "name": "GCC_UFS_PHY_UNIPRO_CORE_CLK",
+    "new_id": 171
+  },
+  "18": {
+    "name": "GCC_CPUSS_AHB_CLK_SRC",
+    "new_id": 17
+  },
+  "180": {
+    "name": "GCC_UFS_PHY_UNIPRO_CORE_CLK_SRC",
+    "new_id": 172
+  },
+  "182": {
+    "name": "GCC_USB30_PRIM_MASTER_CLK",
+    "new_id": 173
+  },
+  "183": {
+    "name": "GCC_USB30_PRIM_MASTER_CLK_SRC",
+    "new_id": 174
+  },
+  "184": {
+    "name": "GCC_USB30_PRIM_MOCK_UTMI_CLK",
+    "new_id": 175
+  },
+  "185": {
+    "name": "GCC_USB30_PRIM_MOCK_UTMI_CLK_SRC",
+    "new_id": 176
+  },
+  "186": {
+    "name": "GCC_USB30_PRIM_MOCK_UTMI_POSTDIV_CLK_SRC",
+    "new_id": 177
+  },
+  "187": {
+    "name": "GCC_USB30_PRIM_SLEEP_CLK",
+    "new_id": 178
+  },
+  "188": {
+    "name": "GCC_USB30_SEC_MASTER_CLK",
+    "new_id": 179
+  },
+  "189": {
+    "name": "GCC_USB30_SEC_MASTER_CLK_SRC",
+    "new_id": 180
+  },
+  "19": {
+    "name": "GCC_CPUSS_AHB_POSTDIV_CLK_SRC",
+    "new_id": 18
+  },
+  "190": {
+    "name": "GCC_USB30_SEC_MOCK_UTMI_CLK",
+    "new_id": 181
+  },
+  "191": {
+    "name": "GCC_USB30_SEC_MOCK_UTMI_CLK_SRC",
+    "new_id": 182
+  },
+  "192": {
+    "name": "GCC_USB30_SEC_MOCK_UTMI_POSTDIV_CLK_SRC",
+    "new_id": 183
+  },
+  "193": {
+    "name": "GCC_USB30_SEC_SLEEP_CLK",
+    "new_id": 184
+  },
+  "194": {
+    "name": "GCC_USB3_PRIM_PHY_AUX_CLK",
+    "new_id": 185
+  },
+  "195": {
+    "name": "GCC_USB3_PRIM_PHY_AUX_CLK_SRC",
+    "new_id": 186
+  },
+  "196": {
+    "name": "GCC_USB3_PRIM_PHY_COM_AUX_CLK",
+    "new_id": 187
+  },
+  "197": {
+    "name": "GCC_USB3_PRIM_PHY_PIPE_CLK",
+    "new_id": 188
+  },
+  "198": {
+    "name": "GCC_USB3_PRIM_PHY_PIPE_CLK_SRC",
+    "new_id": 189
+  },
+  "199": {
+    "name": "GCC_USB3_SEC_CLKREF_EN",
+    "new_id": 190
+  },
+  "20": {
+    "name": "GCC_CPUSS_DVM_BUS_CLK",
+    "new_id": 19
+  },
+  "200": {
+    "name": "GCC_USB3_SEC_PHY_AUX_CLK",
+    "new_id": 191
+  },
+  "201": {
+    "name": "GCC_USB3_SEC_PHY_AUX_CLK_SRC",
+    "new_id": 192
+  },
+  "202": {
+    "name": "GCC_USB3_SEC_PHY_COM_AUX_CLK",
+    "new_id": 193
+  },
+  "203": {
+    "name": "GCC_USB3_SEC_PHY_PIPE_CLK",
+    "new_id": 194
+  },
+  "204": {
+    "name": "GCC_USB3_SEC_PHY_PIPE_CLK_SRC",
+    "new_id": 195
+  },
+  "205": {
+    "name": "GCC_VIDEO_AHB_CLK",
+    "new_id": 196
+  },
+  "206": {
+    "name": "GCC_VIDEO_AXI0_CLK",
+    "new_id": 197
+  },
+  "207": {
+    "name": "GCC_VIDEO_AXI1_CLK",
+    "new_id": 198
+  },
+  "208": {
+    "name": "GCC_VIDEO_XO_CLK",
+    "new_id": 199
+  },
+  "209": {
+    "name": "GPLL0",
+    "new_id": 0
+  },
+  "21": {
+    "name": "GCC_CPUSS_RBCPR_CLK",
+    "new_id": 20
+  },
+  "210": {
+    "name": "GPLL0_OUT_EVEN",
+    "new_id": 1
+  },
+  "211": {
+    "name": "GPLL9",
+    "new_id": 3
+  },
+  "22": {
+    "name": "GCC_DDRSS_GPU_AXI_CLK",
+    "new_id": 21
+  },
+  "23": {
+    "name": "GCC_DDRSS_PCIE_SF_TBU_CLK",
+    "new_id": 22
+  },
+  "24": {
+    "name": "GCC_DISP_AHB_CLK",
+    "new_id": 23
+  },
+  "25": {
+    "name": "GCC_DISP_HF_AXI_CLK",
+    "new_id": 24
+  },
+  "26": {
+    "name": "GCC_DISP_SF_AXI_CLK",
+    "new_id": 25
+  },
+  "27": {
+    "name": "GCC_DISP_XO_CLK",
+    "new_id": 26
+  },
+  "28": {
+    "name": "GCC_GP1_CLK",
+    "new_id": 27
+  },
+  "29": {
+    "name": "GCC_GP1_CLK_SRC",
+    "new_id": 28
+  },
+  "3": {
+    "name": "GCC_AGGRE_NOC_PCIE_TBU_CLK",
+    "new_id": 4
+  },
+  "30": {
+    "name": "GCC_GP2_CLK",
+    "new_id": 29
+  },
+  "31": {
+    "name": "GCC_GP2_CLK_SRC",
+    "new_id": 30
+  },
+  "32": {
+    "name": "GCC_GP3_CLK",
+    "new_id": 31
+  },
+  "33": {
+    "name": "GCC_GP3_CLK_SRC",
+    "new_id": 32
+  },
+  "34": {
+    "name": "GCC_GPU_CFG_AHB_CLK",
+    "new_id": 33
+  },
+  "35": {
+    "name": "GCC_GPU_GPLL0_CLK_SRC",
+    "new_id": 34
+  },
+  "36": {
+    "name": "GCC_GPU_GPLL0_DIV_CLK_SRC",
+    "new_id": 35
+  },
+  "37": {
+    "name": "GCC_GPU_IREF_EN",
+    "new_id": 36
+  },
+  "38": {
+    "name": "GCC_GPU_MEMNOC_GFX_CLK",
+    "new_id": 37
+  },
+  "39": {
+    "name": "GCC_GPU_SNOC_DVM_GFX_CLK",
+    "new_id": 38
+  },
+  "4": {
+    "name": "GCC_AGGRE_UFS_CARD_AXI_CLK",
+    "new_id": 5
+  },
+  "40": {
+    "name": "GCC_NPU_AXI_CLK",
+    "new_id": 39
+  },
+  "41": {
+    "name": "GCC_NPU_BWMON_AXI_CLK",
+    "new_id": 40
+  },
+  "42": {
+    "name": "GCC_NPU_BWMON_CFG_AHB_CLK",
+    "new_id": 41
+  },
+  "43": {
+    "name": "GCC_NPU_CFG_AHB_CLK",
+    "new_id": 42
+  },
+  "44": {
+    "name": "GCC_NPU_DMA_CLK",
+    "new_id": 43
+  },
+  "45": {
+    "name": "GCC_NPU_GPLL0_CLK_SRC",
+    "new_id": 44
+  },
+  "46": {
+    "name": "GCC_NPU_GPLL0_DIV_CLK_SRC",
+    "new_id": 45
+  },
+  "47": {
+    "name": "GCC_PCIE0_PHY_REFGEN_CLK",
+    "new_id": 46
+  },
+  "48": {
+    "name": "GCC_PCIE1_PHY_REFGEN_CLK",
+    "new_id": 47
+  },
+  "49": {
+    "name": "GCC_PCIE2_PHY_REFGEN_CLK",
+    "new_id": 48
+  },
+  "50": {
+    "name": "GCC_PCIE_0_AUX_CLK",
+    "new_id": 49
+  },
+  "51": {
+    "name": "GCC_PCIE_0_AUX_CLK_SRC",
+    "new_id": 50
+  },
+  "52": {
+    "name": "GCC_PCIE_0_CFG_AHB_CLK",
+    "new_id": 51
+  },
+  "53": {
+    "name": "GCC_PCIE_0_MSTR_AXI_CLK",
+    "new_id": 52
+  },
+  "54": {
+    "name": "GCC_PCIE_0_PIPE_CLK",
+    "new_id": 53
+  },
+  "55": {
+    "name": "GCC_PCIE_0_SLV_AXI_CLK",
+    "new_id": 54
+  },
+  "56": {
+    "name": "GCC_PCIE_0_SLV_Q2A_AXI_CLK",
+    "new_id": 55
+  },
+  "57": {
+    "name": "GCC_PCIE_1_AUX_CLK",
+    "new_id": 56
+  },
+  "58": {
+    "name": "GCC_PCIE_1_AUX_CLK_SRC",
+    "new_id": 57
+  },
+  "59": {
+    "name": "GCC_PCIE_1_CFG_AHB_CLK",
+    "new_id": 58
+  },
+  "60": {
+    "name": "GCC_PCIE_1_MSTR_AXI_CLK",
+    "new_id": 59
+  },
+  "61": {
+    "name": "GCC_PCIE_1_PIPE_CLK",
+    "new_id": 60
+  },
+  "62": {
+    "name": "GCC_PCIE_1_SLV_AXI_CLK",
+    "new_id": 61
+  },
+  "63": {
+    "name": "GCC_PCIE_1_SLV_Q2A_AXI_CLK",
+    "new_id": 62
+  },
+  "64": {
+    "name": "GCC_PCIE_2_AUX_CLK",
+    "new_id": 63
+  },
+  "65": {
+    "name": "GCC_PCIE_2_AUX_CLK_SRC",
+    "new_id": 64
+  },
+  "66": {
+    "name": "GCC_PCIE_2_CFG_AHB_CLK",
+    "new_id": 65
+  },
+  "67": {
+    "name": "GCC_PCIE_2_MSTR_AXI_CLK",
+    "new_id": 66
+  },
+  "68": {
+    "name": "GCC_PCIE_2_PIPE_CLK",
+    "new_id": 67
+  },
+  "69": {
+    "name": "GCC_PCIE_2_SLV_AXI_CLK",
+    "new_id": 68
+  },
+  "70": {
+    "name": "GCC_PCIE_2_SLV_Q2A_AXI_CLK",
+    "new_id": 69
+  },
+  "71": {
+    "name": "GCC_PCIE_MDM_CLKREF_EN",
+    "new_id": 70
+  },
+  "72": {
+    "name": "GCC_PCIE_PHY_AUX_CLK",
+    "new_id": 71
+  },
+  "73": {
+    "name": "GCC_PCIE_PHY_REFGEN_CLK_SRC",
+    "new_id": 72
+  },
+  "74": {
+    "name": "GCC_PCIE_WIFI_CLKREF_EN",
+    "new_id": 73
+  },
+  "75": {
+    "name": "GCC_PCIE_WIGIG_CLKREF_EN",
+    "new_id": 74
+  },
+  "76": {
+    "name": "GCC_PDM2_CLK",
+    "new_id": 75
+  },
+  "77": {
+    "name": "GCC_PDM2_CLK_SRC",
+    "new_id": 76
+  },
+  "78": {
+    "name": "GCC_PDM_AHB_CLK",
+    "new_id": 77
+  },
+  "79": {
+    "name": "GCC_PDM_XO4_CLK",
+    "new_id": 78
+  },
+  "8": {
+    "name": "GCC_AGGRE_USB3_PRIM_AXI_CLK",
+    "new_id": 7
+  },
+  "80": {
+    "name": "GCC_PRNG_AHB_CLK",
+    "new_id": 79
+  },
+  "81": {
+    "name": "GCC_QMIP_CAMERA_NRT_AHB_CLK",
+    "new_id": 80
+  },
+  "82": {
+    "name": "GCC_QMIP_CAMERA_RT_AHB_CLK",
+    "new_id": 81
+  },
+  "83": {
+    "name": "GCC_QMIP_DISP_AHB_CLK",
+    "new_id": 82
+  },
+  "84": {
+    "name": "GCC_QMIP_VIDEO_CVP_AHB_CLK",
+    "new_id": 83
+  },
+  "85": {
+    "name": "GCC_QMIP_VIDEO_VCODEC_AHB_CLK",
+    "new_id": 84
+  },
+  "86": {
+    "name": "GCC_QUPV3_WRAP0_CORE_2X_CLK",
+    "new_id": 85
+  },
+  "87": {
+    "name": "GCC_QUPV3_WRAP0_CORE_CLK",
+    "new_id": 86
+  },
+  "88": {
+    "name": "GCC_QUPV3_WRAP0_S0_CLK",
+    "new_id": 87
+  },
+  "89": {
+    "name": "GCC_QUPV3_WRAP0_S0_CLK_SRC",
+    "new_id": 88
+  },
+  "9": {
+    "name": "GCC_AGGRE_USB3_SEC_AXI_CLK",
+    "new_id": 8
+  },
+  "90": {
+    "name": "GCC_QUPV3_WRAP0_S1_CLK",
+    "new_id": 89
+  },
+  "91": {
+    "name": "GCC_QUPV3_WRAP0_S1_CLK_SRC",
+    "new_id": 90
+  },
+  "92": {
+    "name": "GCC_QUPV3_WRAP0_S2_CLK",
+    "new_id": 91
+  },
+  "93": {
+    "name": "GCC_QUPV3_WRAP0_S2_CLK_SRC",
+    "new_id": 92
+  },
+  "94": {
+    "name": "GCC_QUPV3_WRAP0_S3_CLK",
+    "new_id": 93
+  },
+  "95": {
+    "name": "GCC_QUPV3_WRAP0_S3_CLK_SRC",
+    "new_id": 94
+  },
+  "96": {
+    "name": "GCC_QUPV3_WRAP0_S4_CLK",
+    "new_id": 95
+  },
+  "97": {
+    "name": "GCC_QUPV3_WRAP0_S4_CLK_SRC",
+    "new_id": 96
+  },
+  "98": {
+    "name": "GCC_QUPV3_WRAP0_S5_CLK",
+    "new_id": 97
+  },
+  "99": {
+    "name": "GCC_QUPV3_WRAP0_S5_CLK_SRC",
+    "new_id": 98
+  }
+}

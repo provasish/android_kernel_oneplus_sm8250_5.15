@@ -27,6 +27,7 @@ Commands:
   info              Print resolved target and OPLUS_FEATURE_* matrix
   modules           Build enabled oplus/ kernel modules against shared KDIR
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
+  dt-migrate        Migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
   help              Show this message
 
 Environment overrides:
@@ -100,6 +101,23 @@ cmd_extract_stock() {
 		--out "${ROOT_DIR}/stock/${OPLUS_TARGET}"
 }
 
+cmd_dt_migrate() {
+	eval "$(eval_env)"
+	local stock_dir="${ROOT_DIR}/stock/${OPLUS_TARGET}"
+	local in_dtb="${stock_dir}/dtb.${OPLUS_DTB_IDX}.dtb"
+	local in_dtbo="${stock_dir}/dtbo.${OPLUS_DTBO_IDX}.dtbo"
+	local out_dir="${ROOT_DIR}/out/${OPLUS_TARGET}/dtb"
+	if [[ ! -f "$in_dtb" ]]; then
+		echo "error: missing $in_dtb (run extract-stock first)" >&2
+		exit 2
+	fi
+	python3 "${ROOT_DIR}/tools/sm8250/dt_migrate.py" \
+		--in-dtb "$in_dtb" \
+		${in_dtbo:+$([[ -f "$in_dtbo" ]] && printf -- "--stock-dtbo %s" "$in_dtbo")} \
+		--out-dtb "${out_dir}/kona-5.15-${OPLUS_TARGET}.dtb" \
+		--report "${out_dir}/migration-report.json"
+}
+
 cmd="${1:-help}"
 shift || true
 
@@ -107,6 +125,7 @@ case "$cmd" in
 info)          cmd_info ;;
 modules)       cmd_modules "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;
+dt-migrate)    cmd_dt_migrate "$@" ;;
 help|-h|--help) usage ;;
 *)
 	echo "Unknown command: $cmd" >&2
