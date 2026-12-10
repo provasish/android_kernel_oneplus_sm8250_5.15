@@ -513,8 +513,32 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         scm.props["compatible"] = '"qcom,scm"'
 
     dma_dev = root.ensure("/soc/dma_dev")
-    if "compatible" not in dma_dev.props:
-        dma_dev.props["compatible"] = '"qcom,msm-dma-dev"'
+    dma_dev.props["compatible"] = '"qcom,iommu-dma"'
+    cma_node = root.get("/reserved-memory/linux,cma")
+    if cma_node is not None:
+        if "phandle" in cma_node.props:
+            cma_ph = parse_u32_cells(cma_node.props["phandle"])[0]
+        else:
+            cma_ph = alloc.alloc("linux_cma")
+            cma_node.props["phandle"] = f"<0x{cma_ph:x}>"
+        dma_dev.props["memory-region"] = f"<0x{cma_ph:x}>"
+
+    # Camera 5.15 base DT contracts (matches Find X3 boot52 / camera-impl):
+    # - cam_smmu needs "simple-bus" so child context banks enumerate on platform bus
+    # - a5@ac00000 migrated from 4.19 qcom,cam-a5 to 5.15 qcom,cam-icp_v1
+    # Note: bwmon4/5 are intentionally left untouched until full qcom,dcvs +
+    # freq-table nodes are migrated (bwmon.c requires target-dev -> qcom,dcvs-hw).
+    cam_smmu = root.get("/soc/qcom,cam_smmu")
+    if cam_smmu is not None:
+        cam_smmu.props["compatible"] = r'"qcom,msm-cam-smmu\0simple-bus"'
+
+    cam_a5 = root.get("/soc/qcom,a5@ac00000")
+    if cam_a5 is not None:
+        cam_a5.props["compatible"] = '"qcom,cam-icp_v1"'
+        cam_a5.props["reg-names"] = r'"icp_qgic\0icp_sierra\0icp_csr"'
+        cam_a5.props["interrupt-names"] = '"icp"'
+        cam_a5.props["icp-version"] = "<0x100>"
+        cam_a5.props["qos-val"] = "<0xa0a>"
 
     pdc = root.get("/soc/interrupt-controller@b220000")
     if pdc and '"qcom,pdc"' not in (pdc.props.get("compatible") or ""):
@@ -766,6 +790,26 @@ def gate_migrated_dt(root: DTNode) -> None:
             raise SystemExit("GATE FAIL: gmu@3d6a000 missing qcom,iommu-dma = disabled")
         if "mboxes" in gmu.props:
             raise SystemExit("GATE FAIL: gmu@3d6a000 still has 4.19 aop mboxes")
+
+    # Fastmap / SMMU readiness gate: qcom_iommu_util.ko binds "qcom,iommu-dma"
+    # with memory-region pointing to /reserved-memory/linux,cma; without it
+    # qcom_dma_iommu_is_ready() stays false and arm-smmu defers (-517) forever.
+    dma_dev = root.get("/soc/dma_dev")
+    if dma_dev is None or dma_dev.props.get("compatible") != '"qcom,iommu-dma"':
+        raise SystemExit("GATE FAIL: /soc/dma_dev must have compatible = qcom,iommu-dma")
+    dma_mr = parse_u32_cells(dma_dev.props.get("memory-region") or "")
+    cma_node = root.get("/reserved-memory/linux,cma")
+    cma_ph = parse_u32_cells(cma_node.props.get("phandle") or "") if cma_node else []
+    if not dma_mr or len(dma_mr) != 1 or not cma_ph or dma_mr[0] != cma_ph[0]:
+        raise SystemExit("GATE FAIL: /soc/dma_dev memory-region must point to /reserved-memory/linux,cma")
+
+    cam_smmu = root.get("/soc/qcom,cam_smmu")
+    if cam_smmu is not None and "simple-bus" not in (cam_smmu.props.get("compatible") or ""):
+        raise SystemExit("GATE FAIL: /soc/qcom,cam_smmu missing simple-bus compatible")
+
+    cam_a5 = root.get("/soc/qcom,a5@ac00000")
+    if cam_a5 is not None and cam_a5.props.get("compatible") != '"qcom,cam-icp_v1"':
+        raise SystemExit("GATE FAIL: /soc/qcom,a5@ac00000 must have compatible = qcom,cam-icp_v1")
 
 
 def find_tool(name: str, fallback: str | None = None) -> str:
