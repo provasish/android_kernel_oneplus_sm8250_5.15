@@ -703,6 +703,56 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     return report
 
 
+# PMIC5 ADC channels the 5.15 qcom-spmi-adc5 driver knows by name
+# (drivers/iio/adc/qcom-spmi-adc5.c, adc5_chans_pmic[].datasheet_name).
+# A 4.19 DTBO channel whose `reg` is outside this set makes the *whole*
+# vadc@3100 probe fail with -EINVAL (qcom-spmi-adc5.c:1008-1011), which then
+# pins smb5 -> qpnp-pdphy -> ssphy/ssusb through -EPROBE_DEFER and leaves the
+# board without a UDC (no USB/adb). Those channel nodes only exist after the
+# stock DTBO is applied, so the base DTB cannot edit them directly; instead we
+# pre-create them with status="disabled", which survives the overlay merge and
+# makes for_each_available_child_of_node() skip them.
+# 0x99 is ADC5_SBUx ("chg_sbux"): smb5 requests it as IO channel
+# "sbux_res" (smb5-lib.c) and fails probe with -ENOENT if it is absent, so
+# it must stay enabled even though its 4.19 node name looks unusual.
+ADC5_PMIC_VALID_REGS = frozenset({
+    0x00, 0x01, 0x06, 0x07, 0x08, 0x09, 0x0E, 0x1E,
+    0x2A, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50,
+    0x52, 0x53, 0x54, 0x55, 0x6A, 0x83, 0x84, 0x99, 0xA5,
+})
+
+
+def disable_invalid_adc_channels(root: DTNode, dtbo_root: DTNode | None) -> list[str]:
+    """Disable 4.19 DTBO ADC channels that have no PMIC5 table entry."""
+    if dtbo_root is None:
+        return []
+    spmi_name = None
+    for _path, node in root.walk():
+        if node.name.startswith("qcom,spmi@"):
+            spmi_name = node.name
+            break
+    if spmi_name is None:
+        return []
+
+    disabled: list[str] = []
+    for path, node in dtbo_root.walk():
+        if node.name != "vadc@3100":
+            continue
+        pmic = path.rstrip("/").split("/")[-2]
+        for ch_name, ch in node.children.items():
+            raw = ch.props.get("reg")
+            if not raw:
+                continue
+            cells = parse_u32_cells(raw)
+            if not cells or cells[0] in ADC5_PMIC_VALID_REGS:
+                continue
+            stub_path = f"/soc/{spmi_name}/{pmic}/vadc@3100/{ch_name}"
+            stub = root.ensure(stub_path)
+            stub.props["status"] = '"disabled"'
+            disabled.append(f"{stub_path} reg=0x{cells[0]:x}")
+    return disabled
+
+
 def gate_migrated_dt(root: DTNode) -> None:
     """Fail the build if any migrated RPMh drv@N lacks channel@0.
 
@@ -840,13 +890,15 @@ def main() -> None:
     root = parse_dts(raw_dts)
     used_phandles = collect_phandles(root)
 
+    dtbo_root = None
     if args.stock_dtbo:
         dtbo_dts = subprocess.check_output(
             [dtc, "-I", "dtb", "-O", "dts", str(args.stock_dtbo)],
             stderr=subprocess.DEVNULL,
             text=True,
         )
-        used_phandles |= collect_phandles(parse_dts(dtbo_dts))
+        dtbo_root = parse_dts(dtbo_dts)
+        used_phandles |= collect_phandles(dtbo_root)
 
     raw_map = json.loads(GCC_MAP_PATH.read_text())
     gcc_map = {int(k): int(v["new_id"]) for k, v in raw_map.items()}
@@ -860,6 +912,7 @@ def main() -> None:
 
     alloc = PhandleAllocator(used_phandles)
     report = migrate_tree(root, alloc, gcc_map)
+    report["adc_disabled"] = disable_invalid_adc_channels(root, dtbo_root)
     gate_migrated_dt(root)
 
     args.out_dtb.parent.mkdir(parents=True, exist_ok=True)
@@ -887,6 +940,28 @@ def main() -> None:
         )
         report["fdtoverlay_check"] = "PASS"
         report["merged_dtb_size"] = merged.stat().st_size
+
+        # The merged tree is what ABL actually hands to the kernel: verify the
+        # disabled-channel stubs survived the stock DTBO merge, otherwise
+        # vadc@3100 fails again with -EINVAL and USB stays dead.
+        if report.get("adc_disabled"):
+            merged_root = parse_dts(
+                subprocess.check_output(
+                    [dtc, "-I", "dtb", "-O", "dts", str(merged)],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                )
+            )
+            for entry in report["adc_disabled"]:
+                path = entry.split(" reg=")[0]
+                node = merged_root.get(path)
+                if node is None:
+                    raise SystemExit(
+                        f"GATE FAIL: merged DT lost disabled stub {path}")
+                if node.props.get("status") != '"disabled"':
+                    raise SystemExit(
+                        f"GATE FAIL: merged DT re-enabled {path} "
+                        f"(status={node.props.get('status')!r})")
 
     if args.report:
         args.report.write_text(json.dumps(report, indent=2) + "\n")
