@@ -468,6 +468,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
 
     apps_smmu = root.get("/soc/apps-smmu@15000000")
     if apps_smmu:
+        apps_smmu.props["qcom,active-only"] = None
         apps_smmu.props["interconnects"] = fmt_u32_cells([
             noc_ph["system_noc"], 0x35, noc_ph["config_noc"], 0x210,
         ])
@@ -503,6 +504,8 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             noc_ph["gem_noc"], 0x02, noc_ph["config_noc"], 0x223,
         ])
         ssusb.props["interconnect-names"] = r'"usb-ddr\0usb-ipa\0ddr-usb"'
+        ssusb.props["qcom,interconnect-values-nom"] = "<0xf4240 0x1312d0 0x00 0x960 0x00 0x9c40>"
+        ssusb.props["qcom,interconnect-values-svs"] = "<0x3a980 0xaae60 0x00 0x960 0x00 0x9c40>"
 
     # --- R08: Core SoC contract fixes ---
     scm = root.ensure("/firmware/qcom_scm")
@@ -551,15 +554,45 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
                     if sv == '"/soc/rsc@af20000/sde_rsc_rpmh"':
                         syms.props[sk] = '"/soc/rsc@af20000/drv@0/sde_rsc_rpmh"'
 
-    # --- R09: USB QMP PHY (3-cell -> 2-cell) + DWC3 + MDSS/KGSL ---
+    # --- R09: USB QMP PHYs (all nodes: 3->2 + strip 0xffffffff + reg-offset<=14 + pipe_clk) + DWC3 + MDSS/KGSL/GMU ---
+    for path, node in root.walk():
+        if "qcom,qmp-phy-init-seq" in node.props and node.props["qcom,qmp-phy-init-seq"]:
+            cells = parse_u32_cells(node.props["qcom,qmp-phy-init-seq"])
+            if cells:
+                if len(cells) % 3 == 0:
+                    compact = []
+                    for i in range(0, len(cells), 3):
+                        compact.extend((cells[i], cells[i + 1]))
+                else:
+                    compact = list(cells)
+                while len(compact) >= 2 and compact[-2] == 0xffffffff and compact[-1] == 0xffffffff:
+                    compact = compact[:-2]
+                node.props["qcom,qmp-phy-init-seq"] = fmt_u32_cells(compact)
+
     ssphy = root.get("/soc/ssphy@88e8000")
-    if ssphy and "qcom,qmp-phy-init-seq" in ssphy.props:
-        cells = parse_u32_cells(ssphy.props["qcom,qmp-phy-init-seq"])
-        if cells and len(cells) % 3 == 0:
-            compact = []
-            for i in range(0, len(cells), 3):
-                compact.extend((cells[i], cells[i + 1]))
-            ssphy.props["qcom,qmp-phy-init-seq"] = fmt_u32_cells(compact)
+    if ssphy:
+        if "qcom,qmp-phy-reg-offset" in ssphy.props and ssphy.props["qcom,qmp-phy-reg-offset"]:
+            ro = parse_u32_cells(ssphy.props["qcom,qmp-phy-reg-offset"])
+            if ro and len(ro) == 15 and ro[7] == 0x2a18 and ro[13] == 0x0c:
+                ro = ro[:7] + ro[8:13] + ro[14:]
+                ssphy.props["qcom,qmp-phy-reg-offset"] = fmt_u32_cells(ro)
+        if "clocks" in ssphy.props and ssphy.props["clocks"]:
+            sc = parse_u32_cells(ssphy.props["clocks"])
+            if sc:
+                new_sc, idx = [], 0
+                while idx < len(sc):
+                    if idx + 1 < len(sc) and sc[idx] == gcc_phandle and sc[idx + 1] == 0x01:
+                        new_sc.append(pipe_ph)
+                        idx += 2
+                    else:
+                        new_sc.append(sc[idx])
+                        idx += 1
+                ssphy.props["clocks"] = fmt_u32_cells(new_sc)
+
+    ssphy2 = root.get("/soc/ssphy@88eb000")
+    ssusb2 = root.get("/soc/ssusb@a800000")
+    if ssphy2 and ssusb2 and ssusb2.props.get("status") == '"disabled"':
+        ssphy2.props["status"] = '"disabled"'
 
     dwc3 = root.get("/soc/ssusb@a600000/dwc3@a600000")
     if dwc3 and dwc3.props.get("dr_mode") == '"drd"':
@@ -591,12 +624,33 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
                     fmt_u32_cells(flat))
         unsec_cb = mdp.children.get("qcom,smmu_sde_unsec_cb")
         if unsec_cb:
-            unsec_cb.props["qcom,mdp-only-splash-memory"] = None
+            rsvd0 = root.get("/reserved-memory")
+            splash_ph = None
+            if rsvd0:
+                for rname, rnode in rsvd0.children.items():
+                    if rname.startswith("cont_splash_region@"):
+                        if "phandle" in rnode.props:
+                            splash_ph = parse_u32_cells(rnode.props["phandle"])[0]
+                        else:
+                            splash_ph = alloc.alloc("cont_splash_region")
+                            rnode.props["phandle"] = f"<0x{splash_ph:x}>"
+                        break
+            unsec_cb.props["qcom,mdp-only-splash-memory"] = f"<0x{splash_ph:x}>" if splash_ph is not None else None
 
     kgsl = root.get("/soc/qcom,kgsl-3d0@3d00000")
     if kgsl:
         kgsl.props["interconnects"] = fmt_u32_cells([noc_ph["gem_noc"], 0x14, noc_ph["mc_virt"], 0x200])
         kgsl.props["interconnect-names"] = '"gpu_icc_path"'
+        cnames = kgsl.props.get("clock-names") or ""
+        if cnames.endswith(r'\0l3_vote"'):
+            kgsl.props["clock-names"] = cnames[: -len(r'\0l3_vote"')] + '"'
+            kclks = parse_u32_cells(kgsl.props.get("clocks", ""))
+            if kclks and len(kclks) == 12:
+                kgsl.props["clocks"] = fmt_u32_cells(kclks[:10])
+        kgsl.props.setdefault("qcom,bus-table-cnoc", "<0x00 0x64>")
+        kgsl.props.setdefault("qcom,bus-table-ddr", "<0x00 0xbebc2 0x11e1a3 0x1ae1b6 0x209a8e 0x28973c 0x2dc6c0 0x3c9e30 0x5caf6a 0x6b86db 0x7cb163 0xa3140c>")
+        kgsl.props.setdefault("qcom,bus-table-ddr7", "<0x00 0xbebc2 0x11e1a3 0x1ae1b6 0x209a8e 0x28973c 0x2dc6c0 0x3c9e30 0x50a524 0x5caf6a 0x6b86db 0x7cb163>")
+        kgsl.props.setdefault("qcom,bus-table-ddr8", "<0x00 0xbebc2 0x11e1a3 0x1ae1b6 0x209a8e 0x28973c 0x2dc6c0 0x3c9e30 0x5caf6a 0x6b86db 0x7cb163 0xa3140c>")
         rsvd = root.get("/reserved-memory")
         if rsvd:
             for rname, rnode in rsvd.children.items():
@@ -613,9 +667,13 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
 
     gmu = root.get("/soc/qcom,gmu@3d6a000")
     kgsl_smmu = root.get("/soc/kgsl-smmu@3da0000")
-    if gmu and kgsl_smmu and "phandle" in kgsl_smmu.props:
-        smmu_ph = parse_u32_cells(kgsl_smmu.props["phandle"])[0]
-        gmu.props["iommus"] = fmt_u32_cells([smmu_ph, 0x05, 0x400])
+    if gmu:
+        gmu.props.pop("mboxes", None)
+        gmu.props.pop("mbox-names", None)
+        gmu.props["qcom,iommu-dma"] = '"disabled"'
+        if kgsl_smmu and "phandle" in kgsl_smmu.props:
+            smmu_ph = parse_u32_cells(kgsl_smmu.props["phandle"])[0]
+            gmu.props["iommus"] = fmt_u32_cells([smmu_ph, 0x05, 0x400])
 
     report["allocated_phandles"] = {k: hex(v) for k, v in alloc.allocated.items()}
     return report
@@ -660,6 +718,54 @@ def gate_migrated_dt(root: DTNode) -> None:
             raise SystemExit(
                 f"GATE FAIL: mdss_mdp qcom,sde-reg-bus,vectors-KBps "
                 f"has {len(cells)} cells, expected 8")
+        unsec_cb = mdp.children.get("qcom,smmu_sde_unsec_cb")
+        if unsec_cb is not None:
+            sp = parse_u32_cells(unsec_cb.props.get("qcom,mdp-only-splash-memory") or "")
+            if not sp or len(sp) != 1:
+                raise SystemExit(
+                    "GATE FAIL: qcom,smmu_sde_unsec_cb qcom,mdp-only-splash-memory "
+                    "must be a 1-cell phandle to cont_splash_region")
+
+    # USB QMP PHY 5.15 contracts: all init-seq must be even 2-cell pairs without
+    # 0xffffffff sentinel, and reg-offset count must be <= USB3_PHY_REG_MAX (14).
+    gcc = root.get("/soc/qcom,gcc@100000")
+    gcc_ph = parse_u32_cells(gcc.props.get("phandle", ""))[0] if gcc else None
+    for path, node in root.walk():
+        if "qcom,qmp-phy-init-seq" in node.props and node.props["qcom,qmp-phy-init-seq"]:
+            ic = parse_u32_cells(node.props["qcom,qmp-phy-init-seq"]) or []
+            if len(ic) == 0 or len(ic) % 2 != 0:
+                raise SystemExit(
+                    f"GATE FAIL: {path} qcom,qmp-phy-init-seq has {len(ic)} cells (expected even)")
+            if 0xffffffff in ic:
+                raise SystemExit(
+                    f"GATE FAIL: {path} qcom,qmp-phy-init-seq contains 0xffffffff sentinel")
+        if "qcom,qmp-phy-reg-offset" in node.props and node.props["qcom,qmp-phy-reg-offset"]:
+            ro = parse_u32_cells(node.props["qcom,qmp-phy-reg-offset"]) or []
+            if len(ro) > 14:
+                raise SystemExit(
+                    f"GATE FAIL: {path} qcom,qmp-phy-reg-offset has {len(ro)} cells (> 14)")
+
+    ssphy = root.get("/soc/ssphy@88e8000")
+    if ssphy is not None and gcc_ph is not None:
+        sc = parse_u32_cells(ssphy.props.get("clocks", "")) or []
+        for idx in range(len(sc) - 1):
+            if sc[idx] == gcc_ph and sc[idx + 1] == 0x01:
+                raise SystemExit(
+                    "GATE FAIL: ssphy@88e8000 clocks still references 4.19 <&gcc 1>")
+
+    kgsl = root.get("/soc/qcom,kgsl-3d0@3d00000")
+    if kgsl is not None:
+        if "l3_vote" in (kgsl.props.get("clock-names") or ""):
+            raise SystemExit("GATE FAIL: kgsl-3d0 still has 4.19 l3_vote clock")
+        if "qcom,bus-table-ddr" not in kgsl.props:
+            raise SystemExit("GATE FAIL: kgsl-3d0 missing qcom,bus-table-ddr")
+
+    gmu = root.get("/soc/qcom,gmu@3d6a000")
+    if gmu is not None:
+        if gmu.props.get("qcom,iommu-dma") != '"disabled"':
+            raise SystemExit("GATE FAIL: gmu@3d6a000 missing qcom,iommu-dma = disabled")
+        if "mboxes" in gmu.props:
+            raise SystemExit("GATE FAIL: gmu@3d6a000 still has 4.19 aop mboxes")
 
 
 def find_tool(name: str, fallback: str | None = None) -> str:
