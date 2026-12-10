@@ -247,6 +247,7 @@ def main() -> None:
         "fx3sel.lazy_label=1",
         "fx3sel.hb_ms=250",
         "androidboot.boot_devices=soc/1d84000.ufshc",
+        "fx3.odm_manifest_dsds=1",
         "printk.devkmsg=on",
         "log_buf_len=1M",
         "panic=5",
