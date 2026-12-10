@@ -506,6 +506,15 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         ssusb.props["interconnect-names"] = r'"usb-ddr\0usb-ipa\0ddr-usb"'
         ssusb.props["qcom,interconnect-values-nom"] = "<0xf4240 0x1312d0 0x00 0x960 0x00 0x9c40>"
         ssusb.props["qcom,interconnect-values-svs"] = "<0x3a980 0xaae60 0x00 0x960 0x00 0x9c40>"
+        # The stock DTBO injects extcon = <&qcom,usb-pdphy …> into this node.
+        # dwc3_msm_probe() only calls dwc3_ext_event_notify() inside its
+        # "no extcon, no role-switch" branch, so with extcon present the OTG
+        # state machine (and therefore dwc3_msm_core_init(), which populates
+        # the dwc3@a600000 child and registers the UDC) is never started
+        # unless this 5.15 vendor property is present. Without it the board
+        # boots with /sys/class/udc empty and every gadget bind fails -19
+        # until a cable/extcon event arrives.
+        ssusb.props["qcom,msm-probe-core-init"] = None
 
     # --- R08: Core SoC contract fixes ---
     scm = root.ensure("/firmware/qcom_scm")
@@ -844,6 +853,12 @@ def gate_migrated_dt(root: DTNode) -> None:
     # Fastmap / SMMU readiness gate: qcom_iommu_util.ko binds "qcom,iommu-dma"
     # with memory-region pointing to /reserved-memory/linux,cma; without it
     # qcom_dma_iommu_is_ready() stays false and arm-smmu defers (-517) forever.
+    ssusb_gate = root.get("/soc/ssusb@a600000")
+    if ssusb_gate is not None and "qcom,msm-probe-core-init" not in ssusb_gate.props:
+        raise SystemExit(
+            "GATE FAIL: ssusb@a600000 missing qcom,msm-probe-core-init "
+            "(dwc3 OTG state machine would never populate dwc3@a600000)")
+
     dma_dev = root.get("/soc/dma_dev")
     if dma_dev is None or dma_dev.props.get("compatible") != '"qcom,iommu-dma"':
         raise SystemExit("GATE FAIL: /soc/dma_dev must have compatible = qcom,iommu-dma")
