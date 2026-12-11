@@ -106,6 +106,16 @@ def make_dir_entry(name: bytes, ino: int) -> tuple[bytes, list[int], bytes]:
     return (name, fields, b"")
 
 
+def build_bootconfig_footer(text: str) -> bytes:
+    """Build a Linux 5.15 #BOOTCONFIG initrd trailer."""
+    raw = text.encode("ascii")
+    if not raw.endswith(b"\n"):
+        raw += b"\n"
+    pad = 4 - (len(raw) % 4)
+    payload = raw + (b"\x00" * pad)
+    return payload + struct.pack("<II", len(payload), sum(payload)) + b"#BOOTCONFIG\n"
+
+
 def write_cmdline(header: bytearray, cmdline: str) -> None:
     raw = cmdline.encode("ascii")
     if len(raw) >= 512 + 1024:
@@ -223,7 +233,15 @@ def main() -> None:
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
-    new_ramdisk = new_rd_gz + stock_footer
+    if stock_footer:
+        bc_footer = stock_footer
+    else:
+        bc_text = (
+            'kernel.firmware_class.path = "/vendor/firmware,/vendor/firmware_mnt/image,/odm/firmware"\n'
+            'kernel.log_buf_len = "4M"\n'
+        )
+        bc_footer = build_bootconfig_footer(bc_text)
+    new_ramdisk = new_rd_gz + bc_footer
 
     # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
     # fault on unclocked UART MMIO in 5.15, then append required 5.15 flags.
@@ -251,11 +269,16 @@ def main() -> None:
         "printk.devkmsg=on",
         "log_buf_len=1M",
         "panic=5",
+        "bootconfig",
     ]
     for flag in add_flags:
-        key = flag.split("=", 1)[0]
-        if f"{key}=" not in cmdline:
-            cmdline = f"{cmdline} {flag}"
+        if "=" in flag:
+            key = flag.split("=", 1)[0]
+            if f"{key}=" not in cmdline:
+                cmdline = f"{cmdline} {flag}"
+        else:
+            if flag not in cmdline.split():
+                cmdline = f"{cmdline} {flag}"
 
     # Assemble Boot v2 image using stock header + donor 5.15 kernel + new ramdisk + migrated DTB
     header = bytearray(stock["header"])
@@ -300,6 +323,8 @@ def main() -> None:
             "size_under_96mib": len(packed) <= BOOT_CAP_BYTES,
             "modules_load_dep_match": len(missing_dep) == 0,
             "kmsg_wb_overridden": "oplus_kmsg_wb.ko" in overridden_list,
+            "bootconfig_present": bc_footer.endswith(b"#BOOTCONFIG\n") and "bootconfig" in cmdline.split(),
+            "cmdline_under_512b": len(cmdline.encode("ascii")) <= 511,
         },
     }
     if args.report:
