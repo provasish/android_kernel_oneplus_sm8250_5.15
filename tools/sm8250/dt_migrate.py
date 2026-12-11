@@ -369,8 +369,32 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         adsp_glink.props["label"] = '"lpass"'
         apr = adsp_glink.children.get("qcom,apr_tal_rpmsg")
         if apr:
+            # R13: 5.15 qcom_apr.ko enumerates APR service devices exclusively
+            # from apr-service@* child nodes under qcom,apr_tal_rpmsg. Without
+            # them, q6_dlkm fails with "ocm_core_open: Unable to register CORE"
+            # (FX3E5D9 core_no_handle), no ALSA card registers, and Android's
+            # SoundTriggerMiddlewareService loops on getProperties_2_3 (-19).
+            apr.props["#address-cells"] = "<0x01>"
+            apr.props["#size-cells"] = "<0x00>"
             apr.props["compatible"] = '"qcom,apr-v2"'
             apr.props["qcom,apr-domain"] = "<0x04>"
+            apr_services = (
+                (0x03, "qcom,q6core"),
+                (0x04, "qcom,q6afe"),
+                (0x07, "qcom,q6asm"),
+                (0x08, "qcom,q6adm"),
+                (0x09, "qcom,q6mvm"),
+                (0x0A, "qcom,q6cvs"),
+                (0x0B, "qcom,q6cvp"),
+                (0x0C, "qcom,q6usm"),
+                (0x0D, "qcom,q6lsm"),
+            )
+            for reg_id, svc_compat in apr_services:
+                sname = f"apr-service@{reg_id:x}"
+                svc = apr.children.get(sname) or DTNode(sname)
+                svc.props["compatible"] = f'"{svc_compat}"'
+                svc.props["reg"] = fmt_u32_cells([reg_id])
+                apr.children[sname] = svc
 
     # --- R05: GENI I2C GPI-DMA stripping + QUP wrapper compat + BT UART FIFO ---
     for path, node in root.walk():
@@ -680,10 +704,86 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             kclks = parse_u32_cells(kgsl.props.get("clocks", ""))
             if kclks and len(kclks) == 12:
                 kgsl.props["clocks"] = fmt_u32_cells(kclks[:10])
+        # R12: 5.15 graphics-kernel alignment (matches verified Find X3 E5BJ):
+        # (a) drop nvmem-cells so adreno_read_speed_bin() returns 0 without
+        #     requiring nvmem_qfprom / qfprom devlink;
+        # (b) populate mandatory qcom,level (from operating-points-v2) and
+        #     generic qcom,bus-freq/min/max on every nonzero pwrlevel, strip
+        #     4.19 acd/throttle and >587 MHz overclock bins;
+        # (c) add vddcx-supply to qcom,kgsl-iommu@3da0000.
+        kgsl.props.pop("nvmem-cells", None)
+        kgsl.props.pop("nvmem-cell-names", None)
         kgsl.props.setdefault("qcom,bus-table-cnoc", "<0x00 0x64>")
         kgsl.props.setdefault("qcom,bus-table-ddr", "<0x00 0xbebc2 0x11e1a3 0x1ae1b6 0x209a8e 0x28973c 0x2dc6c0 0x3c9e30 0x5caf6a 0x6b86db 0x7cb163 0xa3140c>")
         kgsl.props.setdefault("qcom,bus-table-ddr7", "<0x00 0xbebc2 0x11e1a3 0x1ae1b6 0x209a8e 0x28973c 0x2dc6c0 0x3c9e30 0x50a524 0x5caf6a 0x6b86db 0x7cb163>")
         kgsl.props.setdefault("qcom,bus-table-ddr8", "<0x00 0xbebc2 0x11e1a3 0x1ae1b6 0x209a8e 0x28973c 0x2dc6c0 0x3c9e30 0x5caf6a 0x6b86db 0x7cb163 0xa3140c>")
+
+        opp_levels: dict[int, int] = {
+            587000000: 0x100,
+            525000000: 0xe0,
+            510000000: 0xe0,
+            490000000: 0xc0,
+            441600000: 0x90,
+            400000000: 0x80,
+            330000000: 0x80,
+            305000000: 0x40,
+            205000000: 0x40,
+            150000000: 0x40,
+        }
+        opp_ph = parse_u32_cells(kgsl.props.get("operating-points-v2") or "")
+        if opp_ph:
+            for _p, node in root.walk():
+                ph = parse_u32_cells(node.props.get("phandle") or "")
+                if ph and ph[0] == opp_ph[0]:
+                    for cn in node.children.values():
+                        hz = parse_u32_cells(cn.props.get("opp-hz") or "")
+                        uv = parse_u32_cells(cn.props.get("opp-microvolt") or "")
+                        if hz and uv:
+                            freq = ((hz[0] << 32) | hz[1]) if len(hz) == 2 else hz[0]
+                            opp_levels[freq] = uv[0]
+                    break
+
+        bins = kgsl.children.get("qcom,gpu-pwrlevel-bins")
+        if bins:
+            for bname, bnode in bins.children.items():
+                if not bname.startswith("qcom,gpu-pwrlevels-"):
+                    continue
+                bnode.props.pop("qcom,throttle-pwrlevel", None)
+                orig_levels = list(bnode.children.values())
+                kept: list[DTNode] = []
+                dropped = 0
+                for lv in orig_levels:
+                    fcells = parse_u32_cells(lv.props.get("qcom,gpu-freq") or "")
+                    freq = fcells[0] if fcells else 0
+                    if freq > 587000000:
+                        dropped += 1
+                        continue
+                    kept.append(lv)
+                new_children: OrderedDict[str, DTNode] = OrderedDict()
+                for idx, lv in enumerate(kept):
+                    lv.name = f"qcom,gpu-pwrlevel@{idx}"
+                    lv.props["reg"] = fmt_u32_cells([idx])
+                    lv.props.pop("qcom,acd-level", None)
+                    fcells = parse_u32_cells(lv.props.get("qcom,gpu-freq") or "")
+                    freq = fcells[0] if fcells else 0
+                    if freq > 0:
+                        if freq not in opp_levels:
+                            raise SystemExit(
+                                f"R12 FAIL: unknown GPU freq {freq} in {bname}/{lv.name}"
+                            )
+                        lv.props["qcom,level"] = fmt_u32_cells([opp_levels[freq]])
+                        for key in ("qcom,bus-freq", "qcom,bus-min", "qcom,bus-max"):
+                            if key not in lv.props:
+                                fallback = lv.props.get(key + "-ddr8") or lv.props.get(key + "-ddr7")
+                                if fallback:
+                                    lv.props[key] = fallback
+                    new_children[lv.name] = lv
+                bnode.children = new_children
+                if dropped > 0 and "qcom,initial-pwrlevel" in bnode.props:
+                    init_c = parse_u32_cells(bnode.props["qcom,initial-pwrlevel"] or "")
+                    if init_c:
+                        bnode.props["qcom,initial-pwrlevel"] = fmt_u32_cells([max(0, init_c[0] - dropped)])
+
         rsvd = root.get("/reserved-memory")
         if rsvd:
             for rname, rnode in rsvd.children.items():
@@ -697,6 +797,16 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
                     zap.props["memory-region"] = f"<0x{gpu_mem_ph:x}>"
                     kgsl.children["zap-shader"] = zap
                     break
+
+    kgsl_iommu = root.get("/soc/qcom,kgsl-iommu@3da0000")
+    if kgsl_iommu and "vddcx-supply" not in kgsl_iommu.props:
+        cx_sup = kgsl.props.get("vddcx-supply") if kgsl else None
+        if not cx_sup:
+            gdsc = root.get("/soc/qcom,gdsc@3d9106c")
+            if gdsc and "phandle" in gdsc.props:
+                cx_sup = gdsc.props["phandle"]
+        if cx_sup:
+            kgsl_iommu.props["vddcx-supply"] = cx_sup
 
     gmu = root.get("/soc/qcom,gmu@3d6a000")
     kgsl_smmu = root.get("/soc/kgsl-smmu@3da0000")
@@ -842,6 +952,30 @@ def gate_migrated_dt(root: DTNode) -> None:
             raise SystemExit("GATE FAIL: kgsl-3d0 still has 4.19 l3_vote clock")
         if "qcom,bus-table-ddr" not in kgsl.props:
             raise SystemExit("GATE FAIL: kgsl-3d0 missing qcom,bus-table-ddr")
+        if "nvmem-cells" in kgsl.props:
+            raise SystemExit("GATE FAIL: kgsl-3d0 still has nvmem-cells (R12)")
+        bins = kgsl.children.get("qcom,gpu-pwrlevel-bins")
+        if bins is not None:
+            for bname, bnode in bins.children.items():
+                if not bname.startswith("qcom,gpu-pwrlevels-"):
+                    continue
+                for lname, lv in bnode.children.items():
+                    fc = parse_u32_cells(lv.props.get("qcom,gpu-freq") or "")
+                    if fc and fc[0] > 0:
+                        if "qcom,level" not in lv.props:
+                            raise SystemExit(f"GATE FAIL: {bname}/{lname} missing qcom,level")
+                        if "qcom,bus-freq" not in lv.props:
+                            raise SystemExit(f"GATE FAIL: {bname}/{lname} missing qcom,bus-freq")
+
+    kgsl_iommu = root.get("/soc/qcom,kgsl-iommu@3da0000")
+    if kgsl_iommu is not None and "vddcx-supply" not in kgsl_iommu.props:
+        raise SystemExit("GATE FAIL: qcom,kgsl-iommu@3da0000 missing vddcx-supply")
+
+    apr_gate = root.get("/soc/qcom,glink/adsp/qcom,apr_tal_rpmsg")
+    if apr_gate is not None:
+        for req_svc in ("apr-service@3", "apr-service@4", "apr-service@7", "apr-service@8", "apr-service@d"):
+            if req_svc not in apr_gate.children:
+                raise SystemExit(f"GATE FAIL: qcom,apr_tal_rpmsg missing {req_svc} (R13)")
 
     gmu = root.get("/soc/qcom,gmu@3d6a000")
     if gmu is not None:
