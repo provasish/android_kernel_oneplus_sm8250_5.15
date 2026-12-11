@@ -306,7 +306,6 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     dsps = root.get("/soc/qcom,glink/dsps")
     if dsps and "mboxes" in dsps.props:
         ipcc_mproc_val = dsps.props["mboxes"]
-    dsps_irq = dsps.props.get("interrupts") if dsps else None
 
     slpi_phandle = None
     pas_specs = {
@@ -343,17 +342,39 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         if glink_cfg and "glink-edge" not in node.children and ipcc_mproc_val:
             label, glink_label, remote_pid, qrtr_net_id = glink_cfg
             edge = DTNode("glink-edge")
-            edge.props["interrupts"] = dsps_irq if (fw == "slpi" and dsps_irq) else "<0x00 0x240 0x01>"
-            edge.props["mboxes"] = ipcc_mproc_val
-            edge.props["label"] = f'"{label}"'
-            edge.props["qcom,remote-pid"] = f"<0x{remote_pid:x}>"
-            edge.props["qcom,glink-label"] = f'"{glink_label}"'
+            if fw == "slpi" and dsps is not None:
+                # 5.15 qcom_glink_smem requires full IPCC interrupt-parent,
+                # transport="smem", mbox-names, fastrpc rpmsg, ssr, and qrtr
+                # intents copied from the board's stock /soc/qcom,glink/dsps.
+                for k in ("interrupt-parent", "interrupts", "mboxes", "mbox-names",
+                          "transport", "label", "qcom,remote-pid", "qcom,glink-label"):
+                    if k in dsps.props:
+                        edge.props[k] = dsps.props[k]
+                edge.props.setdefault("label", f'"{label}"')
+                edge.props.setdefault("qcom,remote-pid", f"<0x{remote_pid:x}>")
+                edge.props.setdefault("qcom,glink-label", f'"{glink_label}"')
+                for cname in ("qcom,msm_fastrpc_rpmsg", "qcom,slpi_glink_ssr", "qcom,slpi_qrtr"):
+                    src_c = dsps.children.get(cname)
+                    if src_c is None:
+                        continue
+                    dst_c = DTNode(cname)
+                    for ck, cv in src_c.props.items():
+                        if cname == "qcom,slpi_glink_ssr" and ck == "qcom,notify-edges":
+                            continue
+                        dst_c.props[ck] = cv
+                    edge.children[cname] = dst_c
+            else:
+                edge.props["interrupts"] = "<0x00 0x240 0x01>"
+                edge.props["mboxes"] = ipcc_mproc_val
+                edge.props["label"] = f'"{label}"'
+                edge.props["qcom,remote-pid"] = f"<0x{remote_pid:x}>"
+                edge.props["qcom,glink-label"] = f'"{glink_label}"'
 
-            qrtr = DTNode(f"qcom,{label}_qrtr")
-            qrtr.props["compatible"] = '"qcom,glink-qrtr"'
-            qrtr.props["qcom,glink-channels"] = '"IPCRTR"'
-            qrtr.props["qcom,net-id"] = f"<0x{qrtr_net_id:x}>"
-            edge.children[qrtr.name] = qrtr
+                qrtr = DTNode(f"qcom,{label}_qrtr")
+                qrtr.props["compatible"] = '"qcom,glink-qrtr"'
+                qrtr.props["qcom,glink-channels"] = '"IPCRTR"'
+                qrtr.props["qcom,net-id"] = f"<0x{qrtr_net_id:x}>"
+                edge.children[qrtr.name] = qrtr
 
             node.children["glink-edge"] = edge
             report["glink_injected"].append(path)
@@ -417,10 +438,18 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         if pcie:
             pcie.props["device_type"] = '"pci"'
             pcie.props["bus-range"] = "<0x00 0x01>"
+            if pcie_path == "/soc/qcom,pcie@1c00000":
+                pcie.props["qcom,config-recovery"] = None
             report["pcie_fixed"].append(pcie_path)
 
     cnss = root.get("/soc/qcom,cnss-qca6390@b0000000")
     if cnss:
+        # 5.15 cnss2 treats qcom,converged-dt as CNSS_DTT_CONVERGED and aborts
+        # cnss_probe() with -EINVAL in cnss_get_dev_cfg_node() when no QCA6490
+        # wlan_sw_ctrl/chip_cfg child exists. Strip it for QCA6390 boards.
+        cnss.props.pop("qcom,converged-dt", None)
+        cnss.props.pop("qcom,cmd_db_name", None)
+        cnss.props["cnss-enable-self-recovery"] = None
         cnss.props["qcom,wlan"] = None
         cnss.props["qcom,same-dt-multi-dev"] = None
 
@@ -557,13 +586,85 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         dma_dev.props["memory-region"] = f"<0x{cma_ph:x}>"
 
     # Camera 5.15 base DT contracts (matches Find X3 boot52 / camera-impl):
-    # - cam_smmu needs "simple-bus" so child context banks enumerate on platform bus
+    # - /soc/qcom,cam-sync for camera component master binding
+    # - 4-clock camcc, 7-clock CPAS (without 4.19 gcc_ahb_clk) + AHB/MNOC ICC
+    # - cam_smmu simple-bus + per-bank cam-smmu-label + ICP enable
     # - a5@ac00000 migrated from 4.19 qcom,cam-a5 to 5.15 qcom,cam-icp_v1
+    # - num-icp=1 and cpas-cdm1/2 disabled (Kona shares cpas-cdm0)
     # Note: bwmon4/5 are intentionally left untouched until full qcom,dcvs +
     # freq-table nodes are migrated (bwmon.c requires target-dev -> qcom,dcvs-hw).
+    cam_sync = soc.children.get("qcom,cam-sync")
+    if cam_sync is None:
+        cam_sync = DTNode("qcom,cam-sync")
+        soc.children["qcom,cam-sync"] = cam_sync
+    cam_sync.props["compatible"] = '"qcom,cam-sync"'
+    cam_sync.props["status"] = '"okay"'
+
+    camcc = root.get("/soc/qcom,camcc@ad00000")
+    if camcc is not None and rpmhcc_ph is not None and sleep_ph is not None:
+        camcc.props["clock-names"] = r'"iface\0bi_tcxo\0bi_tcxo_ao\0sleep_clk"'
+        camcc.props["clocks"] = fmt_u32_cells([
+            gcc_phandle, 0x0a, rpmhcc_ph, 0, rpmhcc_ph, 1, sleep_ph, 0,
+        ])
+
+    cam_cpas = root.get("/soc/qcom,cam-cpas@ac40000")
+    if cam_cpas is not None:
+        cnames = cam_cpas.props.get("clock-names") or ""
+        if cnames.startswith(r'"gcc_ahb_clk\0'):
+            cam_cpas.props["clock-names"] = '"' + cnames[len(r'"gcc_ahb_clk\0'):]
+            cpas_clks = parse_u32_cells(cam_cpas.props.get("clocks") or "")
+            if cpas_clks and len(cpas_clks) == 16:
+                cam_cpas.props["clocks"] = fmt_u32_cells(cpas_clks[2:])
+            cpas_rates = parse_u32_cells(cam_cpas.props.get("clock-rates") or "")
+            if cpas_rates and len(cpas_rates) == 64:
+                cam_cpas.props["clock-rates"] = fmt_u32_cells(
+                    [v for idx, v in enumerate(cpas_rates) if idx % 8 != 0]
+                )
+        cam_cpas.props["interconnects"] = fmt_u32_cells([
+            noc_ph["gem_noc"], 0x02, noc_ph["config_noc"], 0x205,
+        ])
+        cam_cpas.props["interconnect-names"] = '"cam_ahb"'
+        cam_cpas.props["cam-ahb-num-cases"] = "<0x08>"
+        cam_cpas.props["cam-ahb-bw-KBps"] = (
+            "<0x00 0x00 0x00 0x12c00 0x00 0x12c00 0x00 0x249f0 "
+            "0x00 0x249f0 0x00 0x493e0 0x00 0x493e0 0x00 0x493e0>"
+        )
+        l3_specs = {
+            "level3-rt0-rd-wr-sum": (0x0d, '"cam_hf_0_mnoc"'),
+            "level3-nrt0-rd-wr-sum": (0x0f, '"cam_sf_0_mnoc"'),
+            "level3-nrt1-rd-wr-sum": (0x0e, '"cam_sf_icp_mnoc"'),
+        }
+        for l3_name, (port_id, icc_name) in l3_specs.items():
+            mnoc = root.get(f"/soc/qcom,cam-cpas@ac40000/camera-bus-nodes/level3-nodes/{l3_name}/qcom,axi-port-mnoc")
+            if mnoc is not None:
+                mnoc.props["interconnects"] = fmt_u32_cells([
+                    noc_ph["mmss_noc"], port_id, noc_ph["mc_virt"], 0x200,
+                ])
+                mnoc.props["interconnect-names"] = icc_name
+
     cam_smmu = root.get("/soc/qcom,cam_smmu")
     if cam_smmu is not None:
         cam_smmu.props["compatible"] = r'"qcom,msm-cam-smmu\0simple-bus"'
+        smmu_labels = {
+            "msm_cam_icp_fw": ("icp", True),
+            "msm_cam_smmu_icp": ("icp", True),
+            "msm_cam_smmu_cpas_cdm": ("cpas-cdm", False),
+            "msm_cam_smmu_fd": ("fd", False),
+            "msm_cam_smmu_ife": ("ife", False),
+            "msm_cam_smmu_jpeg": ("jpeg", False),
+            "msm_cam_smmu_secure": ("cam-secure", False),
+        }
+        for cname, (lbl, set_ok) in smmu_labels.items():
+            cb = cam_smmu.children.get(cname)
+            if cb is not None:
+                cb.props["cam-smmu-label"] = f'"{lbl}"'
+                if set_ok:
+                    cb.props["status"] = '"okay"'
+
+    cam_icp = root.get("/soc/qcom,cam-icp")
+    if cam_icp is not None:
+        cam_icp.props["num-icp"] = "<0x01>"
+        cam_icp.props["status"] = '"okay"'
 
     cam_a5 = root.get("/soc/qcom,a5@ac00000")
     if cam_a5 is not None:
@@ -572,6 +673,17 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         cam_a5.props["interrupt-names"] = '"icp"'
         cam_a5.props["icp-version"] = "<0x100>"
         cam_a5.props["qos-val"] = "<0xa0a>"
+        cam_a5.props["status"] = '"okay"'
+
+    for cam_hw in ("/soc/qcom,ipe0", "/soc/qcom,bps"):
+        n = root.get(cam_hw)
+        if n is not None:
+            n.props["status"] = '"okay"'
+
+    for dis_cdm in ("/soc/qcom,cpas-cdm1@acb4200", "/soc/qcom,cpas-cdm2@acc3200"):
+        n = root.get(dis_cdm)
+        if n is not None:
+            n.props["status"] = '"disabled"'
 
     pdc = root.get("/soc/interrupt-controller@b220000")
     if pdc and '"qcom,pdc"' not in (pdc.props.get("compatible") or ""):
@@ -658,6 +770,16 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     mdp = root.get("/soc/qcom,mdss_mdp@ae00000")
     if mdp:
         mdp.props["qcom,sde-ubwc-version"] = "<0x40000000>"
+        # 5.15 sde_hw_catalog.c reads qcom,sde-qseed-sw-lib-rev (renamed from
+        # 4.19 qcom,sde-qseed-type) to enable QSEED3Lite on VIG0..3 + dest-scaler.
+        if "qcom,sde-qseed-type" in mdp.props and "qcom,sde-qseed-sw-lib-rev" not in mdp.props:
+            mdp.props["qcom,sde-qseed-sw-lib-rev"] = mdp.props["qcom,sde-qseed-type"]
+        # 5.15 sde_hw_catalog.c parses qcom,sde-highest-bank-bit as
+        # (ddr_type, bank_bit) pairs (0 = wildcard DDR type); a single 4.19
+        # cell like <0x03> fails validation and silently falls back to 2.
+        hbb = parse_u32_cells(mdp.props.get("qcom,sde-highest-bank-bit") or "")
+        if hbb and len(hbb) == 1:
+            mdp.props["qcom,sde-highest-bank-bit"] = fmt_u32_cells([0x00, hbb[0]])
         mdp.props["interconnects"] = fmt_u32_cells([
             noc_ph["mmss_noc"], 0x21, noc_ph["mc_virt"], 0x200,
             noc_ph["mmss_noc"], 0x22, noc_ph["mc_virt"], 0x200,
