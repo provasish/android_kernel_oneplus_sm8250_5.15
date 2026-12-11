@@ -311,7 +311,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     pas_specs = {
         "adsp": ("qcom,kona-adsp-pas", None),
         "slpi": ("qcom,kona-slpi-pas", ("slpi", "dsps", 3, 2)),
-        "cdsp": ("qcom,kona-cdsp-pas", ("cdsp", "cdsp", 5, 7)),
+        "cdsp": ("qcom,kona-cdsp-pas", None),
     }
     for path, node in list(root.walk()):
         if node.props.get("compatible") != '"qcom,pil-tz-generic"':
@@ -327,7 +327,10 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         for drop in ("mboxes", "mbox-names", "qcom,signal-aop"):
             node.props.pop(drop, None)
         if "reg-names" not in node.props:
-            node.props["reg-names"] = r'"vdd_cx\0vdd_mx"'
+            if "vdd_mx-supply" in node.props:
+                node.props["reg-names"] = r'"vdd_cx\0vdd_mx"'
+            elif "vdd_cx-supply" in node.props:
+                node.props["reg-names"] = '"vdd_cx"'
         if "vdd_cx-uV-uA" not in node.props and "qcom,vdd_cx-uV-uA" in node.props:
             node.props["vdd_cx-uV-uA"] = node.props["qcom,vdd_cx-uV-uA"]
         if "vdd_mx-uV-uA" not in node.props and "qcom,vdd_mx-uV-uA" in node.props:
@@ -384,6 +387,12 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     ssc_sensors = root.get("/soc/qcom,msm-ssc-sensors")
     if ssc_sensors and slpi_phandle is not None:
         ssc_sensors.props["qcom,rproc-handle"] = f"<0x{slpi_phandle:x}>"
+
+    # 5.15 frpc-adsprpc.ko only registers the msm/slpi/sensor_pd PDR lookup
+    # when qcom,fastrpc-slpi-sensors-pdr is present on /soc/qcom,msm_fastrpc.
+    fastrpc = root.get("/soc/qcom,msm_fastrpc")
+    if fastrpc is not None and slpi_phandle is not None:
+        fastrpc.props["qcom,fastrpc-slpi-sensors-pdr"] = None
 
     adsp_glink = root.get("/soc/qcom,glink/adsp")
     if adsp_glink:
