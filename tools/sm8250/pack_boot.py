@@ -9,7 +9,6 @@ migrated 5.15 DTB, and the verified lib/modules/5.15/ early module cohort
 """
 
 import argparse
-import gzip
 import hashlib
 import json
 import os
@@ -24,11 +23,19 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 from target_identity import (  # noqa: E402
+    archive_for,
     profile_for,
     validate_environment,
     validate_migration_report,
     validate_packaging_donor,
     validate_stock_summary,
+)
+from boot_v2 import (  # noqa: E402
+    build_boot_v2,
+    parse_boot_v2 as parse_strict_boot_v2,
+    parse_pinned_legacy_donor,
+    validate_arm64_image,
+    verify_boot_v2_roundtrip,
 )
 
 PAGE = 4096
@@ -42,41 +49,6 @@ def align(val: int, page: int = PAGE) -> int:
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def parse_boot_v2(blob: bytes) -> dict:
-    if len(blob) < 1660:
-        raise ValueError("boot image is too small for a Boot v2 header")
-    magic, ksize, kaddr, rsize, raddr, ssize, saddr, tags, psize, hver, osver = (
-        struct.unpack("<8s10I", blob[:48])
-    )
-    if magic != b"ANDROID!" or hver != 2 or psize != PAGE:
-        raise ValueError(f"Unsupported boot image: magic={magic!r}, hver={hver}")
-    rec_dtbo_size = struct.unpack("<I", blob[1632:1636])[0]
-    dtb_size, dtb_addr = struct.unpack("<IQ", blob[1648:1660])
-    cmdline = blob[64:576].split(b"\x00", 1)[0].decode(errors="replace")
-    extra = blob[608:1632].split(b"\x00", 1)[0].decode(errors="replace")
-
-    off_k = psize
-    off_r = off_k + align(ksize, psize)
-    off_s = off_r + align(rsize, psize)
-    off_rec = off_s + align(ssize, psize)
-    off_dtb = off_rec + align(rec_dtbo_size, psize)
-    if off_k + ksize > len(blob) or off_r + rsize > len(blob):
-        raise ValueError("boot image kernel or ramdisk is truncated")
-    if off_rec + rec_dtbo_size > len(blob) or off_dtb + dtb_size > len(blob):
-        raise ValueError("boot image recovery-DTBO or DTB is truncated")
-
-    return {
-        "header": bytearray(blob[:psize]),
-        "psize": psize,
-        "cmdline": (cmdline + extra).strip(),
-        "kernel": blob[off_k : off_k + ksize],
-        "ramdisk": blob[off_r : off_r + rsize],
-        "second": blob[off_s : off_s + ssize],
-        "recovery_dtbo": blob[off_rec : off_rec + rec_dtbo_size],
-        "dtb": blob[off_dtb : off_dtb + dtb_size],
-    }
 
 
 def decompress_ramdisk(rd: bytes) -> tuple[bytes, bytes]:
@@ -149,6 +121,46 @@ def require_input_file(path: Path, label: str) -> None:
         raise ValueError("{} is missing or is a symlink: {}".format(label, path))
 
 
+def validate_output_paths(
+    out: Path | None,
+    report: Path | None,
+    inputs: tuple[Path, ...],
+    input_directories: tuple[Path, ...] = (),
+) -> None:
+    """Refuse aliases and existing artifacts before any output is staged."""
+    input_paths = {path.resolve(strict=False) for path in inputs}
+    input_roots = tuple(path.resolve(strict=False) for path in input_directories if path.is_dir())
+    outputs = [("image", out), ("report", report)]
+    outputs = [(label, path) for label, path in outputs if path is not None]
+    resolved_outputs = [path.resolve(strict=False) for _label, path in outputs]
+    if len(resolved_outputs) != len(set(resolved_outputs)):
+        raise ValueError("image output and validation report paths must be different")
+    for (label, path), resolved in zip(outputs, resolved_outputs):
+        if resolved in input_paths:
+            raise ValueError("{} output path aliases an input artifact: {}".format(label, path))
+        if any(resolved.is_relative_to(root) for root in input_roots):
+            raise ValueError("{} output path is inside an input directory: {}".format(label, path))
+        if path.is_symlink() or path.exists():
+            raise ValueError("{} output already exists; refusing to overwrite: {}".format(label, path))
+
+
+def write_new_file(path: Path, data: bytes, prefix: str) -> None:
+    """Atomically publish a complete new file without replacing a path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=prefix, dir=path.parent, delete=False) as stream:
+            temp_path = Path(stream.name)
+            stream.write(data)
+        os.chmod(temp_path, 0o644)
+        os.link(temp_path, path)
+    except FileExistsError as error:
+        raise ValueError("output path appeared during packing; refusing to overwrite: {}".format(path)) from error
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
 def normalized_module_set(entries: list[tuple[bytes, list[int], bytes]]) -> dict:
     prefix = b"lib/modules/5.15/"
     records = []
@@ -189,7 +201,14 @@ def main() -> None:
     ap.add_argument("--stock-summary", required=True, type=Path)
     ap.add_argument("--migration-report", required=True, type=Path)
     ap.add_argument("--stock-boot", required=True, type=Path)
-    ap.add_argument("--donor-boot", required=True, type=Path)
+    kernel_source_group = ap.add_mutually_exclusive_group(required=True)
+    kernel_source_group.add_argument("--kernel-image", type=Path)
+    kernel_source_group.add_argument("--donor-boot", type=Path)
+    ap.add_argument(
+        "--modules-boot",
+        type=Path,
+        help="explicit target-pinned module source required with --kernel-image",
+    )
     ap.add_argument("--dtb", required=True, type=Path)
     ap.add_argument("--dtc", type=str, help="dtc executable; defaults to PATH lookup")
     ap.add_argument("--override-dir", type=Path)
@@ -208,14 +227,26 @@ def main() -> None:
         ap.error("--validate-only cannot be combined with --out or --report")
     if not args.validate_only and args.out is None:
         ap.error("--out is required unless --validate-only is set")
+    if args.kernel_image is not None and args.modules_boot is None:
+        ap.error("--kernel-image requires an explicit --modules-boot source")
+    if args.donor_boot is not None and args.modules_boot is not None:
+        ap.error("--modules-boot is only valid with --kernel-image")
     profile = profile_for(args.board)
     validate_environment(args.board, profile)
     stock_summary, _ = validate_stock_summary(args.stock_summary, args.board)
     require_input_file(args.stock_boot, "stock boot image")
-    require_input_file(args.donor_boot, "donor boot image")
     require_input_file(args.dtb, "migrated DTB")
     stock_digest = sha256_file(args.stock_boot)
-    donor_identity = validate_packaging_donor(args.donor_boot, args.board)
+    modules_boot = args.modules_boot if args.kernel_image is not None else args.donor_boot
+    require_input_file(args.kernel_image, "explicit kernel Image") if args.kernel_image else None
+    require_input_file(modules_boot, "module-source boot image")
+    input_paths = [args.stock_boot, args.dtb, args.stock_summary, args.migration_report, modules_boot]
+    if args.kernel_image is not None:
+        input_paths.append(args.kernel_image)
+    input_directories = (args.override_dir,) if args.override_dir is not None else ()
+    validate_output_paths(args.out, args.report, tuple(input_paths), input_directories)
+
+    donor_identity = validate_packaging_donor(modules_boot, args.board)
     donor_digest = donor_identity["sha256"]
     stock_identity = stock_summary["boot_container"]
     if args.stock_boot.stat().st_size != stock_identity["size"] or stock_digest != stock_identity["sha256"]:
@@ -227,44 +258,33 @@ def main() -> None:
         args.dtb,
         args.dtc,
     )
-    if args.out is not None:
-        if args.out.is_symlink():
-            raise ValueError("output image path must not be a symlink: {}".format(args.out))
-        protected_paths = (
-            args.stock_boot.resolve(),
-            args.donor_boot.resolve(),
-            args.dtb.resolve(),
-            args.stock_summary.resolve(),
-            args.migration_report.resolve(),
-        )
-        if args.out.resolve() in protected_paths:
-            raise ValueError("output image path aliases an input artifact")
-    if args.report is not None and args.report.is_symlink():
-        raise ValueError("validation report path must not be a symlink: {}".format(args.report))
-    if args.report is not None:
-        protected_paths = {
-            args.stock_boot.resolve(),
-            args.donor_boot.resolve(),
-            args.dtb.resolve(),
-            args.stock_summary.resolve(),
-            args.migration_report.resolve(),
-        }
-        if args.out is not None:
-            protected_paths.add(args.out.resolve())
-        if args.report.resolve() in protected_paths:
-            raise ValueError("validation report path aliases an input or image output")
-
-    stock = parse_boot_v2(args.stock_boot.read_bytes())
-    donor = parse_boot_v2(args.donor_boot.read_bytes())
+    stock_blob = args.stock_boot.read_bytes()
+    stock = parse_strict_boot_v2(stock_blob)
+    modules_boot_blob = modules_boot.read_bytes()
+    donor = parse_pinned_legacy_donor(
+        modules_boot_blob,
+        expected_sha256=donor_identity["sha256"],
+        expected_size=donor_identity["size"],
+    )
     new_dtb = args.dtb.read_bytes()
-    donor_kernel_digest = sha256_bytes(donor["kernel"])
+    donor_kernel_digest = sha256_bytes(donor.kernel)
     if donor_kernel_digest != donor_identity["kernel_sha256"]:
         raise ValueError("donor kernel segment does not match the target archive identity")
-    if donor_identity["kernel_release"].encode("ascii") not in donor["kernel"]:
+    if donor_identity["kernel_release"].encode("ascii") not in donor.kernel:
         raise ValueError("donor kernel release string does not match the pinned 5.15 archive")
 
-    stock_cpio, stock_footer = decompress_ramdisk(stock["ramdisk"])
-    donor_cpio, _ = decompress_ramdisk(donor["ramdisk"])
+    if args.kernel_image is not None:
+        kernel = args.kernel_image.read_bytes()
+        validate_arm64_image(kernel)
+        kernel_source_mode = "explicit-image"
+        kernel_input_sha256 = sha256_bytes(kernel)
+    else:
+        kernel = donor.kernel
+        kernel_source_mode = "pinned-donor"
+        kernel_input_sha256 = donor_kernel_digest
+
+    stock_cpio, stock_footer = decompress_ramdisk(stock.ramdisk)
+    donor_cpio, donor_bootconfig_footer = decompress_ramdisk(donor.ramdisk)
 
     stock_entries = parse_cpio(stock_cpio)
     donor_entries = parse_cpio(donor_cpio)
@@ -410,12 +430,14 @@ def main() -> None:
     ).stdout
     if stock_footer:
         bc_footer = stock_footer
+        bc_footer_source = "stock-ramdisk"
     else:
         bc_text = (
             'kernel.firmware_class.path = "/vendor/firmware,/vendor/firmware_mnt/image,/odm/firmware"\n'
             'kernel.log_buf_len = "4M"\n'
         )
         bc_footer = build_bootconfig_footer(bc_text)
+        bc_footer_source = "generated-default"
     new_ramdisk = new_rd_gz + bc_footer
 
     # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
@@ -429,7 +451,7 @@ def main() -> None:
         "msm_rtb.filter=",
     )
     tokens = [
-        tok for tok in stock["cmdline"].split()
+        tok for tok in stock.cmdline.split()
         if not any(tok.startswith(p) for p in drop_prefixes)
     ]
     cmdline = " ".join(tokens)
@@ -455,18 +477,23 @@ def main() -> None:
             if flag not in cmdline.split():
                 cmdline = f"{cmdline} {flag}"
 
-    # Assemble Boot v2 image using stock header + donor 5.15 kernel + new ramdisk + migrated DTB
-    header = bytearray(stock["header"])
-    psize = stock["psize"]
-    kernel = donor["kernel"]
-    write_cmdline(header, cmdline)
-    struct.pack_into("<I", header, 8, len(kernel))
-    struct.pack_into("<I", header, 16, len(new_ramdisk))
-    struct.pack_into("<I", header, 1648, len(new_dtb))
-
-    segments = (kernel, new_ramdisk, stock["second"], stock["recovery_dtbo"], new_dtb)
-    packed = bytes(header) + b"".join(
-        seg + b"\x00" * (-len(seg) % psize) for seg in segments
+    packed = build_boot_v2(
+        stock_blob,
+        kernel=kernel,
+        ramdisk=new_ramdisk,
+        second=stock.second,
+        recovery_dtbo=stock.recovery_dtbo,
+        dtb=new_dtb,
+        cmdline=cmdline,
+    )
+    readback = verify_boot_v2_roundtrip(
+        packed,
+        kernel=kernel,
+        ramdisk=new_ramdisk,
+        second=stock.second,
+        recovery_dtbo=stock.recovery_dtbo,
+        dtb=new_dtb,
+        cmdline=cmdline,
     )
 
     if len(packed) > BOOT_CAP_BYTES:
@@ -482,24 +509,50 @@ def main() -> None:
         "partition": stock_summary["partition"],
         "stock_identity_sha256": stock_summary["stock_identity_sha256"],
         "stock_boot_sha256": stock_digest,
-        "donor_boot_id": donor_identity["source_id"],
-        "donor_boot_sha256": donor_digest,
+        "module_source_id": donor_identity["source_id"],
+        "module_source_boot_sha256": donor_digest,
+        "module_source_header_id": donor.boot_id.hex(),
+        "module_source_computed_header_id": donor.expected_boot_id.hex(),
+        "module_source_header_id_valid": donor.boot_id_valid,
         "donor_archive_ko_count": donor_archive_ko_count,
         "donor_excluded_override_count": excluded_override_count,
         "donor_module_set_file_count": donor_module_set["regular_file_count"],
         "donor_module_set_sha256": donor_module_set["sha256"],
         "migration_report_target": migration["target"],
         "migrated_dtb_sha256": migration["out_dtb_sha256"],
-        "out_image": str(args.out) if args.out is not None else None,
+        "out_image": args.out.name if args.out is not None else None,
         "out_sha256": sha256_bytes(packed),
+        "out_readback_sha256": None,
         "out_size": len(packed),
         "image_written": not args.validate_only,
         "headroom_bytes": BOOT_CAP_BYTES - len(packed),
         "kernel_size": len(kernel),
+        "kernel_source": kernel_source_mode,
+        "kernel_input_sha256": kernel_input_sha256,
         "kernel_sha256": sha256_bytes(kernel),
+        "kernel_roundtrip_sha256": sha256_bytes(readback.kernel),
+        "kernel_readback_sha256": None,
+        "kernel_sha256_matches_input": sha256_bytes(readback.kernel) == kernel_input_sha256,
         "ramdisk_size": len(new_ramdisk),
+        "ramdisk_sha256": sha256_bytes(new_ramdisk),
         "dtb_size": len(new_dtb),
         "dtb_sha256": sha256_bytes(new_dtb),
+        "second_size": len(stock.second),
+        "second_sha256": sha256_bytes(stock.second),
+        "recovery_dtbo_size": len(stock.recovery_dtbo),
+        "recovery_dtbo_sha256": sha256_bytes(stock.recovery_dtbo),
+        "boot_id": readback.boot_id.hex(),
+        "boot_id_valid": readback.boot_id_valid,
+        "header_size": readback.header_size,
+        "bootconfig": {
+            "source": bc_footer_source,
+            "stock_footer_size": len(stock_footer),
+            "module_source_footer_size": len(donor_bootconfig_footer),
+            "module_source_footer_sha256": sha256_bytes(donor_bootconfig_footer),
+            "output_footer_size": len(bc_footer),
+            "output_footer_sha256": sha256_bytes(bc_footer),
+            "output_disables_kernel_audit": b"kernel.audit = 0" in bc_footer,
+        },
         "early_ko_count": mod_count,
         "modules_load_count": len(load_mods),
         "truncate_after": args.truncate_after or None,
@@ -511,6 +564,7 @@ def main() -> None:
             "stock_boot_matches_summary": stock_digest == stock_identity["sha256"],
             "migration_identity_matches_stock": migration["stock_identity_sha256"] == stock_summary["stock_identity_sha256"],
             "donor_kernel_matches_archive": donor_kernel_digest == donor_identity["kernel_sha256"],
+            "module_source_hash_size_pin_valid": True,
             "donor_module_set_matches_archive": donor_module_set == {
                 "regular_file_count": expected_module_set["regular_file_count"],
                 "sha256": expected_module_set["sha256"],
@@ -522,24 +576,42 @@ def main() -> None:
             "kmsg_wb_overridden": "oplus_kmsg_wb.ko" in overridden_list,
             "bootconfig_present": bc_footer.endswith(b"#BOOTCONFIG\n") and "bootconfig" in cmdline.split(),
             "cmdline_under_512b": len(cmdline.encode("ascii")) <= 511,
+            "boot_v2_roundtrip_matches": True,
+            "kernel_sha256_matches_input": sha256_bytes(readback.kernel) == kernel_input_sha256,
         },
     }
     if args.validate_only:
         report["gates"]["image_not_written"] = True
     else:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(prefix=".boot-pack-", dir=args.out.parent, delete=False) as stream:
-            temp_image = Path(stream.name)
-            stream.write(packed)
-        os.replace(temp_image, args.out)
-    if args.report and not args.validate_only:
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", prefix=".boot-report-", dir=args.report.parent, delete=False
-        ) as stream:
-            temp_report = Path(stream.name)
-            stream.write(json.dumps(report, indent=2) + "\n")
-        os.replace(temp_report, args.report)
+        write_new_file(args.out, packed, ".boot-pack-")
+        try:
+            file_readback = args.out.read_bytes()
+            disk_readback = verify_boot_v2_roundtrip(
+                file_readback,
+                kernel=kernel,
+                ramdisk=new_ramdisk,
+                second=stock.second,
+                recovery_dtbo=stock.recovery_dtbo,
+                dtb=new_dtb,
+                cmdline=cmdline,
+            )
+            report["out_readback_sha256"] = sha256_bytes(file_readback)
+            report["kernel_readback_sha256"] = sha256_bytes(disk_readback.kernel)
+            report["kernel_sha256_matches_input"] = (
+                report["kernel_readback_sha256"] == kernel_input_sha256
+            )
+            report["gates"]["boot_v2_roundtrip_matches"] = True
+            report["gates"]["kernel_sha256_matches_input"] = report["kernel_sha256_matches_input"]
+            report["image_written"] = True
+            if args.report is not None:
+                write_new_file(
+                    args.report,
+                    (json.dumps(report, indent=2) + "\n").encode("utf-8"),
+                    ".boot-report-",
+                )
+        except Exception:
+            args.out.unlink(missing_ok=True)
+            raise
     print(json.dumps(report, indent=2))
 
 

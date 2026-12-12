@@ -32,7 +32,7 @@ Commands:
   modules           Build enabled oplus/ kernel modules against shared KDIR
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
   dt-migrate        Migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
-  pack-boot         Assemble 5.15 boot.img from stock ramdisk + migrated DTB
+  pack-boot         Pack with a raw kernel Image or a pinned 5.15 donor boot
   help              Show this message
 
 Environment overrides:
@@ -593,6 +593,8 @@ cmd_dt_migrate() {
 cmd_pack_boot() {
 	local stock_boot=""
 	local donor_boot=""
+	local kernel_image=""
+	local modules_boot=""
 	local out_img=""
 	local stock_dir="${STOCK_DIR:-}"
 	local migration_dir="${MIGRATION_DIR:-}"
@@ -601,7 +603,7 @@ cmd_pack_boot() {
 	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--stock-boot|--donor-boot|--out|--stock-dir|--migration-dir|--enforcing|--dtc)
+		--stock-boot|--donor-boot|--kernel-image|--modules-boot|--out|--stock-dir|--migration-dir|--enforcing|--dtc)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
@@ -609,6 +611,8 @@ cmd_pack_boot() {
 			case "$1" in
 			--stock-boot) stock_boot="$2" ;;
 			--donor-boot) donor_boot="$2" ;;
+			--kernel-image) kernel_image="$2" ;;
+			--modules-boot) modules_boot="$2" ;;
 			--out) out_img="$2" ;;
 			--stock-dir) stock_dir="$2" ;;
 			--migration-dir) migration_dir="$2" ;;
@@ -623,8 +627,20 @@ cmd_pack_boot() {
 	done
 	local target
 	target="$(require_explicit_target)" || return $?
-	if [[ -z "$stock_boot" || -z "$donor_boot" ]]; then
-		echo "error: --stock-boot and --donor-boot are required" >&2
+	if [[ -z "$stock_boot" ]]; then
+		echo "error: --stock-boot is required" >&2
+		return 2
+	fi
+	if [[ -n "$kernel_image" && -n "$donor_boot" ]] || [[ -z "$kernel_image" && -z "$donor_boot" ]]; then
+		echo "error: exactly one of --kernel-image or --donor-boot is required" >&2
+		return 2
+	fi
+	if [[ -n "$kernel_image" && -z "$modules_boot" ]]; then
+		echo "error: --kernel-image requires an explicit --modules-boot source" >&2
+		return 2
+	fi
+	if [[ -n "$donor_boot" && -n "$modules_boot" ]]; then
+		echo "error: --modules-boot is only valid with --kernel-image" >&2
 		return 2
 	fi
 	if [[ "$enforcing" != yes && "$enforcing" != no ]]; then
@@ -640,11 +656,15 @@ cmd_pack_boot() {
 		--stock-summary "$stock_dir/stock-summary.json"
 		--migration-report "$migration_dir/migration-report.json"
 		--stock-boot "$stock_boot"
-		--donor-boot "$donor_boot"
 		--dtb "$dtb"
 		--override-dir "$ROOT_DIR/out/shared-ko"
 		--enforcing "$enforcing"
 	)
+	if [[ -n "$kernel_image" ]]; then
+		pack_args+=(--kernel-image "$kernel_image" --modules-boot "$modules_boot")
+	else
+		pack_args+=(--donor-boot "$donor_boot")
+	fi
 	if [[ "$validate_only" -eq 1 ]]; then
 		if [[ -n "$out_img" ]]; then
 			echo "error: --out cannot be combined with --validate-only" >&2
