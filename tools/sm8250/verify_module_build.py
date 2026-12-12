@@ -121,6 +121,9 @@ def main():
     current_head = run(["git", "-C", str(root), "rev-parse", "HEAD"])
     if module_source_head != current_head:
         fail("kernel source HEAD changed during the module build")
+    expected_scmversion = "g" + module_source_head[:12]
+    if required(metadata, "module_scmversion") != expected_scmversion:
+        fail("module metadata scmversion does not match module_source_head")
     if Path(required(metadata, "source_root")).resolve() != root:
         fail("module source root does not match this kernel tree")
 
@@ -152,6 +155,11 @@ def main():
         actual = sha256(root / relative)
         if actual != expected:
             fail("module source copy differs from tracked worktree input: {}".format(relative))
+    scmversion_path = source_copy / "oplus/kmsg_wb/.scmversion"
+    if scmversion_path.is_symlink() or not scmversion_path.is_file():
+        fail("temporary module source .scmversion is missing or is a symlink")
+    if scmversion_path.read_text(encoding="utf-8").strip() != "-" + expected_scmversion:
+        fail("temporary module source .scmversion does not match module_source_head")
 
     artifacts = module_out / "artifacts"
     expected_files = {MODULE_NAME, "Module.symvers"}
@@ -183,6 +191,13 @@ def main():
     vermagic = run(["modinfo", "-F", "vermagic", str(module)])
     if not vermagic.startswith(kernel_release + " ") or "modversions" not in vermagic.split():
         fail("module vermagic does not match core release/MODVERSIONS: {}".format(vermagic))
+    scmversion = run(["modinfo", "-F", "scmversion", str(module)])
+    if scmversion != expected_scmversion:
+        fail(
+            "module scmversion {} does not match source HEAD {}".format(
+                scmversion, expected_scmversion
+            )
+        )
 
     modversions = run(["modprobe", "--dump-modversions", str(module)])
     imports = {}
@@ -232,6 +247,7 @@ def main():
     print("project_id={}".format(expected_project))
     print("kernel_release={}".format(kernel_release))
     print("vermagic={}".format(vermagic))
+    print("scmversion={}".format(scmversion))
     print("versioned_imports={}".format(len(imports)))
     print("oplus_kmsg_wb_sha256={}".format(artifact_hashes[MODULE_NAME]))
     print("module_symvers_sha256={}".format(artifact_hashes["Module.symvers"]))
