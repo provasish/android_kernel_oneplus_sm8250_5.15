@@ -1,0 +1,3 @@
+# Shared Synaptics touch cohort; keep the provider before the TCM on-cell module.
+oplus_bsp_tp_syna_comnon.ko
+oplus_bsp_tp_tcm_oncell.ko
