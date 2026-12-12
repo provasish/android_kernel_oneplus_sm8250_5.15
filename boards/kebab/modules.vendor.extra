@@ -1,4 +1,2 @@
 # OnePlus 8T (19805 / kebab) incremental vendor modules
-oplus_bsp_tp_syna_comnon.ko
-oplus_bsp_tp_tcm_oncell.ko
 # Planned P2: oplus_tri_state_key.ko (qupv3_se2_i2c dual-Hall alert slider)
