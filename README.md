@@ -47,6 +47,41 @@ OPLUS_TARGET=kebab ./build.sh extract-stock \
 OPLUS_TARGET=kebab KDIR=/path/to/kernel-out ./build.sh modules
 ```
 
+## Shared Core Kernel Build
+
+`core` builds the board-agnostic arm64 `Image` and configured in-tree
+modules. It does not require a stock or donor boot image and does not pack
+or flash anything. The script finds the source root from its own location,
+so it can be invoked by path from any current working directory.
+
+```bash
+CLANG_PATH=/path/to/clang-r450784e/bin \
+KERNEL_OUT=/tmp/sm8250-core-run-001 JOBS=10 \
+  /path/to/kernel_sm8250_5.15-build/build.sh core
+```
+
+`CLANG_PATH` must provide Android Clang 14.0.7 based on r450784e. `KERNEL_OUT`
+must be a new, empty output directory; it defaults to `out/core/` in the
+source tree. The command requires a clean source worktree and refuses to
+reuse an output directory containing files. Use paths without spaces or
+shell metacharacters. Build logs, metadata and checksums are written to
+`KERNEL_OUT/`.
+
+The build creates `abi_symbollist.raw` in `KERNEL_OUT/` from the KMI lists
+declared by `build.config.gki.aarch64`, then points only the output
+`.config` at that generated file. The list is checked against 8,648 unique
+symbols and SHA-256
+`820d01975a373c60537c8a80ea48c24a859794360948e634619db93b07dfd02c`.
+The defconfig keeps a relative missing-file placeholder so a manual build
+that skips list preparation fails closed.
+
+Expected outputs include `arch/arm64/boot/Image`, `vmlinux`,
+`vmlinux.symvers`, `Module.symvers`, `include/config/kernel.release`,
+`build.log`, `build-metadata.txt`, and `SHA256SUMS`. Module signing may
+generate a local key under `KERNEL_OUT/certs/`; that key and all build
+outputs are local artifacts and must not be committed or packaged. The
+Image is not claimed to be byte-for-byte reproducible.
+
 Stock images, proprietary firmware blobs, and build outputs are intentionally
 excluded via `.gitignore` and must never be committed. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for Linux kernel commit message conventions.
