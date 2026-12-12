@@ -27,7 +27,7 @@ Supported OPLUS_TARGET boards:
   kebab     OnePlus 8T (KB2000, Project 19805, A/B)
 
 Commands:
-  info              Print resolved target and OPLUS_FEATURE_* matrix
+  info              List targets, or print the selected target feature matrix
   core              Build shared arm64 Image and modules in a fresh KERNEL_OUT
   modules           Build enabled oplus/ kernel modules against shared KDIR
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
@@ -37,7 +37,7 @@ Commands:
 
 Environment overrides:
   OPLUS_TARGET, KDIR (verified core O= output), MODULES_OUT, CLANG_PATH,
-  KERNEL_OUT, JOBS
+  KERNEL_OUT, JOBS, DTC, FDTOVERLAY, STOCK_DIR, MIGRATION_DIR
   OPLUS_FEATURE_SELINUX_ENFORCING, OPLUS_FEATURE_KSU, OPLUS_FEATURE_KMSG_WB
   OPLUS_FEATURE_TOUCH_SYNA, OPLUS_FEATURE_TOUCH_SEC
   OPLUS_FEATURE_CHG_2S_65W, OPLUS_FEATURE_CHG_1S_30W, OPLUS_FEATURE_WIRELESS_CHG
@@ -45,34 +45,32 @@ Environment overrides:
 EOF
 }
 
-eval_env() {
-	make -s --no-print-directory -f - <<EOF
-include ${ROOT_DIR}/OplusKernelEnvConfig.mk
-print-env:
-	@echo "OPLUS_TARGET=\$(OPLUS_TARGET)"
-	@echo "OPLUS_BOARD_NAME=\$(OPLUS_BOARD_NAME)"
-	@echo "OPLUS_PROJECT_ID=\$(OPLUS_PROJECT_ID)"
-	@echo "OPLUS_AB_SLOTS=\$(OPLUS_AB_SLOTS)"
-	@echo "OPLUS_DTB_IDX=\$(OPLUS_DTB_IDX)"
-	@echo "OPLUS_DTBO_IDX=\$(OPLUS_DTBO_IDX)"
-	@echo "OPLUS_KMSG_WB_PART=\$(OPLUS_KMSG_WB_PART)"
-	@echo "OPLUS_PANEL_FAMILY=\$(OPLUS_PANEL_FAMILY)"
-	@echo "OPLUS_FEATURE_SELINUX_ENFORCING=\$(OPLUS_FEATURE_SELINUX_ENFORCING)"
-	@echo "OPLUS_FEATURE_KSU=\$(OPLUS_FEATURE_KSU)"
-	@echo "OPLUS_FEATURE_KMSG_WB=\$(OPLUS_FEATURE_KMSG_WB)"
-	@echo "OPLUS_FEATURE_TOUCH_SYNA=\$(OPLUS_FEATURE_TOUCH_SYNA)"
-	@echo "OPLUS_FEATURE_TOUCH_SEC=\$(OPLUS_FEATURE_TOUCH_SEC)"
-	@echo "OPLUS_FEATURE_CHG_2S_65W=\$(OPLUS_FEATURE_CHG_2S_65W)"
-	@echo "OPLUS_FEATURE_CHG_1S_30W=\$(OPLUS_FEATURE_CHG_1S_30W)"
-	@echo "OPLUS_FEATURE_WIRELESS_CHG=\$(OPLUS_FEATURE_WIRELESS_CHG)"
-	@echo "OPLUS_FEATURE_TRI_STATE_KEY=\$(OPLUS_FEATURE_TRI_STATE_KEY)"
-	@echo "OPLUS_FEATURE_PM8008=\$(OPLUS_FEATURE_PM8008)"
-EOF
+cmd_info() {
+	if [[ $# -ne 0 ]]; then
+		echo "error: info does not accept positional arguments" >&2
+		return 2
+	fi
+	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
+		python3 -B "$ROOT_DIR/tools/sm8250/target_identity.py" --list
+		return $?
+	fi
+	local target
+	target="$(require_explicit_target)" || return $?
+	python3 -B "$ROOT_DIR/tools/sm8250/target_identity.py" --target "$target" --info
 }
 
-cmd_info() {
-	echo "=== SM8250 5.15 Resolved Configuration ==="
-	eval_env
+require_explicit_target() {
+	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
+		echo "error: set OPLUS_TARGET explicitly to findx3 or kebab" >&2
+		return 2
+	fi
+	if [[ "$REQUESTED_OPLUS_TARGET" != findx3 && "$REQUESTED_OPLUS_TARGET" != kebab ]]; then
+		echo "error: unsupported OPLUS_TARGET: $REQUESTED_OPLUS_TARGET" >&2
+		return 2
+	fi
+	python3 -B "$ROOT_DIR/tools/sm8250/target_identity.py" \
+		--target "$REQUESTED_OPLUS_TARGET" --check-environment >/dev/null || return $?
+	printf '%s\n' "$REQUESTED_OPLUS_TARGET"
 }
 
 cmd_core() {
@@ -518,79 +516,154 @@ EOF
 cmd_extract_stock() {
 	local boot_img=""
 	local dtbo_img=""
+	local stock_dir="${STOCK_DIR:-}"
+	local dtc="${DTC:-}"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--boot) boot_img="$2"; shift 2 ;;
-		--dtbo) dtbo_img="$2"; shift 2 ;;
-		*) echo "Unknown arg: $1" >&2; exit 2 ;;
+		--boot|--dtbo|--out|--dtc)
+			if [[ $# -lt 2 ]]; then
+				echo "error: $1 requires a value" >&2
+				return 2
+			fi
+			case "$1" in
+			--boot) boot_img="$2" ;;
+			--dtbo) dtbo_img="$2" ;;
+			--out) stock_dir="$2" ;;
+			--dtc) dtc="$2" ;;
+			esac
+			shift 2
+			;;
+		*) echo "error: unknown extract-stock argument: $1" >&2; return 2 ;;
 		esac
 	done
-	if [[ -z "$boot_img" ]]; then
-		echo "error: --boot <boot.img> is required" >&2
-		exit 2
+	local target
+	target="$(require_explicit_target)" || return $?
+	if [[ -z "$boot_img" || -z "$dtbo_img" ]]; then
+		echo "error: --boot and --dtbo are both required" >&2
+		return 2
 	fi
-	eval "$(eval_env)"
-	python3 "${ROOT_DIR}/tools/sm8250/extract_stock.py" \
-		--board "$OPLUS_TARGET" \
-		--boot "$boot_img" \
-		${dtbo_img:+--dtbo "$dtbo_img"} \
-		--dtb-idx "$OPLUS_DTB_IDX" \
-		--dtbo-idx "$OPLUS_DTBO_IDX" \
-		--out "${ROOT_DIR}/stock/${OPLUS_TARGET}"
+	stock_dir="${stock_dir:-$ROOT_DIR/stock/$target}"
+	local extract_args=(
+		"$ROOT_DIR/tools/sm8250/extract_stock.py"
+		--board "$target" --boot "$boot_img" --dtbo "$dtbo_img" --out "$stock_dir"
+	)
+	if [[ -n "$dtc" ]]; then extract_args+=(--dtc "$dtc"); fi
+	python3 -B "${extract_args[@]}"
 }
 
 cmd_dt_migrate() {
-	eval "$(eval_env)"
-	local stock_dir="${ROOT_DIR}/stock/${OPLUS_TARGET}"
-	local in_dtb="${stock_dir}/dtb.${OPLUS_DTB_IDX}.dtb"
-	local in_dtbo="${stock_dir}/dtbo.${OPLUS_DTBO_IDX}.dtbo"
-	local out_dir="${ROOT_DIR}/out/${OPLUS_TARGET}/dtb"
-	if [[ ! -f "$in_dtb" ]]; then
-		echo "error: missing $in_dtb (run extract-stock first)" >&2
-		exit 2
-	fi
-	python3 "${ROOT_DIR}/tools/sm8250/dt_migrate.py" \
-		--in-dtb "$in_dtb" \
-		${in_dtbo:+$([[ -f "$in_dtbo" ]] && printf -- "--stock-dtbo %s" "$in_dtbo")} \
-		--out-dtb "${out_dir}/kona-5.15-${OPLUS_TARGET}.dtb" \
-		--report "${out_dir}/migration-report.json"
+	local stock_dir="${STOCK_DIR:-}"
+	local out_dir="${MIGRATION_DIR:-}"
+	local dtc="${DTC:-}"
+	local fdtoverlay="${FDTOVERLAY:-}"
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--stock-dir|--out-dir|--dtc|--fdtoverlay)
+			if [[ $# -lt 2 ]]; then
+				echo "error: $1 requires a value" >&2
+				return 2
+			fi
+			case "$1" in
+			--stock-dir) stock_dir="$2" ;;
+			--out-dir) out_dir="$2" ;;
+			--dtc) dtc="$2" ;;
+			--fdtoverlay) fdtoverlay="$2" ;;
+			esac
+			shift 2
+			;;
+		*) echo "error: unknown dt-migrate argument: $1" >&2; return 2 ;;
+		esac
+	done
+	local target
+	target="$(require_explicit_target)" || return $?
+	stock_dir="${stock_dir:-$ROOT_DIR/stock/$target}"
+	out_dir="${out_dir:-$ROOT_DIR/out/$target/dtb}"
+	local migrate_args=(
+		"$ROOT_DIR/tools/sm8250/dt_migrate.py"
+		--board "$target"
+		--stock-summary "$stock_dir/stock-summary.json"
+		--out-dtb "$out_dir/kona-5.15-$target.dtb"
+		--report "$out_dir/migration-report.json"
+	)
+	if [[ -n "$dtc" ]]; then migrate_args+=(--dtc "$dtc"); fi
+	if [[ -n "$fdtoverlay" ]]; then migrate_args+=(--fdtoverlay "$fdtoverlay"); fi
+	python3 -B "${migrate_args[@]}"
 }
 
 cmd_pack_boot() {
 	local stock_boot=""
 	local donor_boot=""
 	local out_img=""
+	local stock_dir="${STOCK_DIR:-}"
+	local migration_dir="${MIGRATION_DIR:-}"
+	local dtc="${DTC:-}"
+	local validate_only=0
+	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--stock-boot) stock_boot="$2"; shift 2 ;;
-		--donor-boot) donor_boot="$2"; shift 2 ;;
-		--out)        out_img="$2"; shift 2 ;;
-		*) echo "Unknown arg: $1" >&2; exit 2 ;;
+		--stock-boot|--donor-boot|--out|--stock-dir|--migration-dir|--enforcing|--dtc)
+			if [[ $# -lt 2 ]]; then
+				echo "error: $1 requires a value" >&2
+				return 2
+			fi
+			case "$1" in
+			--stock-boot) stock_boot="$2" ;;
+			--donor-boot) donor_boot="$2" ;;
+			--out) out_img="$2" ;;
+			--stock-dir) stock_dir="$2" ;;
+			--migration-dir) migration_dir="$2" ;;
+			--enforcing) enforcing="$2" ;;
+			--dtc) dtc="$2" ;;
+			esac
+			shift 2
+			;;
+		--validate-only) validate_only=1; shift ;;
+		*) echo "error: unknown pack-boot argument: $1" >&2; return 2 ;;
 		esac
 	done
-	eval "$(eval_env)"
-	local dtb="${ROOT_DIR}/out/${OPLUS_TARGET}/dtb/kona-5.15-${OPLUS_TARGET}.dtb"
-	out_img="${out_img:-${ROOT_DIR}/out/${OPLUS_TARGET}/boot-${OPLUS_TARGET}-v1.img}"
+	local target
+	target="$(require_explicit_target)" || return $?
 	if [[ -z "$stock_boot" || -z "$donor_boot" ]]; then
 		echo "error: --stock-boot and --donor-boot are required" >&2
-		exit 2
+		return 2
 	fi
-	python3 "${ROOT_DIR}/tools/sm8250/pack_boot.py" \
-		--board "$OPLUS_TARGET" \
-		--stock-boot "$stock_boot" \
-		--donor-boot "$donor_boot" \
-		--dtb "$dtb" \
-		--override-dir "${ROOT_DIR}/out/shared-ko" \
-		--enforcing "$OPLUS_FEATURE_SELINUX_ENFORCING" \
-		--out "$out_img" \
-		--report "${out_img%.img}.validation.json"
+	if [[ "$enforcing" != yes && "$enforcing" != no ]]; then
+		echo "error: --enforcing must be yes or no" >&2
+		return 2
+	fi
+	stock_dir="${stock_dir:-$ROOT_DIR/stock/$target}"
+	migration_dir="${migration_dir:-$ROOT_DIR/out/$target/dtb}"
+	local dtb="$migration_dir/kona-5.15-$target.dtb"
+	local pack_args=(
+		"$ROOT_DIR/tools/sm8250/pack_boot.py"
+		--board "$target"
+		--stock-summary "$stock_dir/stock-summary.json"
+		--migration-report "$migration_dir/migration-report.json"
+		--stock-boot "$stock_boot"
+		--donor-boot "$donor_boot"
+		--dtb "$dtb"
+		--override-dir "$ROOT_DIR/out/shared-ko"
+		--enforcing "$enforcing"
+	)
+	if [[ "$validate_only" -eq 1 ]]; then
+		if [[ -n "$out_img" ]]; then
+			echo "error: --out cannot be combined with --validate-only" >&2
+			return 2
+		fi
+		pack_args+=(--validate-only)
+	else
+		out_img="${out_img:-$ROOT_DIR/out/$target/boot-$target-v1.img}"
+		pack_args+=(--out "$out_img" --report "${out_img%.img}.validation.json")
+	fi
+	if [[ -n "$dtc" ]]; then pack_args+=(--dtc "$dtc"); fi
+	python3 -B "${pack_args[@]}"
 }
 
 cmd="${1:-help}"
 shift || true
 
 case "$cmd" in
-info)          cmd_info ;;
+info)          cmd_info "$@" ;;
 core)          cmd_core "$@" ;;
 modules)       cmd_modules "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;

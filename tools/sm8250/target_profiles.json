@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "targets": {
+    "findx3": {
+      "board_name": "findx3",
+      "device_model": "PEDM00",
+      "project_id": 20061,
+      "ab_slots": 0,
+      "partition": "oplusreserve5",
+      "panel_family": "s6e3hc3",
+      "packaging_donors": [
+        {
+          "source_id": "findx3-r5",
+          "sha256": "384705a435aadd0100ea9246e4348310bcefb1f2e13aba5ce6302d060dbddc44",
+          "size": 90017792,
+          "kernel_sha256": "6f1c834c48037d43175b3632437ddc2bf80ec042d2c0438ba2fa2c5cad2247f5",
+          "kernel_release": "5.15.197-o-g5f6c469e916c-dirty",
+          "ko_count": 143,
+          "modules_load_count": 136,
+          "modules_dep_count": 136,
+          "module_set": {
+            "regular_file_count": 148,
+            "sha256": "05b50af7e67bf96c1b571548023bb6ad99b5b771c90a4ab1f182b7394b780e8d",
+            "canonicalization": "Regular files under lib/modules/5.15/, including metadata and fx3_override/. Sort by relative path UTF-8 bytes; serialize each as path NUL lowercase-sha256 NUL four-digit-octal-permission-mode LF."
+          }
+        }
+      ],
+      "stock": {
+        "boot_images": [
+          {
+            "id": "stock-boot-sde11",
+            "sha256": "edc59e6afe62bfc2f98576b59d996b6a57226ae5afb3ca9804ac72911fdecb67",
+            "size": 100663296
+          },
+          {
+            "id": "op4e5d-boot-ksu",
+            "sha256": "b4e715e4904b1ec3d4f866649430d6d8a644bad925c11619a38d4e7fbba7d6fe",
+            "size": 100663296
+          }
+        ],
+        "dtbo_images": [
+          {
+            "id": "op4e5d-dtbo-ksu-raw",
+            "sha256": "bad3ff8ca85d112ea244db69d9e1fc8340629b550c688ac6a400faeb7c03ba64",
+            "size": 657886
+          },
+          {
+            "id": "op4e5d-dtbo-padded-24m",
+            "sha256": "6bee2bd77ef98ac154fa26c6415605985270b804f3a8803e5b1a58ed29169f99",
+            "size": 25165824
+          }
+        ],
+        "dtb": {
+          "index": 0,
+          "count": 3,
+          "sha256": "32b1340b802f6254bde06ddf74b3350d40905544733a438854f7e0d5923a08eb",
+          "size": 533738,
+          "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x4e5d>"
+          }
+        },
+        "dtbo": {
+          "index": 0,
+          "count": 1,
+          "sha256": "568bfdda1182c544dff3c6b3d5f1aeed0c75210b4c59b5435527c967792c1cf6",
+          "size": 657822,
+          "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona MTP",
+            "qcom,board-id": "<0x10008 0x00>",
+            "oplus,dtsi_no": "<0x4e5d>"
+          }
+        }
+      }
+    },
+    "kebab": {
+      "board_name": "kebab",
+      "device_model": "KB2000",
+      "project_id": 19805,
+      "ab_slots": 1,
+      "partition": "kernel_log",
+      "panel_family": "amb655x",
+      "packaging_donors": [
+        {
+          "source_id": "kebab-v61",
+          "sha256": "4ca1d9a2d815e1af8881f36fcf581e7aa3e7aa387a47c7eebbb326836da22be6",
+          "size": 84717568,
+          "kernel_sha256": "6f1c834c48037d43175b3632437ddc2bf80ec042d2c0438ba2fa2c5cad2247f5",
+          "kernel_release": "5.15.197-o-g5f6c469e916c-dirty",
+          "ko_count": 138,
+          "modules_load_count": 137,
+          "modules_dep_count": 137,
+          "module_set": {
+            "regular_file_count": 143,
+            "sha256": "be53207205e8480bf8d19c10841ad797b907ca53b9be623712d2ea34e53f5a9e",
+            "canonicalization": "Regular files under lib/modules/5.15/, including metadata and fx3_override/. Sort by relative path UTF-8 bytes; serialize each as path NUL lowercase-sha256 NUL four-digit-octal-permission-mode LF."
+          }
+        }
+      ],
+      "stock": {
+        "boot_images": [
+          {
+            "id": "oneplus8t-stock-inputs-lock",
+            "sha256": "d7f31ee82d851a10866255dfed1458935a60ddafbf6f4039f89ba6c35cd27ed7",
+            "size": 100663296
+          }
+        ],
+        "dtbo_images": [
+          {
+            "id": "oneplus8t-stock-inputs-lock",
+            "sha256": "57d79aa14d9c1472630002a47305407bc778e57612d0ec8097066865dd158417",
+            "size": 2294667
+          }
+        ],
+        "dtb": {
+          "index": 9,
+          "count": 18,
+          "sha256": "6b0156e03bc3638872f2f1003f3bbcb8ab610f67b220cffb02e12d7deb1b39e1",
+          "size": 525173,
+          "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC 19805",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x4d5d>"
+          }
+        },
+        "dtbo": {
+          "index": 3,
+          "count": 6,
+          "sha256": "6a49084a9fa9b6cdb30f16afe097499bae31f0617fff7081316af729ae40b4c5",
+          "size": 342272,
+          "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona MTP 19805",
+            "qcom,board-id": "<0x10008 0x00>",
+            "oplus,dtsi_no": "<0x4d5d>"
+          }
+        }
+      }
+    }
+  }
+}
