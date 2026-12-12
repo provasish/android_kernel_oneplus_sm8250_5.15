@@ -35,17 +35,57 @@ All supported SM8250 devices share **one core `Image`** and **one
 ## Quick Start
 
 ```bash
-# Inspect resolved board & OPLUS_FEATURE_* configuration
+# With no target, list the read-only target identities
+./build.sh info
+
+# Inspect one target's identity & OPLUS_FEATURE_* configuration
 OPLUS_TARGET=kebab ./build.sh info
 
-# Extract stock boot.img / dtbo.img locally (gitignored under stock/)
+# Extract a pinned stock boot.img / dtbo.img pair locally (gitignored)
 OPLUS_TARGET=kebab ./build.sh extract-stock \
   --boot /path/to/boot.img \
   --dtbo /path/to/dtbo.img
 
+# Migrate only the selected DTB/DTBO from the verified stock summary
+OPLUS_TARGET=kebab DTC=/path/to/dtc FDTOVERLAY=/path/to/fdtoverlay \
+  ./build.sh dt-migrate
+
+# Check target and migration identity without writing a boot image
+OPLUS_TARGET=kebab DTC=/path/to/dtc ./build.sh pack-boot \
+  --stock-boot /path/to/boot.img \
+  --donor-boot /path/to/explicit-kernel-donor.img \
+  --validate-only
+
 # Build the target's enabled OPLUS loadable modules against its verified core
 OPLUS_TARGET=kebab KDIR=/path/to/kernel-out ./build.sh modules
 ```
+
+`info` without `OPLUS_TARGET` lists the supported target identities. Passing a
+target prints its resolved identity and feature matrix. Stock extraction,
+Device Tree migration, and boot packing require an explicit `OPLUS_TARGET`;
+identity variables in the environment must agree with the selected board.
+
+`extract-stock` accepts only the complete boot and DTBO containers pinned for
+that target in `tools/sm8250/target_profiles.json`. It checks the Boot v2
+header, DTB/DTBO counts, selected indices, selected entry hashes and Device
+Tree identity before creating `stock/<target>/stock-summary.json`. The summary
+binds the selected boot, DTB, DTBO, project, slot topology, and partition
+without recording source paths. In particular, the Find X3 padded DTBO is
+accepted only at its exact pinned 24 MiB size and hash. The current donor boot
+inputs are separately pinned per target until the explicit-Image pack path is
+available: `findx3-r5` and `kebab-v61`. Each archive also pins its kernel
+segment, release string, module/load/dep counts, and normalized module-set
+digest. The module-set digest covers every regular file below
+`lib/modules/5.15/`, including metadata and `fx3_override/`: sort relative
+UTF-8 paths bytewise, then hash the concatenation of records in the form
+`relative-path<NUL>lowercase-sha256<NUL>four-digit-octal-permission-mode<LF>`.
+
+`dt-migrate` consumes that summary and the extracted selected DTB/DTBO. Its
+report records the target, project, slots, partition, stock identity digest,
+input hashes, and migrated DTB hash. `pack-boot` rechecks those fields and
+the actual migrated DTB before reading the donor or writing output. Use
+`--validate-only` for host-side preflight; it does not write an image. Set
+`DTC` and `FDTOVERLAY` when those tools are not on `PATH`.
 
 ## Shared Core Kernel Build
 

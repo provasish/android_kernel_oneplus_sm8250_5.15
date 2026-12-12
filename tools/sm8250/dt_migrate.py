@@ -8,6 +8,7 @@ so the device's untouched stock DTBO overlays cleanly via ABL or fdtoverlay.
 
 import argparse
 from collections import OrderedDict
+import hashlib
 import json
 import re
 import shutil
@@ -17,6 +18,14 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 GCC_MAP_PATH = SCRIPT_DIR / "gcc_kona_to_sm8250.json"
+sys.path.insert(0, str(SCRIPT_DIR))
+from target_identity import (  # noqa: E402
+    parse_dts_metadata,
+    profile_for,
+    require_dts_identity,
+    validate_environment,
+    validate_stock_summary,
+)
 
 
 class DTNode:
@@ -1150,40 +1159,83 @@ def gate_migrated_dt(root: DTNode) -> None:
         raise SystemExit("GATE FAIL: /soc/qcom,a5@ac00000 must have compatible = qcom,cam-icp_v1")
 
 
-def find_tool(name: str, fallback: str | None = None) -> str:
+def find_tool(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
-    if fallback and Path(fallback).exists():
-        return fallback
     raise SystemExit(f"Required tool '{name}' not found in PATH")
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--in-dtb", required=True, type=Path)
-    ap.add_argument("--stock-dtbo", type=Path)
+    ap.add_argument("--board", required=True, choices=("findx3", "kebab"))
+    ap.add_argument("--stock-summary", required=True, type=Path)
+    ap.add_argument("--in-dtb", type=Path, help="defaults to selected DTB beside the summary")
+    ap.add_argument("--stock-dtbo", type=Path, help="defaults to selected overlay beside the summary")
     ap.add_argument("--out-dtb", required=True, type=Path)
     ap.add_argument("--report", type=Path)
     ap.add_argument("--dtc", type=str)
     ap.add_argument("--fdtoverlay", type=str)
     args = ap.parse_args()
 
-    dtc = args.dtc or find_tool("dtc", "/home/bruce/kernel_build/.kernel-sources/e5-src/scripts/dtc/dtc")
+    profile = profile_for(args.board)
+    validate_environment(args.board, profile)
+    summary, _ = validate_stock_summary(args.stock_summary, args.board)
+    stock_dir = args.stock_summary.parent
+    in_dtb = args.in_dtb or stock_dir / "dtb.{}.dtb".format(summary["dtb"]["index"])
+    stock_dtbo = args.stock_dtbo or stock_dir / "dtbo.{}.dtbo".format(summary["dtbo"]["index"])
+    for label, path, identity in (
+        ("selected DTB", in_dtb, summary["dtb"]),
+        ("selected DTBO", stock_dtbo, summary["dtbo"]),
+    ):
+        if path.is_symlink() or not path.is_file():
+            raise SystemExit("GATE FAIL: {} is missing or is a symlink: {}".format(label, path))
+        if path.stat().st_size != identity["size"] or sha256_file(path) != identity["sha256"]:
+            raise SystemExit("GATE FAIL: {} does not match the pinned stock summary".format(label))
+    if args.out_dtb.suffix != ".dtb":
+        raise SystemExit("GATE FAIL: --out-dtb must use the .dtb suffix")
+    protected_paths = {
+        args.stock_summary.resolve(),
+        in_dtb.resolve(),
+        stock_dtbo.resolve(),
+    }
+    if args.out_dtb.resolve() in protected_paths:
+        raise SystemExit("GATE FAIL: output DTB path aliases a stock input")
+    if args.report is not None:
+        if args.report.is_symlink():
+            raise SystemExit("GATE FAIL: report path must not be a symlink")
+        if args.report.resolve() in protected_paths | {args.out_dtb.resolve()}:
+            raise SystemExit("GATE FAIL: report path aliases a stock input or migrated DTB")
+
+    dtc = args.dtc or find_tool("dtc")
     raw_dts = subprocess.check_output(
-        [dtc, "-I", "dtb", "-O", "dts", str(args.in_dtb)],
+        [dtc, "-I", "dtb", "-O", "dts", str(in_dtb)],
         stderr=subprocess.DEVNULL,
         text=True,
+    )
+    require_dts_identity(
+        parse_dts_metadata(raw_dts), profile["stock"]["dtb"]["metadata"], "selected DTB"
     )
     root = parse_dts(raw_dts)
     used_phandles = collect_phandles(root)
 
     dtbo_root = None
-    if args.stock_dtbo:
+    if stock_dtbo:
         dtbo_dts = subprocess.check_output(
-            [dtc, "-I", "dtb", "-O", "dts", str(args.stock_dtbo)],
+            [dtc, "-I", "dtb", "-O", "dts", str(stock_dtbo)],
             stderr=subprocess.DEVNULL,
             text=True,
+        )
+        require_dts_identity(
+            parse_dts_metadata(dtbo_dts), profile["stock"]["dtbo"]["metadata"], "selected DTBO"
         )
         dtbo_root = parse_dts(dtbo_dts)
         used_phandles |= collect_phandles(dtbo_root)
@@ -1221,14 +1273,11 @@ def main() -> None:
     report["out_dtb"] = str(args.out_dtb)
     report["out_dtb_size"] = args.out_dtb.stat().st_size
 
-    if args.stock_dtbo:
-        fdtoverlay = args.fdtoverlay or find_tool(
-            "fdtoverlay",
-            "/home/bruce/kernel_build/fx3_device_analysis/review-blur-20261205/lm-roi-replay/work/vendor-out/scripts/dtc/fdtoverlay",
-        )
+    if stock_dtbo:
+        fdtoverlay = args.fdtoverlay or find_tool("fdtoverlay")
         merged = args.out_dtb.with_name(args.out_dtb.stem + ".merged.dtb")
         subprocess.run(
-            [fdtoverlay, "-i", str(args.out_dtb), "-o", str(merged), str(args.stock_dtbo)],
+            [fdtoverlay, "-i", str(args.out_dtb), "-o", str(merged), str(stock_dtbo)],
             check=True,
         )
         report["fdtoverlay_check"] = "PASS"
@@ -1256,10 +1305,35 @@ def main() -> None:
                         f"GATE FAIL: merged DT re-enabled {path} "
                         f"(status={node.props.get('status')!r})")
 
+    output_dts = subprocess.check_output(
+        [dtc, "-I", "dtb", "-O", "dts", str(args.out_dtb)],
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    require_dts_identity(
+        parse_dts_metadata(output_dts), profile["stock"]["dtb"]["metadata"], "migrated DTB"
+    )
+    report.update({
+        "schema_version": 1,
+        "target": args.board,
+        "project_id": summary["project_id"],
+        "ab_slots": summary["ab_slots"],
+        "partition": summary["partition"],
+        "stock_identity_sha256": summary["stock_identity_sha256"],
+        "input_dtb_sha256": summary["dtb"]["sha256"],
+        "input_dtbo_sha256": summary["dtbo"]["sha256"],
+        "out_dtb_sha256": sha256_file(args.out_dtb),
+        "out_dtb_metadata": parse_dts_metadata(output_dts),
+    })
+
     if args.report:
         args.report.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("error: {}".format(error), file=sys.stderr)
+        sys.exit(2)
