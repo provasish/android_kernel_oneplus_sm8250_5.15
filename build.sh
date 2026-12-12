@@ -14,6 +14,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REQUESTED_OPLUS_TARGET="${OPLUS_TARGET:-}"
 OPLUS_TARGET="${OPLUS_TARGET:-findx3}"
 JOBS="${JOBS:-$(nproc --all)}"
 
@@ -35,7 +36,8 @@ Commands:
   help              Show this message
 
 Environment overrides:
-  OPLUS_TARGET, KDIR, CLANG_PATH, KERNEL_OUT, JOBS
+  OPLUS_TARGET, KDIR (verified core O= output), MODULES_OUT, CLANG_PATH,
+  KERNEL_OUT, JOBS
   OPLUS_FEATURE_SELINUX_ENFORCING, OPLUS_FEATURE_KSU, OPLUS_FEATURE_KMSG_WB
   OPLUS_FEATURE_TOUCH_SYNA, OPLUS_FEATURE_TOUCH_SEC
   OPLUS_FEATURE_CHG_2S_65W, OPLUS_FEATURE_CHG_1S_30W, OPLUS_FEATURE_WIRELESS_CHG
@@ -312,11 +314,198 @@ EOF
 }
 
 cmd_modules() {
-	local kdir="${KDIR:-$ROOT_DIR}"
-	if [[ -n "${CLANG_PATH:-}" ]]; then
-		export PATH="${CLANG_PATH}:$PATH"
+	if [[ $# -ne 0 ]]; then
+		echo "error: modules does not accept positional arguments" >&2
+		return 2
 	fi
-	make -C "${ROOT_DIR}/oplus" KDIR="$kdir" OPLUS_TARGET="$OPLUS_TARGET" -j"$JOBS" all
+	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
+		echo "error: set OPLUS_TARGET explicitly to findx3 or kebab" >&2
+		return 2
+	fi
+	local target="$REQUESTED_OPLUS_TARGET"
+	case "$target" in
+	findx3) local project_id=20061 ;;
+	kebab) local project_id=19805 ;;
+	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
+	esac
+	if [[ "${OPLUS_FEATURE_KMSG_WB:-yes}" != yes ]]; then
+		echo "error: this module command requires OPLUS_FEATURE_KMSG_WB=yes" >&2
+		return 2
+	fi
+	if [[ -n "${OPLUS_PROJECT_ID:-}" && "$OPLUS_PROJECT_ID" != "$project_id" ]]; then
+		echo "error: OPLUS_PROJECT_ID conflicts with $target (expected $project_id)" >&2
+		return 2
+	fi
+	if [[ -z "${KDIR:-}" ]]; then
+		echo "error: KDIR must point to the verified core KERNEL_OUT" >&2
+		return 2
+	fi
+	if [[ "$KDIR" != /* || ! -d "$KDIR" ]]; then
+		echo "error: KDIR must be an existing absolute core output directory: $KDIR" >&2
+		return 2
+	fi
+	local kdir
+	kdir="$(cd "$KDIR" && pwd -P)"
+	if [[ ! "$kdir" =~ ^/[A-Za-z0-9_./+-]+$ ]]; then
+		echo "error: KDIR contains unsupported characters: $kdir" >&2
+		return 2
+	fi
+	if [[ -n "${KERNEL_OUT:-}" ]]; then
+		local kernel_out_arg="$KERNEL_OUT"
+		if [[ "$kernel_out_arg" != /* ]]; then
+			kernel_out_arg="$ROOT_DIR/$kernel_out_arg"
+		fi
+		if [[ ! -d "$kernel_out_arg" ]]; then
+			echo "error: KERNEL_OUT does not exist: $kernel_out_arg" >&2
+			return 2
+		fi
+		local kernel_out_canonical
+		kernel_out_canonical="$(cd "$kernel_out_arg" && pwd -P)"
+		if [[ "$kernel_out_canonical" != "$kdir" ]]; then
+			echo "error: KDIR and KERNEL_OUT name different outputs" >&2
+			return 2
+		fi
+	fi
+	if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+		echo "error: JOBS must be a positive integer: $JOBS" >&2
+		return 2
+	fi
+	local core_report core_identity clang_path kernel_release
+	core_report="$(python3 "$ROOT_DIR/tools/sm8250/verify_core_build.py" --kernel-out "$kdir")" || return $?
+	while IFS='=' read -r key value; do
+		case "$key" in
+		core_identity) core_identity="$value" ;;
+		clang_path) clang_path="$value" ;;
+		kernel_release) kernel_release="$value" ;;
+		esac
+	done <<< "$core_report"
+	if [[ -z "${core_identity:-}" || -z "${clang_path:-}" || -z "${kernel_release:-}" ]]; then
+		echo "error: core verifier returned incomplete identity data" >&2
+		return 2
+	fi
+	if [[ -n "${CLANG_PATH:-}" ]]; then
+		if [[ ! -d "$CLANG_PATH" ]]; then
+			echo "error: CLANG_PATH is not a directory: $CLANG_PATH" >&2
+			return 2
+		fi
+		local requested_clang
+		requested_clang="$(cd "$CLANG_PATH" && pwd -P)"
+		if [[ "$requested_clang" != "$clang_path" ]]; then
+			echo "error: CLANG_PATH does not match the verified core toolchain: $clang_path" >&2
+			return 2
+		fi
+	fi
+	if [[ ! "$clang_path" =~ ^/[A-Za-z0-9_./+-]+$ ]]; then
+		echo "error: verified clang path contains unsupported characters" >&2
+		return 2
+	fi
+	export PATH="$clang_path:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-readelf llvm-strip; do
+		if [[ ! -x "$clang_path/$tool" ]]; then
+			echo "error: missing verified toolchain executable: $clang_path/$tool" >&2
+			return 2
+		fi
+	done
+	for tool in make python3 sha256sum modinfo modprobe tee find sort xargs; do
+		if ! command -v "$tool" >/dev/null 2>&1; then
+			echo "error: required host tool is missing: $tool" >&2
+			return 2
+		fi
+	done
+	local modules_root="${MODULES_OUT:-$kdir/oplus-modules}"
+	if [[ "$modules_root" != /* ]]; then
+		echo "error: MODULES_OUT must be an absolute directory: $modules_root" >&2
+		return 2
+	fi
+	if [[ ! "$modules_root" =~ ^/[A-Za-z0-9_./+-]+$ ]]; then
+		echo "error: MODULES_OUT contains unsupported characters: $modules_root" >&2
+		return 2
+	fi
+	mkdir -p "$modules_root"
+	modules_root="$(cd "$modules_root" && pwd -P)"
+	case "$modules_root/" in
+	"$ROOT_DIR/"*)
+		case "$modules_root/" in
+		"$kdir/"*) ;;
+		*) echo "error: MODULES_OUT inside source is allowed only within KDIR" >&2; return 2 ;;
+		esac
+		;;
+	esac
+	local module_out="$modules_root/$core_identity/$target"
+	local identity_root="$modules_root/$core_identity"
+	if [[ -L "$identity_root" ]]; then
+		echo "error: core identity output directory must not be a symlink: $identity_root" >&2
+		return 2
+	fi
+	mkdir -p "$identity_root"
+	if [[ "$(cd "$identity_root" && pwd -P)" != "$identity_root" ]]; then
+		echo "error: core identity output directory resolves outside MODULES_OUT" >&2
+		return 2
+	fi
+	if [[ -e "$module_out" || -L "$module_out" ]]; then
+		echo "error: target-specific module output already exists: $module_out" >&2
+		return 2
+	fi
+	if ! mkdir "$module_out"; then
+		echo "error: could not claim isolated module output: $module_out" >&2
+		return 2
+	fi
+	local source_copy="$module_out/source"
+	local artifacts="$module_out/artifacts"
+	mkdir -p "$source_copy" "$artifacts"
+	while IFS= read -r -d '' source_path; do
+		mkdir -p "$source_copy/$(dirname "$source_path")"
+		cp "$ROOT_DIR/$source_path" "$source_copy/$source_path"
+	done < <(git -C "$ROOT_DIR" ls-files -z -- OplusKernelEnvConfig.mk boards/ oplus/)
+	(
+		cd "$source_copy"
+		find OplusKernelEnvConfig.mk boards oplus -type f -print0 | sort -z | xargs -0 sha256sum
+	) > "$module_out/source-inputs.sha256"
+	local core_commit module_source_head
+	core_commit="$(sed -n 's/^source_commit=//p' "$kdir/build-metadata.txt")"
+	module_source_head="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+	cat > "$module_out/build-metadata.txt" <<EOF
+target=$target
+project_id=$project_id
+core_identity=$core_identity
+core_commit=$core_commit
+module_source_head=$module_source_head
+kernel_out=$kdir
+kernel_release=$kernel_release
+source_root=$ROOT_DIR
+source_copy=$source_copy
+clang_path=$clang_path
+module_selection=oplus/kmsg_wb
+EOF
+	exec > >(tee "$module_out/build.log") 2>&1
+	echo "=== SM8250 isolated OPLUS module build ==="
+	echo "target=$target"
+	echo "project_id=$project_id"
+	echo "core_identity=$core_identity"
+	echo "kernel_out=$kdir"
+	echo "kernel_release=$kernel_release"
+	echo "module_output=$module_out"
+	echo "module_source_copy=$source_copy"
+	echo "clang_path=$clang_path"
+	echo "PATH=$PATH"
+	echo "jobs=$JOBS"
+	(
+		cd "$kdir"
+		sha256sum -c SHA256SUMS
+	)
+	make --no-print-directory -C "$source_copy/oplus" \
+		KDIR="$kdir" CORE_SRC="$ROOT_DIR" OUT_MODS="$artifacts" \
+		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
+		OPLUS_FEATURE_KMSG_WB=yes ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+		CROSS_COMPILE=aarch64-linux-gnu- -j"$JOBS" all
+	python3 "$ROOT_DIR/tools/sm8250/verify_module_build.py" \
+		--kernel-out "$kdir" --module-out "$module_out" \
+		--source-copy "$source_copy" --target "$target" \
+		--core-identity "$core_identity" --clang-path "$clang_path"
+	(
+		cd "$kdir"
+		sha256sum -c SHA256SUMS
+	)
 }
 
 cmd_extract_stock() {

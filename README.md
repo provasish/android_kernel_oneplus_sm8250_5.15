@@ -43,7 +43,7 @@ OPLUS_TARGET=kebab ./build.sh extract-stock \
   --boot /path/to/boot.img \
   --dtbo /path/to/dtbo.img
 
-# Build enabled OPLUS loadable modules against the shared kernel tree
+# Build the target's enabled OPLUS loadable modules against its verified core
 OPLUS_TARGET=kebab KDIR=/path/to/kernel-out ./build.sh modules
 ```
 
@@ -81,6 +81,17 @@ Expected outputs include `arch/arm64/boot/Image`, `vmlinux`,
 generate a local key under `KERNEL_OUT/certs/`; that key and all build
 outputs are local artifacts and must not be committed or packaged. The
 Image is not claimed to be byte-for-byte reproducible.
+
+`modules` requires an explicit `OPLUS_TARGET`; `KDIR` must name the verified
+core `KERNEL_OUT/` from `core`. It checks the core metadata, configuration,
+KMI digest, and artifact checksums before compiling. Each target gets a clean
+module source copy and output under
+`KERNEL_OUT/oplus-modules/<core-identity>/<target>/`; set `MODULES_OUT` to an
+absolute directory to choose another output root. The current external-module
+selection is `oplus/kmsg_wb` only. Module checks cover AArch64 ELF, CFI and
+ThinLTO command flags, `vermagic`, and imported CRCs against the core
+`Module.symvers`. If both `KDIR` and `KERNEL_OUT` are supplied, they must
+resolve to the same directory.
 
 Stock images, proprietary firmware blobs, and build outputs are intentionally
 excluded via `.gitignore` and must never be committed. See
