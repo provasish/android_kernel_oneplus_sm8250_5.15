@@ -1,0 +1,957 @@
+{
+  "schema_version": 1,
+  "description": "Pinned offline source identity and ordered vendor payload hashes for #10.",
+  "profiles": {
+    "findx3": {
+      "target": "findx3",
+      "archive_id": "findx3-r5",
+      "image_name": "vendor-fp-ofp-r5-20261211.img",
+      "image_sha256": "8898ff50458508c24167045d19745c06817c2c04c6dfb4aec552f2445406302d",
+      "extract_root": "vendor-fp-ofp-r5-20261211",
+      "device_label": "PEDM00 / Find X3",
+      "init_rc": "etc/init/hw/init.fx3-5.15.rc",
+      "files": [
+        {
+          "path": "btpower.ko",
+          "sha256": "0af8119600e2e37e393616376f4ba018ff37890d9e6b4b3af75780d062845dad",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "buildvariant.ko",
+          "sha256": "c780eb93660e4fd0a33eb6b9c03be0dde509b05f0bfac09f31e87c7964c80e71",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "camcc-sm8250.ko",
+          "sha256": "761bae46793a0c69c9325beb50da5ff831de2c530bd091cbd1ac8bc1b72a3987",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "camera.ko",
+          "sha256": "71f7e8ebcbdc8313661457bdaf881fbaa9fc183c21171202bf32cae29dafd23e",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cfg80211.ko",
+          "sha256": "5f5f70f64bdf9cc87bd27a9bcb27e1fa1da86dff8290e15bac8447f84297870c",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss2.ko",
+          "sha256": "f7e0bc181dd8eb2d11fd45a19000b3ce9a03f7f5ce25d3c1aac2a79fb7ce111b",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_nl.ko",
+          "sha256": "55a030d5c5cc13afaf9b16725e461af5f18ff9e18b2af68e74bd6782143aec5a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_plat_ipc_qmi_svc.ko",
+          "sha256": "bd91f7c5cdee5ea47f633fc2bb619c307a43c216c9a76dcb051c819850c1396e",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_prealloc.ko",
+          "sha256": "a10c55c9744fe35746b4b632f4ebfeea2ef6c050a65c685d59aa60c4038abf63",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_utils.ko",
+          "sha256": "c166ff5a5c89a91c17704f1f74e40896b7617bc0b92c4704c44f16331fd265f9",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "fx3_esoc_subsys_shim.ko",
+          "sha256": "c7be789f1c0919686eb42f97205b88b93b8531df10568484f438ef46a7a3cc83",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "fx3_mhi_net.ko",
+          "sha256": "3d5bd2043bb7bb8c092bc89d70ec36741f01ad2d75b49d6df6f9b29ad9215ea3",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "fx3_rmnet_ctl.ko",
+          "sha256": "48148595513890cc12563ed48b137ce771201a0fdc14cbab62791158a51ea4f6",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "goodix_optical_fp.ko",
+          "sha256": "673fb95f17cd04ddc5cc34970c309a4c2a6acbe540db78319243b370c8094a4b",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "leds-qpnp-flash-v2.ko",
+          "sha256": "c67db513461e7cda5f3dd6e1c01a975f48c026eb3234991a9555de86fce92449",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "mhi_dev_uci.ko",
+          "sha256": "acd5863c886eacb09b84f6e685ea61ebaaded09aa459b49221004f8016021aed",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "mhi_pci_generic.ko",
+          "sha256": "5fb69df35d3e204913e460dad76f08059c54e65c215348636455660b91bfec34",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.alias",
+          "sha256": "31689108a7f3e78b5df1e9a9da47d9c006986c8f7b6c72a29eb9143e41fc85d1",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.dep",
+          "sha256": "170b9ac92daf6331f87756682c563006f4423c9ce4fbc0838ec88c3a4584945d",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.load",
+          "sha256": "a3188246b49c5ef6ddbed74145d5d9679e7b2080d1f3238abfe50592b70e7f5e",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.options",
+          "sha256": "83429097486a2a805508ac85473b46b46d95bc6f6d0601c76177b96582f2e0af",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.softdep",
+          "sha256": "ac2de753255c506934be29e69261f1485f51ee9cf9c2bf467bcc0c4cf95f8713",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "msm_geni_serial.ko",
+          "sha256": "b92c094e228f9628123f978b257b766896e61ff3ea28c956b18707bc7a3872b5",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_fw_update.ko",
+          "sha256": "39f7be45277949af758338698881a186b9cc475766e87e923632fd178b958179",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_comon.ko",
+          "sha256": "1a87b0313a99235c0835453e56717d2f8324bb9705ad9f38680bbf24cdec1b83",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_custom.ko",
+          "sha256": "2c9c3b303fad543be2b80a1b750a32c15d35f0c4dbbd53a167360352239036ca",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_syna_comnon.ko",
+          "sha256": "b6e25af5b043c23842211fe5db7dd43a637fdd0403525a37e31fde655fce360a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_tcm_oncell.ko",
+          "sha256": "907ab99f35b1fa67b9baa90f3c5a47ac37185b1f6b0268391f00b07d0eaf3ef7",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_fp_common.ko",
+          "sha256": "31ce582ed84ec3ab4ac130aed555f652fe6a0fe27461e0c7045c9ce7ef5b8618",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_project.ko",
+          "sha256": "00ce29074c026ac691e80067f9f6a3d801810c21897f47e6e48ce699a8114e3a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_sensor.ko",
+          "sha256": "9a6e7643fe25208a8d40d8789d6009aeaf5b95df8802d387b981d3000bb324e2",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplusboot.ko",
+          "sha256": "c08614106bcd519248a4ced04ab78cb4ec7e387682413615c73aca4297499386",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "panel_event_notifier.ko",
+          "sha256": "6d9e009e6c88fda1f84566920c4d14e7b27e6cb0125e12f16b486a6ccdae7ff6",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "pci_msm_drv.ko",
+          "sha256": "a623bdaabc5de3ae9a27dcc136ed699a713b56fe2b0ee6d3152521a272e9f7dc",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "pm8008-pinctrl-gpio.ko",
+          "sha256": "6e11f5157290f2bd82868ffab72266d187f90307178c88470748c8e17aafd607",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qca_cld3_wlan.ko",
+          "sha256": "b6adc3299cb57aa33a765b83185035ffa21960a6f2d755b498682547a81d5b8d",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qcom-i2c-pmic.ko",
+          "sha256": "5bc60447d2d08576a3fc970afbe833804baf46a92ef7fa8a747b5b2acf1f13dc",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qcom_esoc.ko",
+          "sha256": "db550ad50ae9e4f4d1c55a7b411e68d206995e7f8ab8fc9912e4766fe2de152e",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qcom_pm8008-regulator.ko",
+          "sha256": "128cd4570370fbd8c9c1d8c5e26ab9dd1e33dcac9521025f7f965a6b7e9811a0",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qpnp_power_on.ko",
+          "sha256": "30c018caf7bb8572e65aa45a4637bdb5eb8a0cf9d586cfe6f548ace62b64afc5",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qrtr_mhi.ko",
+          "sha256": "f3bf9b03deb00cafc6bc8b3996f4c9534e7166f024f26dd81f7394fc6bdc966a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "rmnet.ko",
+          "sha256": "22f5d4f31ae1ad9853597e5676ae734d4f66d5270ec66d5777216d6bfc36bab0",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "wlan_firmware_service.ko",
+          "sha256": "db8844cb12caaa382c25ff4211b72156ad61d42b265c8f06e8ab9b6da6e205ab",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        }
+      ],
+      "assets": [
+        {
+          "path": "etc/wifi/qca6390/WCNSS_qcom_cfg.ini",
+          "sha256": "04877f4ba2e6fac41db7f9b8662644bbb28da69134c29d8228a3b5f7d053b7c3",
+          "kind": "wifi-config",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        },
+        {
+          "path": "firmware/wlan/qca_cld/qca_cld3_wlan/WCNSS_qcom_cfg.ini",
+          "sha256": "202fbf629865b74082f0b165c8fc6693df0765dc785b9c5e18f57e098f47268c",
+          "kind": "wifi-firmware-config",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_firmware_file:s0"
+        },
+        {
+          "path": "etc/data/netmgr_config.xml",
+          "sha256": "7cfe301cdfb60d7af228f327a2c1b07af622aa0cc1c92331ea9b6215c19b17f1",
+          "kind": "network-config",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        },
+        {
+          "path": "bin/vendor_modprobe.sh",
+          "sha256": "ee74fd6b2a210576c5a30c49637a8921ad4b264fec637d447d13e70db4989981",
+          "kind": "vendor-module-loader",
+          "uid": 0,
+          "gid": 2000,
+          "mode": "0750",
+          "context": "u:object_r:vendor_modinstall-sh_exec:s0"
+        },
+        {
+          "path": "etc/init/hw/init.qcom.rc",
+          "sha256": "c6e86d099c61e6a180161ecf02ffbaefebc9f69f4a28c6875aa2e1b2f38ea3de",
+          "kind": "source-init-rc",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        },
+        {
+          "path": "etc/init/hw/init.fx3-5.15.rc",
+          "sha256": "0d4e10961c63de046ebed197a5c33fced1480bce81a80066674a5cf19dc24768",
+          "kind": "target-init-rc",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        }
+      ],
+      "module_directory": {
+        "uid": 0,
+        "gid": 0,
+        "mode": "0755",
+        "context": "u:object_r:vendor_file:s0"
+      },
+      "loader_release_gate": "5.15.197-o-g5f6c469e916c-dirty",
+      "module_count": 38
+    },
+    "kebab": {
+      "target": "kebab",
+      "archive_id": "kebab-v61-v3",
+      "image_name": "vendor-kebab-5.15-v3.img",
+      "image_sha256": "fd50923c5111f0f5a9e76f7945ca7e2ee859a1c028d03d78e59ce5dca8d31b9f",
+      "extract_root": "vendor-kebab-5",
+      "device_label": "KB2000 / OnePlus 8T",
+      "init_rc": "etc/init/hw/init.sm8250-5.15.rc",
+      "files": [
+        {
+          "path": "btpower.ko",
+          "sha256": "0af8119600e2e37e393616376f4ba018ff37890d9e6b4b3af75780d062845dad",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "buildvariant.ko",
+          "sha256": "c780eb93660e4fd0a33eb6b9c03be0dde509b05f0bfac09f31e87c7964c80e71",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "camcc-sm8250.ko",
+          "sha256": "97af6d56bdac6e3616c58dd04d519b42abf5138063b985ceec093bf1396fac05",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "camera.ko",
+          "sha256": "276b5f75b1770dbf8863a90f12dbc72c9b090c8bc3845dce91fc4292a3f4b136",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cfg80211.ko",
+          "sha256": "5f5f70f64bdf9cc87bd27a9bcb27e1fa1da86dff8290e15bac8447f84297870c",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss2.ko",
+          "sha256": "f7e0bc181dd8eb2d11fd45a19000b3ce9a03f7f5ce25d3c1aac2a79fb7ce111b",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_nl.ko",
+          "sha256": "55a030d5c5cc13afaf9b16725e461af5f18ff9e18b2af68e74bd6782143aec5a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_plat_ipc_qmi_svc.ko",
+          "sha256": "bd91f7c5cdee5ea47f633fc2bb619c307a43c216c9a76dcb051c819850c1396e",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_prealloc.ko",
+          "sha256": "a10c55c9744fe35746b4b632f4ebfeea2ef6c050a65c685d59aa60c4038abf63",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "cnss_utils.ko",
+          "sha256": "c166ff5a5c89a91c17704f1f74e40896b7617bc0b92c4704c44f16331fd265f9",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "fx3_esoc_subsys_shim.ko",
+          "sha256": "c7be789f1c0919686eb42f97205b88b93b8531df10568484f438ef46a7a3cc83",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "fx3_mhi_net.ko",
+          "sha256": "3d5bd2043bb7bb8c092bc89d70ec36741f01ad2d75b49d6df6f9b29ad9215ea3",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "fx3_rmnet_ctl.ko",
+          "sha256": "48148595513890cc12563ed48b137ce771201a0fdc14cbab62791158a51ea4f6",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "goodix_optical_fp.ko",
+          "sha256": "673fb95f17cd04ddc5cc34970c309a4c2a6acbe540db78319243b370c8094a4b",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "leds-qpnp-flash-v2.ko",
+          "sha256": "f244ed4a9e77848114355ef645d830d6356b306b9263368fd43fbc804946d7ba",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "mhi_dev_uci.ko",
+          "sha256": "acd5863c886eacb09b84f6e685ea61ebaaded09aa459b49221004f8016021aed",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "mhi_pci_generic.ko",
+          "sha256": "5fb69df35d3e204913e460dad76f08059c54e65c215348636455660b91bfec34",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.alias",
+          "sha256": "31689108a7f3e78b5df1e9a9da47d9c006986c8f7b6c72a29eb9143e41fc85d1",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.dep",
+          "sha256": "15e9ee99cbf9f9e62e789eae951b7b66ab503ee7a31cb2d6e40c5ad8179290bc",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.load",
+          "sha256": "a3188246b49c5ef6ddbed74145d5d9679e7b2080d1f3238abfe50592b70e7f5e",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.options",
+          "sha256": "83429097486a2a805508ac85473b46b46d95bc6f6d0601c76177b96582f2e0af",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "modules.softdep",
+          "sha256": "ac2de753255c506934be29e69261f1485f51ee9cf9c2bf467bcc0c4cf95f8713",
+          "kind": "metadata",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "msm-cvp.ko",
+          "sha256": "801be9612f61d31fe7fdad74869cb36a225a70149c79c788510bccefc424a17c",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "msm_geni_serial.ko",
+          "sha256": "b92c094e228f9628123f978b257b766896e61ff3ea28c956b18707bc7a3872b5",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_fw_update.ko",
+          "sha256": "39f7be45277949af758338698881a186b9cc475766e87e923632fd178b958179",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_comon.ko",
+          "sha256": "1a87b0313a99235c0835453e56717d2f8324bb9705ad9f38680bbf24cdec1b83",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_custom.ko",
+          "sha256": "aaf3a8b54c48e01df0306c37d585bd9d13de1eb2a939fafbe32f322e1226b6da",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_syna_comnon.ko",
+          "sha256": "b6e25af5b043c23842211fe5db7dd43a637fdd0403525a37e31fde655fce360a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_bsp_tp_tcm_oncell.ko",
+          "sha256": "907ab99f35b1fa67b9baa90f3c5a47ac37185b1f6b0268391f00b07d0eaf3ef7",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_fp_common.ko",
+          "sha256": "31ce582ed84ec3ab4ac130aed555f652fe6a0fe27461e0c7045c9ce7ef5b8618",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_project.ko",
+          "sha256": "00ce29074c026ac691e80067f9f6a3d801810c21897f47e6e48ce699a8114e3a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplus_sensor.ko",
+          "sha256": "1ea1477dd160b55998baec04bcf5fe7dfa2c74869fb9248558197f695be065f5",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "oplusboot.ko",
+          "sha256": "c08614106bcd519248a4ced04ab78cb4ec7e387682413615c73aca4297499386",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "panel_event_notifier.ko",
+          "sha256": "6d9e009e6c88fda1f84566920c4d14e7b27e6cb0125e12f16b486a6ccdae7ff6",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "pci_msm_drv.ko",
+          "sha256": "a623bdaabc5de3ae9a27dcc136ed699a713b56fe2b0ee6d3152521a272e9f7dc",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "pm8008-pinctrl-gpio.ko",
+          "sha256": "7425b7fab46cdda5e45983255758cb46fd31705069b5b8c96fc1494f0080dcc8",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qca_cld3_wlan.ko",
+          "sha256": "b6adc3299cb57aa33a765b83185035ffa21960a6f2d755b498682547a81d5b8d",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qcom-i2c-pmic.ko",
+          "sha256": "181e551164e22449d94bc5ab14fcfb0e0fa1d8e44e5ed9a6440e6ebc3c3af0d5",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qcom_esoc.ko",
+          "sha256": "db550ad50ae9e4f4d1c55a7b411e68d206995e7f8ab8fc9912e4766fe2de152e",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qcom_pm8008-regulator.ko",
+          "sha256": "9d683303a6d16fb26242922327f439e1e89701c1057e7fb3f35f532bd5d8179e",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qpnp_power_on.ko",
+          "sha256": "30c018caf7bb8572e65aa45a4637bdb5eb8a0cf9d586cfe6f548ace62b64afc5",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "qrtr_mhi.ko",
+          "sha256": "f3bf9b03deb00cafc6bc8b3996f4c9534e7166f024f26dd81f7394fc6bdc966a",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "rmnet.ko",
+          "sha256": "22f5d4f31ae1ad9853597e5676ae734d4f66d5270ec66d5777216d6bfc36bab0",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "synx-driver.ko",
+          "sha256": "2b25d5313828024960fd2c3d6db04ed6e4e9ea0bd5722ce8c0c4ce170d4df290",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "videocc-sm8250.ko",
+          "sha256": "6afce704c906d49633db8100baafbcb091c78d387c2e05b650ae7770ac4d1fcc",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        },
+        {
+          "path": "wlan_firmware_service.ko",
+          "sha256": "db8844cb12caaa382c25ff4211b72156ad61d42b265c8f06e8ab9b6da6e205ab",
+          "kind": "module",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_file:s0"
+        }
+      ],
+      "assets": [
+        {
+          "path": "etc/wifi/qca6390/WCNSS_qcom_cfg.ini",
+          "sha256": "04877f4ba2e6fac41db7f9b8662644bbb28da69134c29d8228a3b5f7d053b7c3",
+          "kind": "wifi-config",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        },
+        {
+          "path": "firmware/wlan/qca_cld/qca_cld3_wlan/WCNSS_qcom_cfg.ini",
+          "sha256": "202fbf629865b74082f0b165c8fc6693df0765dc785b9c5e18f57e098f47268c",
+          "kind": "wifi-firmware-config",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_firmware_file:s0"
+        },
+        {
+          "path": "etc/data/netmgr_config.xml",
+          "sha256": "7cfe301cdfb60d7af228f327a2c1b07af622aa0cc1c92331ea9b6215c19b17f1",
+          "kind": "network-config",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        },
+        {
+          "path": "bin/vendor_modprobe.sh",
+          "sha256": "ee74fd6b2a210576c5a30c49637a8921ad4b264fec637d447d13e70db4989981",
+          "kind": "vendor-module-loader",
+          "uid": 0,
+          "gid": 2000,
+          "mode": "0750",
+          "context": "u:object_r:vendor_modinstall-sh_exec:s0"
+        },
+        {
+          "path": "etc/init/hw/init.qcom.rc",
+          "sha256": "77ee2dc111aa5736e7220938c589127330c2d07b77fcb385faed5e3985da4971",
+          "kind": "source-init-rc",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        },
+        {
+          "path": "etc/init/hw/init.sm8250-5.15.rc",
+          "sha256": "499d85e068da135c58483659f5dacdc7f3a5bcf4630754230afdb31c8385d0be",
+          "kind": "target-init-rc",
+          "uid": 0,
+          "gid": 0,
+          "mode": "0644",
+          "context": "u:object_r:vendor_configs_file:s0"
+        }
+      ],
+      "module_directory": {
+        "uid": 0,
+        "gid": 0,
+        "mode": "0755",
+        "context": "u:object_r:vendor_file:s0"
+      },
+      "loader_release_gate": "5.15.197-o-g5f6c469e916c-dirty",
+      "module_count": 41
+    }
+  }
+}
