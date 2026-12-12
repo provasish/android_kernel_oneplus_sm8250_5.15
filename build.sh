@@ -464,12 +464,19 @@ cmd_modules() {
 	local core_commit module_source_head
 	core_commit="$(sed -n 's/^source_commit=//p' "$kdir/build-metadata.txt")"
 	module_source_head="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+	if [[ ! "$module_source_head" =~ ^[0-9a-f]{40}$ ]]; then
+		echo "error: invalid module source HEAD: $module_source_head" >&2
+		return 2
+	fi
+	local module_scmversion="g${module_source_head:0:12}"
+	printf '%s\n' "-$module_scmversion" > "$source_copy/oplus/kmsg_wb/.scmversion"
 	cat > "$module_out/build-metadata.txt" <<EOF
 target=$target
 project_id=$project_id
 core_identity=$core_identity
 core_commit=$core_commit
 module_source_head=$module_source_head
+module_scmversion=$module_scmversion
 kernel_out=$kdir
 kernel_release=$kernel_release
 source_root=$ROOT_DIR

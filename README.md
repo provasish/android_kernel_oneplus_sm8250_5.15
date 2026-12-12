@@ -91,7 +91,8 @@ absolute directory to choose another output root. The current external-module
 selection is `oplus/kmsg_wb` only. Module checks cover AArch64 ELF, CFI and
 ThinLTO command flags, `vermagic`, and imported CRCs against the core
 `Module.symvers`. If both `KDIR` and `KERNEL_OUT` are supplied, they must
-resolve to the same directory.
+resolve to the same directory. The module `scmversion` is fixed from the
+module source HEAD, independent of Git metadata at the output path.
 
 Stock images, proprietary firmware blobs, and build outputs are intentionally
 excluded via `.gitignore` and must never be committed. See
