@@ -434,6 +434,11 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
                 node.props.pop("dmas", None)
                 node.props.pop("dma-names", None)
                 report["i2c_dma_stripped"].append(path)
+            # 5.15 upstream i2c-qcom-geni defaults to 100 kHz when clock-frequency
+            # is absent (4.19 downstream defaulted to 400 kHz). AW8697 RichTap
+            # 24 kHz RTP streaming on i2c@a8c000 needs ~24 KB/s (>100 kHz).
+            if path == "/soc/i2c@a8c000" and "clock-frequency" not in node.props:
+                node.props["clock-frequency"] = "<0x61a80>"
         if '"qcom,qupv3-geni-se"' in compat:
             node.props["compatible"] = '"qcom,geni-se-qup"'
             report["qup_compat_fixed"].append(path)
@@ -783,6 +788,9 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         # 4.19 qcom,sde-qseed-type) to enable QSEED3Lite on VIG0..3 + dest-scaler.
         if "qcom,sde-qseed-type" in mdp.props and "qcom,sde-qseed-sw-lib-rev" not in mdp.props:
             mdp.props["qcom,sde-qseed-sw-lib-rev"] = mdp.props["qcom,sde-qseed-type"]
+        if (mdp.props.get("qcom,sde-qseed-sw-lib-rev") == '"qseedv3lite"'
+                and "qcom,sde-qseed-scalar-version" not in mdp.props):
+            mdp.props["qcom,sde-qseed-scalar-version"] = "<0x3000>"
         # 5.15 sde_hw_catalog.c parses qcom,sde-highest-bank-bit as
         # (ddr_type, bank_bit) pairs (0 = wildcard DDR type); a single 4.19
         # cell like <0x03> fails validation and silently falls back to 2.
@@ -1193,6 +1201,11 @@ def main() -> None:
     alloc = PhandleAllocator(used_phandles)
     report = migrate_tree(root, alloc, gcc_map)
     report["adc_disabled"] = disable_invalid_adc_channels(root, dtbo_root)
+    if dtbo_root is not None and "oplus,project-id" not in root.props:
+        proj_prop = dtbo_root.props.get("oplus,project-id") or dtbo_root.props.get("oplus,dtsi_no")
+        if proj_prop:
+            root.props["oplus,project-id"] = proj_prop
+            report["project_id_injected"] = proj_prop
     gate_migrated_dt(root)
 
     args.out_dtb.parent.mkdir(parents=True, exist_ok=True)
