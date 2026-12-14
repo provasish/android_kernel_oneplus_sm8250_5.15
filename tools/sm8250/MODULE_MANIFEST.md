@@ -48,6 +48,33 @@ declaration order, then target-specific extra list. Feature lists live at
 `boards/features/<feature>/modules.<partition>`. Disabled features contribute
 no entries. Duplicate names remain visible as findings.
 
+## Extract a pinned boot archive
+
+Use the target's pinned historical boot image from the inventory as input. The
+extractor verifies its archive SHA/size for the selected target, parses the
+pinned legacy Boot v2 donor and ramdisk, checks the complete CPIO module-set
+digest against the board profile, and writes only regular files beneath
+`lib/modules/5.15/`.
+
+```sh
+python3 tools/sm8250/extract_boot_modules.py \
+  --target findx3 --archive "$FINDX3_BOOT_ARCHIVE" \
+  --output /tmp/findx3-r5-modules
+```
+
+The output directory must not already exist; its parent must exist. The command
+creates `module-root/` and the adjacent `module_manifest.json`. Pass
+`/tmp/findx3-r5-modules/module-root` as `--module-root`, and use the adjacent
+JSON as the `--module-manifest` lock. The root contains every regular module
+tree file at its original relative path, including `fx3_override/`, and retains
+each regular file's mode. It does not create a boot image. The printed summary
+includes the profile-checked normalized module-set count and digest.
+
+Repeat with `--target kebab`, its pinned OnePlus 8T boot archive, and a distinct
+new `--output` path for that target. A wrong-target image, duplicate or unsafe
+CPIO path, special module-tree entry, malformed CPIO, profile mismatch, or
+existing output path fails without leaving an output directory.
+
 ## Manifest contract
 
 The JSON uses schema `sm8250.module-manifest`, version 1:
