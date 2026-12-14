@@ -594,7 +594,8 @@ cmd_pack_boot() {
 	local stock_boot=""
 	local donor_boot=""
 	local kernel_image=""
-	local modules_boot=""
+	local module_root=""
+	local module_manifest=""
 	local out_img=""
 	local stock_dir="${STOCK_DIR:-}"
 	local migration_dir="${MIGRATION_DIR:-}"
@@ -603,7 +604,7 @@ cmd_pack_boot() {
 	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--stock-boot|--donor-boot|--kernel-image|--modules-boot|--out|--stock-dir|--migration-dir|--enforcing|--dtc)
+		--stock-boot|--donor-boot|--kernel-image|--module-root|--module-manifest|--out|--stock-dir|--migration-dir|--enforcing|--dtc)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
@@ -612,7 +613,8 @@ cmd_pack_boot() {
 			--stock-boot) stock_boot="$2" ;;
 			--donor-boot) donor_boot="$2" ;;
 			--kernel-image) kernel_image="$2" ;;
-			--modules-boot) modules_boot="$2" ;;
+			--module-root) module_root="$2" ;;
+			--module-manifest) module_manifest="$2" ;;
 			--out) out_img="$2" ;;
 			--stock-dir) stock_dir="$2" ;;
 			--migration-dir) migration_dir="$2" ;;
@@ -635,12 +637,8 @@ cmd_pack_boot() {
 		echo "error: exactly one of --kernel-image or --donor-boot is required" >&2
 		return 2
 	fi
-	if [[ -n "$kernel_image" && -z "$modules_boot" ]]; then
-		echo "error: --kernel-image requires an explicit --modules-boot source" >&2
-		return 2
-	fi
-	if [[ -n "$donor_boot" && -n "$modules_boot" ]]; then
-		echo "error: --modules-boot is only valid with --kernel-image" >&2
+	if [[ -z "$module_root" || -z "$module_manifest" ]]; then
+		echo "error: --module-root and --module-manifest are required" >&2
 		return 2
 	fi
 	if [[ "$enforcing" != yes && "$enforcing" != no ]]; then
@@ -656,12 +654,13 @@ cmd_pack_boot() {
 		--stock-summary "$stock_dir/stock-summary.json"
 		--migration-report "$migration_dir/migration-report.json"
 		--stock-boot "$stock_boot"
+		--module-root "$module_root"
+		--module-manifest "$module_manifest"
 		--dtb "$dtb"
-		--override-dir "$ROOT_DIR/out/shared-ko"
 		--enforcing "$enforcing"
 	)
 	if [[ -n "$kernel_image" ]]; then
-		pack_args+=(--kernel-image "$kernel_image" --modules-boot "$modules_boot")
+		pack_args+=(--kernel-image "$kernel_image")
 	else
 		pack_args+=(--donor-boot "$donor_boot")
 	fi

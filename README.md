@@ -50,11 +50,16 @@ OPLUS_TARGET=kebab ./build.sh extract-stock \
 OPLUS_TARGET=kebab DTC=/path/to/dtc FDTOVERLAY=/path/to/fdtoverlay \
   ./build.sh dt-migrate
 
-# Check target and migration identity without writing a boot image
+# Check target, migrated DTB, kernel, and boot module locks without writing an image
 OPLUS_TARGET=kebab DTC=/path/to/dtc ./build.sh pack-boot \
   --stock-boot /path/to/boot.img \
-  --donor-boot /path/to/explicit-kernel-donor.img \
+  --donor-boot /path/to/pinned-kebab-v61.img \
+  --module-root /path/to/lib/modules/5.15 \
+  --module-manifest /path/to/kebab-boot-manifest.json \
   --validate-only
+
+# Or replace --donor-boot with --kernel-image /path/to/Image.
+# Both modes require the same explicit module root and manifest.
 
 # Build the target's enabled OPLUS loadable modules against its verified core
 OPLUS_TARGET=kebab KDIR=/path/to/kernel-out ./build.sh modules
@@ -71,11 +76,15 @@ header, DTB/DTBO counts, selected indices, selected entry hashes and Device
 Tree identity before creating `stock/<target>/stock-summary.json`. The summary
 binds the selected boot, DTB, DTBO, project, slot topology, and partition
 without recording source paths. In particular, the Find X3 padded DTBO is
-accepted only at its exact pinned 24 MiB size and hash. The current donor boot
-inputs are separately pinned per target until the explicit-Image pack path is
-available: `findx3-r5` and `kebab-v61`. Each archive also pins its kernel
-segment, release string, module/load/dep counts, and normalized module-set
-digest. The module-set digest covers every regular file below
+accepted only at its exact pinned 24 MiB size and hash. The kernel donor path
+is pinned per target (`findx3-r5` or `kebab-v61`); alternatively,
+`--kernel-image` accepts a raw arm64 Image with the expected magic at offset
+56. The two kernel inputs are mutually exclusive. Both require an explicit
+`--module-root` and `--module-manifest`: the lock must identify the selected
+target's pinned 5.15 archive and boot partition, and every file path, SHA-256,
+and mode must match. The profile also pins each archive's kernel segment and
+release string, module/load/dep counts, and normalized module-set digest. The
+module-set digest covers every regular file below
 `lib/modules/5.15/`, including metadata and `fx3_override/`: sort relative
 UTF-8 paths bytewise, then hash the concatenation of records in the form
 `relative-path<NUL>lowercase-sha256<NUL>four-digit-octal-permission-mode<LF>`.
@@ -83,9 +92,13 @@ UTF-8 paths bytewise, then hash the concatenation of records in the form
 `dt-migrate` consumes that summary and the extracted selected DTB/DTBO. Its
 report records the target, project, slots, partition, stock identity digest,
 input hashes, and migrated DTB hash. `pack-boot` rechecks those fields and
-the actual migrated DTB before reading the donor or writing output. Use
-`--validate-only` for host-side preflight; it does not write an image. Set
-`DTC` and `FDTOVERLAY` when those tools are not on `PATH`.
+the actual migrated DTB before reading the kernel input or writing output.
+Module staging follows the manifest's exact paths, load order, and dependency
+file bytes; it preserves file modes and source archive uid/gid 0:0, including
+`fx3_override/` entries at their original paths. There is no directory-scan
+fallback, shared `.ko` override, or load-list truncation. Use `--validate-only`
+for host-side preflight; it does not write an image. Set `DTC` and
+`FDTOVERLAY` when those tools are not on `PATH`.
 
 ## Shared Core Kernel Build
 

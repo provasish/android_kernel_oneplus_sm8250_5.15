@@ -3,9 +3,9 @@
 """Assemble and offline-validate a 5.15 SM8250 Android Boot v2 image.
 
 Preserves the target board's stock Boot v2 header and first-stage ramdisk
-skeleton (init, fstab, avb keys), swaps in the shared 5.15 GKI Image, the
-migrated 5.15 DTB, and the verified lib/modules/5.15/ early module cohort
-(with board/shared .ko overrides such as universal oplus_kmsg_wb.ko).
+skeleton (init, fstab, avb keys), uses an explicit or target-pinned kernel,
+and stages every boot module from a target-locked manifest at its original
+lib/modules/5.15/ path.
 """
 
 import argparse
@@ -18,7 +18,7 @@ import subprocess
 import stat
 import tempfile
 import zlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -37,6 +37,7 @@ from boot_v2 import (  # noqa: E402
     validate_arm64_image,
     verify_boot_v2_roundtrip,
 )
+from module_manifest import validate_manifest  # noqa: E402
 
 PAGE = 4096
 BOOT_CAP_BYTES = 100_663_296  # 96 MiB (SM8250 boot / boot_a / boot_b cap)
@@ -161,28 +162,261 @@ def write_new_file(path: Path, data: bytes, prefix: str) -> None:
             temp_path.unlink(missing_ok=True)
 
 
-def normalized_module_set(entries: list[tuple[bytes, list[int], bytes]]) -> dict:
-    prefix = b"lib/modules/5.15/"
+def normalized_manifest_module_set(files: list[dict]) -> dict:
+    """Hash the manifest's complete regular-file set using the profile format."""
     records = []
-    for name, fields, data in entries:
-        if not name.startswith(prefix) or not stat.S_ISREG(fields[1]):
-            continue
-        relative_path = name[len(prefix) :]
-        try:
-            path_utf8 = relative_path.decode("utf-8").encode("utf-8")
-        except UnicodeDecodeError as error:
-            raise ValueError("module archive path is not valid UTF-8: {!r}".format(relative_path)) from error
-        if not path_utf8 or path_utf8.startswith(b"/") or b".." in path_utf8.split(b"/"):
-            raise ValueError("module archive contains an unsafe relative path: {!r}".format(relative_path))
-        mode = format(stat.S_IMODE(fields[1]), "04o").encode("ascii")
-        record = path_utf8 + b"\x00" + sha256_bytes(data).encode("ascii") + b"\x00" + mode + b"\n"
-        records.append((path_utf8, record))
+    for row in files:
+        path = row.get("path")
+        digest = row.get("sha256")
+        mode = row.get("mode")
+        if not isinstance(path, str) or not isinstance(digest, str) or not isinstance(mode, str):
+            raise ValueError("module manifest has a malformed file row")
+        path_bytes = path.encode("utf-8")
+        if (not path_bytes or path_bytes.startswith(b"/")
+                or b".." in path_bytes.split(b"/") or b"\x00" in path_bytes):
+            raise ValueError("module manifest contains an unsafe path: {!r}".format(path))
+        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+            raise ValueError("module manifest contains an invalid SHA-256: {!r}".format(path))
+        if len(mode) != 4 or any(char not in "01234567" for char in mode):
+            raise ValueError("module manifest contains an invalid mode: {!r}".format(path))
+        record = path_bytes + b"\x00" + digest.encode("ascii") + b"\x00" + mode.encode("ascii") + b"\n"
+        records.append((path_bytes, record))
     records.sort(key=lambda entry: entry[0])
     serialized = b"".join(record for _path, record in records)
     return {
         "regular_file_count": len(records),
         "sha256": hashlib.sha256(serialized).hexdigest(),
     }
+
+
+def _expected_module_directories(files: list[dict]) -> set[str]:
+    result = set()
+    for row in files:
+        parts = PurePosixPath(row["path"]).parts[:-1]
+        for length in range(1, len(parts) + 1):
+            result.add("/".join(parts[:length]))
+    return result
+
+
+def read_verified_module_tree(root: Path, files: list[dict]) -> dict[str, bytes]:
+    """Read exactly the locked files; reject residuals and unsafe tree entries."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("module root is missing or is a symlink: {}".format(root))
+    expected_files = {row["path"] for row in files}
+    expected_dirs = _expected_module_directories(files)
+    actual_files: set[str] = set()
+    actual_dirs: set[str] = set()
+
+    def walk(directory: Path, relative: str = "") -> None:
+        try:
+            entries = list(os.scandir(directory))
+        except OSError as error:
+            raise ValueError("cannot scan module root directory {}: {}".format(directory, error)) from error
+        for entry in entries:
+            child_rel = "{}/{}".format(relative, entry.name) if relative else entry.name
+            child = Path(entry.path)
+            if entry.is_symlink():
+                raise ValueError("module source contains a symlink: {}".format(child_rel))
+            if entry.is_dir(follow_symlinks=False):
+                actual_dirs.add(child_rel)
+                walk(child, child_rel)
+            elif entry.is_file(follow_symlinks=False):
+                actual_files.add(child_rel)
+            else:
+                raise ValueError("module source contains a non-regular entry: {}".format(child_rel))
+
+    walk(root)
+    if actual_files != expected_files:
+        missing = sorted(expected_files - actual_files)
+        extra = sorted(actual_files - expected_files)
+        raise ValueError("module tree file set differs from manifest (missing={!r}, extra={!r})".format(
+            missing, extra
+        ))
+    if actual_dirs != expected_dirs:
+        missing = sorted(expected_dirs - actual_dirs)
+        extra = sorted(actual_dirs - expected_dirs)
+        raise ValueError("module tree directories differ from manifest paths (missing={!r}, extra={!r})".format(
+            missing, extra
+        ))
+
+    contents: dict[str, bytes] = {}
+    for row in files:
+        relative = row["path"]
+        path = root.joinpath(*PurePosixPath(relative).parts)
+        try:
+            before = path.lstat()
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError("module source is not a regular file: {}".format(relative))
+            mode = format(stat.S_IMODE(before.st_mode), "04o")
+            if mode != row["mode"]:
+                raise ValueError("module source mode mismatch for {}: {} != {}".format(
+                    relative, mode, row["mode"]
+                ))
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(path, flags)
+            with os.fdopen(descriptor, "rb") as stream:
+                opened = os.fstat(stream.fileno())
+                if not stat.S_ISREG(opened.st_mode):
+                    raise ValueError("module source changed type while reading: {}".format(relative))
+                if format(stat.S_IMODE(opened.st_mode), "04o") != row["mode"]:
+                    raise ValueError("module source mode changed while reading: {}".format(relative))
+                data = stream.read()
+            if sha256_bytes(data) != row["sha256"]:
+                raise ValueError("module source SHA-256 mismatch for {}".format(relative))
+            contents[relative] = data
+        except OSError as error:
+            raise ValueError("cannot read module source {}: {}".format(relative, error)) from error
+    return contents
+
+
+def resolve_module_source(root: Path, manifest_path: Path, target: str) -> dict:
+    """Bind a complete boot-module tree to the selected archive profile."""
+    require_input_file(manifest_path, "module manifest")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError("cannot read module manifest: {}".format(error)) from error
+    archive = archive_for(target)
+    validation = validate_manifest(
+        root,
+        manifest,
+        expected_target=target,
+        expected_partition="boot",
+        expected_image_sha256=archive["sha256"],
+    )
+    if not validation["ok"]:
+        raise ValueError("module manifest validation failed: {}".format(
+            json.dumps(validation, sort_keys=True)
+        ))
+    source = manifest["source"]
+    if source.get("id") != archive["source_id"]:
+        raise ValueError("module manifest source ID does not match the target archive pin")
+    if manifest.get("module_root") != "lib/modules/5.15":
+        raise ValueError("module manifest root must be lib/modules/5.15")
+    files = manifest["files"]
+    module_set = normalized_manifest_module_set(files)
+    expected_set = archive["module_set"]
+    if module_set != {
+        "regular_file_count": expected_set["regular_file_count"],
+        "sha256": expected_set["sha256"],
+    }:
+        raise ValueError("manifest normalized module set does not match the target archive pin")
+    ko_count = sum(1 for row in files if row["path"].endswith(".ko"))
+    load_count = len(manifest["load_order"]["items"])
+    dep_count = len(manifest["dependencies"]["entries"])
+    if ko_count != archive["ko_count"]:
+        raise ValueError("manifest .ko count does not match the target archive pin")
+    if load_count != archive["modules_load_count"]:
+        raise ValueError("manifest modules.load count does not match the target archive pin")
+    if dep_count != archive["modules_dep_count"]:
+        raise ValueError("manifest modules.dep count does not match the target archive pin")
+    contents = read_verified_module_tree(root, files)
+    return {
+        "manifest": manifest,
+        "validation": validation,
+        "archive": archive,
+        "module_set": module_set,
+        "contents": contents,
+        "ko_count": ko_count,
+        "load_count": load_count,
+        "dep_count": dep_count,
+    }
+
+
+def make_module_cpio_entries(files: list[dict], contents: dict[str, bytes], first_ino: int):
+    """Stage every manifest file at its original path with source owner 0:0."""
+    entries = []
+    module_root = b"lib/modules/5.15"
+    directories = _expected_module_directories(files)
+    directory_paths = {module_root.decode("ascii")}
+    directory_paths.update("{}/{}".format(module_root.decode("ascii"), path) for path in directories)
+    for path in sorted(directory_paths, key=lambda value: (value.count("/"), value.encode("utf-8"))):
+        encoded = path.encode("utf-8")
+        entries.append(make_dir_entry(encoded, first_ino))
+        first_ino += 1
+    for row in sorted(files, key=lambda item: item["path"].encode("utf-8")):
+        relative = row["path"]
+        name = module_root + b"/" + relative.encode("utf-8")
+        data = contents[relative]
+        fields = [
+            first_ino,
+            stat.S_IFREG | int(row["mode"], 8),
+            0,
+            0,
+            1,
+            0,
+            len(data),
+            0,
+            0,
+            0,
+            0,
+            len(name) + 1,
+            0,
+        ]
+        entries.append((name, fields, data))
+        first_ino += 1
+    return entries
+
+
+def verify_module_cpio_entries(
+    entries: list[tuple[bytes, list[int], bytes]], files: list[dict], contents: dict[str, bytes]
+):
+    """Check path, content, mode, ownership, and control-file bytes after staging."""
+    prefix = b"lib/modules/5.15"
+    expected = {row["path"]: row for row in files}
+    seen: dict[str, tuple[list[int], bytes]] = {}
+    directories = set()
+    root_seen = False
+    for name, fields, data in entries:
+        if name == prefix or name.startswith(prefix + b"/"):
+            if name == prefix:
+                if root_seen:
+                    raise ValueError("staged module CPIO contains a duplicate root directory")
+                root_seen = True
+                if not stat.S_ISDIR(fields[1]) or fields[2] != 0 or fields[3] != 0:
+                    raise ValueError("staged module CPIO root directory metadata is invalid")
+                continue
+            if stat.S_ISDIR(fields[1]):
+                if fields[2] != 0 or fields[3] != 0:
+                    raise ValueError("staged module CPIO directory owner is invalid")
+                relative_directory = name[len(prefix) + 1 :].decode("utf-8")
+                if relative_directory in directories:
+                    raise ValueError("staged module CPIO contains a duplicate directory: {}".format(
+                        relative_directory
+                    ))
+                directories.add(relative_directory)
+                continue
+            relative = name[len(prefix) + 1 :].decode("utf-8")
+            if relative in seen:
+                raise ValueError("staged module CPIO contains a duplicate path: {}".format(relative))
+            seen[relative] = (fields, data)
+    if not root_seen or set(seen) != set(expected):
+        raise ValueError("staged module CPIO file set differs from manifest")
+    if directories != _expected_module_directories(files):
+        raise ValueError("staged module CPIO directory set differs from manifest paths")
+    for relative, row in expected.items():
+        fields, data = seen[relative]
+        if not stat.S_ISREG(fields[1]):
+            raise ValueError("staged module CPIO entry is not regular: {}".format(relative))
+        if format(stat.S_IMODE(fields[1]), "04o") != row["mode"]:
+            raise ValueError("staged module CPIO mode mismatch: {}".format(relative))
+        if fields[2] != 0 or fields[3] != 0:
+            raise ValueError("staged module CPIO owner mismatch: {}".format(relative))
+        if sha256_bytes(data) != row["sha256"]:
+            raise ValueError("staged module CPIO hash mismatch: {}".format(relative))
+    for path in ("modules.load", "modules.dep"):
+        data = seen[path][1]
+        if data != contents[path]:
+            raise ValueError("staged module control file changed: {}".format(path))
+
+
+def verify_module_ramdisk(ramdisk: bytes, expected_footer: bytes, files: list[dict], contents: dict[str, bytes]):
+    cpio, footer = decompress_ramdisk(ramdisk)
+    if footer != expected_footer:
+        raise ValueError("ramdisk bootconfig/footer changed during packing")
+    entries = parse_cpio(cpio)
+    verify_module_cpio_entries(entries, files, contents)
+    return entries
 
 
 def write_cmdline(header: bytearray, cmdline: str) -> None:
@@ -204,19 +438,13 @@ def main() -> None:
     kernel_source_group = ap.add_mutually_exclusive_group(required=True)
     kernel_source_group.add_argument("--kernel-image", type=Path)
     kernel_source_group.add_argument("--donor-boot", type=Path)
-    ap.add_argument(
-        "--modules-boot",
-        type=Path,
-        help="explicit target-pinned module source required with --kernel-image",
-    )
+    ap.add_argument("--module-root", required=True, type=Path,
+                    help="extracted lib/modules/5.15 root validated by --module-manifest")
+    ap.add_argument("--module-manifest", required=True, type=Path,
+                    help="target-locked boot module manifest")
     ap.add_argument("--dtb", required=True, type=Path)
     ap.add_argument("--dtc", type=str, help="dtc executable; defaults to PATH lookup")
-    ap.add_argument("--override-dir", type=Path)
     ap.add_argument("--enforcing", choices=("yes", "no"), default="yes")
-    ap.add_argument("--truncate-after", type=str, default="",
-                    help="Diagnostic only: load early modules only up to and "
-                         "including this .ko (e.g. ufs_qcom.ko) to bisect a "
-                         "first-boot panic inside the early load cohort")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--report", type=Path)
     ap.add_argument("--validate-only", action="store_true",
@@ -227,27 +455,65 @@ def main() -> None:
         ap.error("--validate-only cannot be combined with --out or --report")
     if not args.validate_only and args.out is None:
         ap.error("--out is required unless --validate-only is set")
-    if args.kernel_image is not None and args.modules_boot is None:
-        ap.error("--kernel-image requires an explicit --modules-boot source")
-    if args.donor_boot is not None and args.modules_boot is not None:
-        ap.error("--modules-boot is only valid with --kernel-image")
     profile = profile_for(args.board)
     validate_environment(args.board, profile)
     stock_summary, _ = validate_stock_summary(args.stock_summary, args.board)
     require_input_file(args.stock_boot, "stock boot image")
     require_input_file(args.dtb, "migrated DTB")
+    if args.kernel_image is not None:
+        require_input_file(args.kernel_image, "explicit kernel Image")
+    else:
+        require_input_file(args.donor_boot, "pinned kernel donor boot image")
     stock_digest = sha256_file(args.stock_boot)
-    modules_boot = args.modules_boot if args.kernel_image is not None else args.donor_boot
-    require_input_file(args.kernel_image, "explicit kernel Image") if args.kernel_image else None
-    require_input_file(modules_boot, "module-source boot image")
-    input_paths = [args.stock_boot, args.dtb, args.stock_summary, args.migration_report, modules_boot]
+    input_paths = [
+        args.stock_boot,
+        args.dtb,
+        args.stock_summary,
+        args.migration_report,
+        args.module_manifest,
+    ]
     if args.kernel_image is not None:
         input_paths.append(args.kernel_image)
-    input_directories = (args.override_dir,) if args.override_dir is not None else ()
+    else:
+        input_paths.append(args.donor_boot)
+    input_directories = (args.module_root,)
     validate_output_paths(args.out, args.report, tuple(input_paths), input_directories)
 
-    donor_identity = validate_packaging_donor(modules_boot, args.board)
-    donor_digest = donor_identity["sha256"]
+    module_source = resolve_module_source(args.module_root, args.module_manifest, args.board)
+    module_manifest = module_source["manifest"]
+    module_archive = module_source["archive"]
+    module_files = module_manifest["files"]
+    module_contents = module_source["contents"]
+    expected_module_set = module_archive["module_set"]
+    donor = None
+    donor_footer = b""
+    if args.donor_boot is not None:
+        donor_identity = validate_packaging_donor(args.donor_boot, args.board)
+        if (donor_identity["source_id"] != module_archive["source_id"]
+                or donor_identity["sha256"] != module_archive["sha256"]):
+            raise ValueError("kernel donor and module manifest identify different target archives")
+        donor = parse_pinned_legacy_donor(
+            args.donor_boot.read_bytes(),
+            expected_sha256=donor_identity["sha256"],
+            expected_size=donor_identity["size"],
+        )
+        donor_kernel_digest = sha256_bytes(donor.kernel)
+        if donor_kernel_digest != donor_identity["kernel_sha256"]:
+            raise ValueError("donor kernel segment does not match the target archive identity")
+        if donor_identity["kernel_release"].encode("ascii") not in donor.kernel:
+            raise ValueError("donor kernel release string does not match the pinned 5.15 archive")
+        donor_cpio, donor_footer = decompress_ramdisk(donor.ramdisk)
+        if not donor_cpio:
+            raise ValueError("pinned kernel donor contains an empty ramdisk")
+        kernel = donor.kernel
+        kernel_source_mode = "pinned-donor"
+        kernel_input_sha256 = donor_kernel_digest
+    else:
+        kernel = args.kernel_image.read_bytes()
+        validate_arm64_image(kernel)
+        kernel_source_mode = "explicit-image"
+        kernel_input_sha256 = sha256_bytes(kernel)
+
     stock_identity = stock_summary["boot_container"]
     if args.stock_boot.stat().st_size != stock_identity["size"] or stock_digest != stock_identity["sha256"]:
         raise ValueError("stock boot input does not match the boot pinned in stock-summary.json")
@@ -260,66 +526,18 @@ def main() -> None:
     )
     stock_blob = args.stock_boot.read_bytes()
     stock = parse_strict_boot_v2(stock_blob)
-    modules_boot_blob = modules_boot.read_bytes()
-    donor = parse_pinned_legacy_donor(
-        modules_boot_blob,
-        expected_sha256=donor_identity["sha256"],
-        expected_size=donor_identity["size"],
-    )
     new_dtb = args.dtb.read_bytes()
-    donor_kernel_digest = sha256_bytes(donor.kernel)
-    if donor_kernel_digest != donor_identity["kernel_sha256"]:
-        raise ValueError("donor kernel segment does not match the target archive identity")
-    if donor_identity["kernel_release"].encode("ascii") not in donor.kernel:
-        raise ValueError("donor kernel release string does not match the pinned 5.15 archive")
-
-    if args.kernel_image is not None:
-        kernel = args.kernel_image.read_bytes()
-        validate_arm64_image(kernel)
-        kernel_source_mode = "explicit-image"
-        kernel_input_sha256 = sha256_bytes(kernel)
-    else:
-        kernel = donor.kernel
-        kernel_source_mode = "pinned-donor"
-        kernel_input_sha256 = donor_kernel_digest
-
     stock_cpio, stock_footer = decompress_ramdisk(stock.ramdisk)
-    donor_cpio, donor_bootconfig_footer = decompress_ramdisk(donor.ramdisk)
-
     stock_entries = parse_cpio(stock_cpio)
-    donor_entries = parse_cpio(donor_cpio)
-    donor_module_set = normalized_module_set(donor_entries)
-    expected_module_set = donor_identity["module_set"]
-    if donor_module_set["regular_file_count"] != expected_module_set["regular_file_count"]:
-        raise SystemExit(
-            "GATE FAIL: donor module-set has {} regular files; target archive requires {}".format(
-                donor_module_set["regular_file_count"], expected_module_set["regular_file_count"]
-            )
-        )
-    if donor_module_set["sha256"] != expected_module_set["sha256"]:
-        raise SystemExit("GATE FAIL: donor normalized module-set digest does not match target archive")
-    donor_archive_ko_count = sum(
-        1 for name, _fields, _data in donor_entries
-        if name.startswith(b"lib/modules/5.15/") and name.endswith(b".ko")
-    )
-    if donor_archive_ko_count != donor_identity["ko_count"]:
-        raise SystemExit(
-            "GATE FAIL: donor archive has {} .ko files; target archive requires {}".format(
-                donor_archive_ko_count, donor_identity["ko_count"]
-            )
-        )
-
-    # Collect overrides from out/shared-ko/
-    overrides: dict[str, bytes] = {}
-    if args.override_dir and args.override_dir.is_dir():
-        for ko in sorted(args.override_dir.glob("*.ko")):
-            overrides[ko.name] = ko.read_bytes()
-
-    # Keep stock skeleton intact; drop any pre-existing lib/modules/5.15/
+    # Preserve stock init/fstab/AVB entries and replace only the exact module subtree.
+    module_prefix = b"lib/modules/5.15"
     merged: list[tuple[bytes, list[int], bytes]] = [
-        e for e in stock_entries if not e[0].startswith(b"lib/modules/5.15")
+        entry for entry in stock_entries
+        if entry[0] != module_prefix and not entry[0].startswith(module_prefix + b"/")
     ]
     existing_names = {e[0] for e in merged}
+    if len(existing_names) != len(merged):
+        raise ValueError("stock ramdisk contains duplicate CPIO paths")
     max_ino = max((e[1][0] for e in merged), default=1000) + 1
 
     for d in (b"lib", b"lib/modules"):
@@ -327,95 +545,23 @@ def main() -> None:
             merged.append(make_dir_entry(d, max_ino))
             existing_names.add(d)
             max_ino += 1
-
-    overridden_list = []
-    mod_count = 0
-    modules_load_text = ""
-    modules_dep_text = ""
-    source_modules_load_count = 0
-
-    for name, fields, data in donor_entries:
-        if not name.startswith(b"lib/modules/5.15"):
-            continue
-        if b"fx3_override" in name:
-            continue
-        f = list(fields)
-        f[0] = max_ino
-        max_ino += 1
-        bn = Path(name.decode()).name
-        if bn.endswith(".ko") and bn in overrides:
-            data = overrides[bn]
-            overridden_list.append(bn)
-        if name == b"lib/modules/5.15/modules.load":
-            # Load the crash-log writer first: its thread waits for the
-            # UFS/GPT partition to appear, then dumps the whole kmsg ring
-            # buffer, so even a boot that dies inside a later early module
-            # still leaves a complete 5.15 log in the crash partition.
-            load_lines = [l.strip() for l in data.decode().splitlines() if l.strip()]
-            source_modules_load_count = len(load_lines)
-            if "oplus_kmsg_wb.ko" in load_lines:
-                load_lines.remove("oplus_kmsg_wb.ko")
-                load_lines.insert(0, "oplus_kmsg_wb.ko")
-            if args.truncate_after:
-                if args.truncate_after not in load_lines:
-                    raise SystemExit(
-                        f"GATE FAIL: --truncate-after {args.truncate_after} "
-                        "not in donor modules.load")
-                load_lines = load_lines[: load_lines.index(args.truncate_after) + 1]
-            data = ("\n".join(load_lines) + "\n").encode()
-            modules_load_text = data.decode()
-        elif name == b"lib/modules/5.15/modules.dep":
-            modules_dep_text = data.decode()
-        if bn.endswith(".ko"):
-            mod_count += 1
-        merged.append((name, f, data))
-
-    # Gate: every entry in modules.load must exist in modules.dep
-    load_mods = [l.strip() for l in modules_load_text.splitlines() if l.strip()]
-    dep_keys = {
-        l.split(":", 1)[0].strip()
-        for l in modules_dep_text.splitlines()
-        if ":" in l
-    }
-    excluded_override_count = sum(
-        1 for name, _fields, _data in donor_entries
-        if name.startswith(b"lib/modules/5.15/")
-        and name.endswith(b".ko")
-        and b"fx3_override" in name
-    )
-    if mod_count != donor_archive_ko_count - excluded_override_count:
-        raise SystemExit(
-            "GATE FAIL: packaged donor has {} modules; archive contents require {} after override exclusion".format(
-                mod_count, donor_archive_ko_count - excluded_override_count
-            )
-        )
-    if not source_modules_load_count:
-        raise SystemExit("GATE FAIL: donor modules.load is missing or empty")
-    if source_modules_load_count != donor_identity["modules_load_count"]:
-        raise SystemExit(
-            "GATE FAIL: donor modules.load has {} entries; target archive requires {}".format(
-                source_modules_load_count, donor_identity["modules_load_count"]
-            )
-        )
-    if not modules_dep_text or len(dep_keys) != donor_identity["modules_dep_count"]:
-        raise SystemExit(
-            "GATE FAIL: donor modules.dep has {} entries; target archive requires {}".format(
-                len(dep_keys), donor_identity["modules_dep_count"]
-            )
-        )
-    donor_module_names = {
-        Path(name.decode(errors="replace")).name
-        for name, _fields, _data in donor_entries
-        if name.startswith(b"lib/modules/5.15/") and name.endswith(b".ko")
-    }
-    missing_module_files = sorted(set(load_mods) - donor_module_names)
-    if missing_module_files:
-        raise SystemExit("GATE FAIL: modules.load entries lack donor .ko files: {}".format(
-            missing_module_files
-        ))
-    missing_dep = sorted(set(load_mods) - dep_keys)
-    if missing_dep:
-        raise SystemExit(f"GATE FAIL: modules.load entries missing in modules.dep: {missing_dep}")
+    for path, fields, _data in merged:
+        if path in (b"lib", b"lib/modules") and not stat.S_ISDIR(fields[1]):
+            raise ValueError("stock ramdisk module parent is not a directory: {}".format(path.decode()))
+    module_entries = make_module_cpio_entries(module_files, module_contents, max_ino)
+    verify_module_cpio_entries(module_entries, module_files, module_contents)
+    merged.extend(module_entries)
+    staged_module_set = normalized_manifest_module_set(module_files)
+    if staged_module_set != module_source["module_set"]:
+        raise ValueError("staged module set does not match its target archive lock")
+    modules_load_text = module_contents["modules.load"].decode("utf-8")
+    modules_dep_text = module_contents["modules.dep"].decode("utf-8")
+    load_mods = module_manifest["load_order"]["items"]
+    dep_entries = module_manifest["dependencies"]["entries"]
+    if len(load_mods) != module_archive["modules_load_count"]:
+        raise ValueError("module manifest load order no longer matches the target archive lock")
+    if len(dep_entries) != module_archive["modules_dep_count"]:
+        raise ValueError("module manifest dependency rows no longer match the target archive lock")
 
     # Rebuild cpio + gzip
     trailer_fields = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(TRAILER) + 1, 0]
@@ -439,6 +585,7 @@ def main() -> None:
         bc_footer = build_bootconfig_footer(bc_text)
         bc_footer_source = "generated-default"
     new_ramdisk = new_rd_gz + bc_footer
+    verify_module_ramdisk(new_ramdisk, bc_footer, module_files, module_contents)
 
     # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
     # fault on unclocked UART MMIO in 5.15, then append required 5.15 flags.
@@ -509,15 +656,23 @@ def main() -> None:
         "partition": stock_summary["partition"],
         "stock_identity_sha256": stock_summary["stock_identity_sha256"],
         "stock_boot_sha256": stock_digest,
-        "module_source_id": donor_identity["source_id"],
-        "module_source_boot_sha256": donor_digest,
-        "module_source_header_id": donor.boot_id.hex(),
-        "module_source_computed_header_id": donor.expected_boot_id.hex(),
-        "module_source_header_id_valid": donor.boot_id_valid,
-        "donor_archive_ko_count": donor_archive_ko_count,
-        "donor_excluded_override_count": excluded_override_count,
-        "donor_module_set_file_count": donor_module_set["regular_file_count"],
-        "donor_module_set_sha256": donor_module_set["sha256"],
+        "module_source_id": module_archive["source_id"],
+        "module_source_image_sha256": module_archive["sha256"],
+        "module_manifest_status": module_source["validation"]["status"],
+        "module_manifest_baseline_findings": module_source["validation"]["baseline_findings"],
+        "module_source_file_count": module_source["module_set"]["regular_file_count"],
+        "module_source_set_sha256": module_source["module_set"]["sha256"],
+        "module_ko_count": module_source["ko_count"],
+        "module_override_paths": [row["path"] for row in module_manifest["fx3_override"]],
+        "modules_load_count": module_source["load_count"],
+        "modules_load_sha256": module_manifest["load_order"]["sha256"],
+        "modules_load_order": load_mods,
+        "modules_dep_count": module_source["dep_count"],
+        "modules_dep_sha256": module_manifest["dependencies"]["sha256"],
+        "kernel_donor_boot_sha256": donor_identity["sha256"] if donor is not None else None,
+        "kernel_donor_header_id": donor.boot_id.hex() if donor is not None else None,
+        "kernel_donor_computed_header_id": donor.expected_boot_id.hex() if donor is not None else None,
+        "kernel_donor_header_id_valid": donor.boot_id_valid if donor is not None else None,
         "migration_report_target": migration["target"],
         "migrated_dtb_sha256": migration["out_dtb_sha256"],
         "out_image": args.out.name if args.out is not None else None,
@@ -547,33 +702,41 @@ def main() -> None:
         "bootconfig": {
             "source": bc_footer_source,
             "stock_footer_size": len(stock_footer),
-            "module_source_footer_size": len(donor_bootconfig_footer),
-            "module_source_footer_sha256": sha256_bytes(donor_bootconfig_footer),
+            "kernel_donor_footer_size": len(donor_footer),
+            "kernel_donor_footer_sha256": sha256_bytes(donor_footer) if donor is not None else None,
+            "kernel_donor_footer_disables_audit": b"kernel.audit = 0" in donor_footer,
             "output_footer_size": len(bc_footer),
             "output_footer_sha256": sha256_bytes(bc_footer),
             "output_disables_kernel_audit": b"kernel.audit = 0" in bc_footer,
         },
-        "early_ko_count": mod_count,
-        "modules_load_count": len(load_mods),
-        "truncate_after": args.truncate_after or None,
-        "overridden_ko": overridden_list,
+        "module_tree_roundtrip_matches": True,
         "enforcing": args.enforcing,
         "cmdline": cmdline,
         "gates": {
             "target_identity_match": migration["target"] == args.board,
             "stock_boot_matches_summary": stock_digest == stock_identity["sha256"],
             "migration_identity_matches_stock": migration["stock_identity_sha256"] == stock_summary["stock_identity_sha256"],
-            "donor_kernel_matches_archive": donor_kernel_digest == donor_identity["kernel_sha256"],
-            "module_source_hash_size_pin_valid": True,
-            "donor_module_set_matches_archive": donor_module_set == {
+            "kernel_donor_matches_archive": donor is None or (
+                donor_identity["source_id"] == module_archive["source_id"]
+                and donor_identity["sha256"] == module_archive["sha256"]
+                and donor_kernel_digest == donor_identity["kernel_sha256"]
+            ),
+            "module_manifest_source_matches_target": (
+                module_manifest["source"]["id"] == module_archive["source_id"]
+                and module_manifest["source"]["image_sha256"] == module_archive["sha256"]
+            ),
+            "module_manifest_module_set_matches_archive": module_source["module_set"] == {
                 "regular_file_count": expected_module_set["regular_file_count"],
                 "sha256": expected_module_set["sha256"],
             },
-            "donor_has_verified_modules": donor_archive_ko_count == donor_identity["ko_count"] and bool(modules_load_text) and bool(modules_dep_text),
-            "donor_modules_load_dep_match": len(missing_module_files) == 0 and len(missing_dep) == 0,
+            "module_manifest_validation_ok": module_source["validation"]["ok"],
+            "module_tree_roundtrip_matches": True,
+            "modules_load_dep_exact": (
+                module_contents["modules.load"] == module_manifest["load_order"]["content"].encode("utf-8")
+                and module_contents["modules.dep"] == module_manifest["dependencies"]["content"].encode("utf-8")
+            ),
             "size_under_96mib": len(packed) <= BOOT_CAP_BYTES,
-            "modules_load_dep_match": len(missing_dep) == 0,
-            "kmsg_wb_overridden": "oplus_kmsg_wb.ko" in overridden_list,
+            "module_paths_unique": len({row["path"] for row in module_files}) == len(module_files),
             "bootconfig_present": bc_footer.endswith(b"#BOOTCONFIG\n") and "bootconfig" in cmdline.split(),
             "cmdline_under_512b": len(cmdline.encode("ascii")) <= 511,
             "boot_v2_roundtrip_matches": True,
@@ -600,7 +763,9 @@ def main() -> None:
             report["kernel_sha256_matches_input"] = (
                 report["kernel_readback_sha256"] == kernel_input_sha256
             )
+            verify_module_ramdisk(disk_readback.ramdisk, bc_footer, module_files, module_contents)
             report["gates"]["boot_v2_roundtrip_matches"] = True
+            report["gates"]["module_tree_roundtrip_matches"] = True
             report["gates"]["kernel_sha256_matches_input"] = report["kernel_sha256_matches_input"]
             report["image_written"] = True
             if args.report is not None:
