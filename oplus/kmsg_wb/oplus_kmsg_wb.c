@@ -10,6 +10,7 @@
 
 #include <linux/atomic.h>
 #include <linux/blkdev.h>
+#include <linux/crc32.h>
 #include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/init.h>
@@ -21,6 +22,7 @@
 #include <linux/moduleparam.h>
 #include <linux/notifier.h>
 #include <linux/panic_notifier.h>
+#include <linux/random.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/types.h>
@@ -156,7 +158,9 @@ static int write_header(struct block_device *bdev, const void *head, int len,
 
 	setup_bdev_file(&dev_map_file, bdev);
 	ret = write_bdev_sync(bdev, &dev_map_file, pos, head, len);
-	if (ret < 0) {
+	if (ret != len) {
+		if (ret >= 0)
+			ret = -EIO;
 		pr_err(OPRKL_TAG "write header failed: %d\n", ret);
 		return ret;
 	}
@@ -190,7 +194,17 @@ static dev_t resolve_target_part(const char **matched_label)
 	return 0;
 }
 
-static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode)
+/*
+ * Keep PHOENIX's slot addresses and plaintext records. The 8T diagnostic
+ * wrapper uses the area beyond the slots, so keep metadata inside each
+ * page. A reset may tear one page but cannot invalidate the whole slot.
+ */
+#define KEBAB_LOG_BYTES		33161216LL
+#define FRAME_BATCH_LINES	256
+#define FRAME_MAGIC		"OPK515R1"
+
+static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode,
+						       bool *framed)
 {
 	struct block_device *bdev = NULL;
 	const char *label = NULL;
@@ -218,6 +232,8 @@ static struct block_device *get_reserve_partition_bdev(fmode_t *out_mode)
 					return NULL;
 				}
 				*out_mode = mode;
+				*framed = !strcmp(label, "kernel_log") &&
+					  bdev_size == KEBAB_LOG_BYTES;
 				pr_info(OPRKL_TAG "opened %s dev=%u:%u size=%lld mode=0x%x\n",
 					label, MAJOR(dev), MINOR(dev), bdev_size, mode);
 				return bdev;
@@ -261,14 +277,75 @@ static int init_header(struct block_device *bdev,
 	return write_header(bdev, head, sizeof(*head), KERNEL_HEAD_OFFSET);
 }
 
+struct log_footer {
+	u8 magic[8];
+	__le64 boot;
+	__le64 session;
+	__le64 sequence;
+	__le64 first;
+	__le64 last;
+	__le32 length;
+	__le32 crc;
+} __packed;
+
+#define FRAME_PAYLOAD	(WB_BLOCK_SIZE - sizeof(struct log_footer))
+
+struct log_ring {
+	u64 boot;
+	u64 session;
+	u64 sequence;
+	u64 first;
+	u64 last;
+};
+
+static unsigned int frame_capacity(const struct log_ring *ring)
+{
+	/* Slot seven's final page aliases the old 20 MiB debug stream. */
+	return PER_LOG_BLOCKS - (ring->boot % MAX_LOG_NUM == MAX_LOG_NUM - 1);
+}
+
+static int commit_frame(struct block_device *bdev, struct file *filp,
+			loff_t base, struct log_ring *ring, char *buf, int *used)
+{
+	struct log_footer *footer = (void *)(buf + FRAME_PAYLOAD);
+	unsigned int pages = frame_capacity(ring);
+	loff_t pos;
+	int ret;
+
+	BUILD_BUG_ON(BUF_SIZE_OF_LINE >= FRAME_PAYLOAD);
+	pos = base + (ring->sequence % pages) * WB_BLOCK_SIZE;
+	memcpy(footer->magic, FRAME_MAGIC, sizeof(footer->magic));
+	footer->boot = cpu_to_le64(ring->boot);
+	footer->session = cpu_to_le64(ring->session);
+	footer->sequence = cpu_to_le64(ring->sequence);
+	footer->first = cpu_to_le64(ring->first);
+	footer->last = cpu_to_le64(ring->last);
+	footer->length = cpu_to_le32(*used);
+	footer->crc = 0;
+	footer->crc = cpu_to_le32(~crc32_le(~0, (u8 *)buf, WB_BLOCK_SIZE));
+
+	ret = write_bdev_sync(bdev, filp, pos, buf, WB_BLOCK_SIZE);
+	if (ret != WB_BLOCK_SIZE)
+		return ret < 0 ? ret : -EIO;
+
+	ring->sequence++;
+	memset(buf, 0, WB_BLOCK_SIZE);
+	*used = 0;
+	return 0;
+}
+
 static int flush_chunk(struct block_device *bdev, struct file *filp,
 		       loff_t slot_base, loff_t *cur_pos, int *block_cnt,
-		       char *buf, int *temp_size, bool advance)
+		       char *buf, int *temp_size, bool advance,
+		       struct log_ring *ring)
 {
 	int ret;
 
 	if (*temp_size <= 0)
 		return 0;
+
+	if (ring)
+		return commit_frame(bdev, filp, slot_base, ring, buf, temp_size);
 
 	ret = write_bdev_sync(bdev, filp, *cur_pos, buf, *temp_size);
 	if (ret < 0)
@@ -290,14 +367,15 @@ static int flush_chunk(struct block_device *bdev, struct file *filp,
 }
 
 static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
-			 char *buf, char *line_buf)
+			 char *buf, char *line_buf, struct log_ring *ring)
 {
 	struct file dev_map_file;
 	struct kmsg_dump_iter dumper;
 	loff_t cur_pos = slot_base;
 	int temp_size = 0;
 	int block_cnt = 0;
-	int line_count = 0;
+	u64 line_count = 0;
+	int limit = ring ? FRAME_PAYLOAD : WB_BLOCK_SIZE;
 	size_t len = 0;
 	int ret;
 
@@ -310,25 +388,36 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 		(unsigned long long)slot_base);
 
 	while (!kthread_should_stop()) {
+		unsigned int drained = 0;
 		bool wrote_any = false;
 
-		while (kmsg_dump_get_line(&dumper, true, line_buf,
+		while ((!ring || drained < FRAME_BATCH_LINES) &&
+		       kmsg_dump_get_line(&dumper, true, line_buf,
 					  BUF_SIZE_OF_LINE, &len)) {
+			drained++;
 			if (len == 0)
 				continue;
-			if (len >= WB_BLOCK_SIZE)
-				len = WB_BLOCK_SIZE - 1;
+			if (WARN_ON_ONCE(len > BUF_SIZE_OF_LINE))
+				continue;
 
-			if (temp_size + (int)len >= WB_BLOCK_SIZE) {
+			if (temp_size + (int)len >= limit ||
+			    (ring && temp_size && dumper.cur_seq - 1 != ring->last + 1)) {
 				ret = flush_chunk(bdev, &dev_map_file, slot_base,
 						  &cur_pos, &block_cnt, buf,
-						  &temp_size, true);
+						  &temp_size, true, ring);
 				if (ret < 0) {
 					pr_err(OPRKL_TAG "write failed: %d\n", ret);
 					return ret;
 				}
 			}
 
+			if (ring) {
+				if (!continuous && ring->sequence >= frame_capacity(ring))
+					break;
+				if (!temp_size)
+					ring->first = dumper.cur_seq - 1;
+				ring->last = dumper.cur_seq - 1;
+			}
 			memcpy(buf + temp_size, line_buf, len);
 			temp_size += (int)len;
 			line_count++;
@@ -336,29 +425,31 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 			len = 0;
 		}
 
-		if (temp_size > 0 && (wrote_any || atomic_xchg(&force_flush_req, 0))) {
+		if ((atomic_xchg(&force_flush_req, 0) || wrote_any) && temp_size > 0) {
 			ret = flush_chunk(bdev, &dev_map_file, slot_base,
 					  &cur_pos, &block_cnt, buf,
-					  &temp_size, false);
+					  &temp_size, false, ring);
 			if (ret < 0) {
 				pr_err(OPRKL_TAG "periodic flush failed: %d\n", ret);
 				return ret;
 			}
 		}
 
-		if (!continuous && block_cnt >= PER_LOG_BLOCKS)
+		if (!continuous && (ring ? ring->sequence >= frame_capacity(ring) :
+				    block_cnt >= PER_LOG_BLOCKS))
 			break;
 
 		wait_event_interruptible_timeout(wb_wq,
 			kthread_should_stop() || atomic_read(&force_flush_req) > 0,
-			msecs_to_jiffies(PER_LOOP_MSEC));
+			msecs_to_jiffies(ring && drained == FRAME_BATCH_LINES ?
+					 1 : PER_LOOP_MSEC));
 	}
 
 	if (temp_size > 0)
 		flush_chunk(bdev, &dev_map_file, slot_base, &cur_pos,
-			    &block_cnt, buf, &temp_size, true);
+			    &block_cnt, buf, &temp_size, true, ring);
 
-	pr_info(OPRKL_TAG "stopped after lines=%d blocks=%d\n",
+	pr_info(OPRKL_TAG "stopped after lines=%llu blocks=%d\n",
 		line_count, block_cnt);
 	return 0;
 }
@@ -414,12 +505,14 @@ static struct notifier_block oplus_panic_nb = {
 static int reserve_log_main(void *arg)
 {
 	struct kernel_log_thread_header head;
+	struct log_ring ring = {};
+	bool framed = false;
 	char *data_buf;
 	char *line_buf;
 	loff_t slot_offset;
 	u64 slot_idx;
 
-	wb_bdev = get_reserve_partition_bdev(&wb_bdev_mode);
+	wb_bdev = get_reserve_partition_bdev(&wb_bdev_mode, &framed);
 	if (!wb_bdev)
 		return -ENODEV;
 
@@ -439,7 +532,13 @@ static int reserve_log_main(void *arg)
 	pr_info(OPRKL_TAG "bootcount=%llu slot=[%llu/%d] offset=%lld\n",
 		head.bootcount, slot_idx, MAX_LOG_NUM, slot_offset);
 
-	wb_kernel_log(wb_bdev, slot_offset, data_buf, line_buf);
+	if (framed) {
+		ring.boot = head.bootcount;
+		ring.session = get_random_u64();
+		pr_info(OPRKL_TAG "using checksummed " FRAME_MAGIC " pages\n");
+	}
+	wb_kernel_log(wb_bdev, slot_offset, data_buf, line_buf,
+		      framed ? &ring : NULL);
 
 out_free:
 	kfree(line_buf);
