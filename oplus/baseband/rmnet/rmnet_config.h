@@ -26,7 +26,7 @@ struct rmnet_endpoint {
  * with rmnet.
  */
 
-#define FX3_RMNET_EGRESS_FORMAT_AGGREGATION (1U << 31)
+#define SM8250_RMNET_EGRESS_FORMAT_AGGREGATION (1U << 31)
 
 struct rmnet_egress_agg_params {
 	u16 agg_size;
@@ -44,7 +44,7 @@ struct rmnet_port {
 	struct net_device *bridge_ep;
 	struct net_device *rmnet_dev;
 
-	/* FX3 4.19 UL aggregation state */
+	/* SM8250 4.19 UL aggregation state */
 	struct rmnet_egress_agg_params egress_agg_params;
 	spinlock_t agg_lock;
 	struct sk_buff *agg_skb;

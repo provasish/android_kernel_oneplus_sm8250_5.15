@@ -13,7 +13,7 @@ msm_kgsl.ko
 adsp_loader_dlkm.ko
 q6_dlkm.ko
 bolero_cdc_dlkm.ko
-fx3_cdsp_boot.ko
+sm8250_cdsp_boot.ko
 
 # TEE / Secure Heap
 qcom_dma_heaps.ko

@@ -20,7 +20,7 @@
 #define MHI_SAT_DRIVER_NAME "mhi_satellite"
 
 /*
- * FX3 port: the deployed MHI host is the upstream/GKI 5.15 build which has
+ * SM8250 port: the deployed MHI host is the upstream/GKI 5.15 build which has
  * no msm mhi_misc support.  Log through printk and provide the four misc
  * helpers the satellite protocol needs locally (see below).
  */
@@ -263,12 +263,12 @@ struct mhi_sat_driver {
 
 static struct mhi_sat_driver mhi_sat_driver;
 
-static bool fx3_sat_send_hello = true;
-module_param_named(hello, fx3_sat_send_hello, bool, 0444);
+static bool mhi_sat_send_hello = true;
+module_param_named(hello, mhi_sat_send_hello, bool, 0444);
 MODULE_PARM_DESC(hello, "Send the MHI CFG HELLO to the ADSP (default 1)");
 
-static bool fx3_sat_handle_cmds = true;
-module_param_named(cmds, fx3_sat_handle_cmds, bool, 0444);
+static bool mhi_sat_handle_cmds = true;
+module_param_named(cmds, mhi_sat_handle_cmds, bool, 0444);
 MODULE_PARM_DESC(cmds, "Process satellite commands from the ADSP (default 1)");
 
 /*
@@ -281,7 +281,7 @@ MODULE_PARM_DESC(cmds, "Process satellite commands from the ADSP (default 1)");
  * structures plus the standard MHI 2.0 context layout (drivers/bus/mhi/
  * host/internal.h ships with the running kernel source).
  */
-static struct pci_dev *fx3_sat_pci_dev(struct mhi_controller *mhi_cntrl)
+static struct pci_dev *mhi_sat_pci_dev(struct mhi_controller *mhi_cntrl)
 {
 	if (!mhi_cntrl || !mhi_cntrl->cntrl_dev)
 		return NULL;
@@ -292,9 +292,9 @@ static struct pci_dev *fx3_sat_pci_dev(struct mhi_controller *mhi_cntrl)
 }
 
 /* Same encoding as the msm MHI misc layer: PCI BDF packed into a u32. */
-static u32 fx3_sat_numeric_id(struct mhi_controller *mhi_cntrl)
+static u32 mhi_sat_numeric_id(struct mhi_controller *mhi_cntrl)
 {
-	struct pci_dev *pdev = fx3_sat_pci_dev(mhi_cntrl);
+	struct pci_dev *pdev = mhi_sat_pci_dev(mhi_cntrl);
 
 	if (!pdev)
 		return 0;
@@ -306,10 +306,10 @@ static u32 fx3_sat_numeric_id(struct mhi_controller *mhi_cntrl)
 }
 
 /* The satellite HELLO carries the modem BAR base to the ADSP. */
-static int fx3_sat_controller_base(struct mhi_controller *mhi_cntrl,
+static int mhi_sat_controller_base(struct mhi_controller *mhi_cntrl,
 				   phys_addr_t *base)
 {
-	struct pci_dev *pdev = fx3_sat_pci_dev(mhi_cntrl);
+	struct pci_dev *pdev = mhi_sat_pci_dev(mhi_cntrl);
 
 	if (!pdev || !pci_resource_len(pdev, 0))
 		return -EINVAL;
@@ -318,7 +318,7 @@ static int fx3_sat_controller_base(struct mhi_controller *mhi_cntrl,
 	return 0;
 }
 
-static int fx3_sat_device_configure(struct mhi_device *mhi_dev,
+static int mhi_sat_device_configure(struct mhi_device *mhi_dev,
 				    enum dma_data_direction dir,
 				    struct mhi_buf *cfg_tbl, int elements)
 {
@@ -591,7 +591,7 @@ iommu_map_cmd_completion:
 			buf.len = sizeof(gen_ctxt);
 			buf.name = TO_SAT_CTXT_TYPE_STR(evt);
 
-			ret = fx3_sat_device_configure(sat_dev->mhi_dev,
+			ret = mhi_sat_device_configure(sat_dev->mhi_dev,
 						   DMA_BIDIRECTIONAL, &buf, 1);
 			if (!ret)
 				code = MHI_EV_CC_SUCCESS;
@@ -806,7 +806,7 @@ static void mhi_sat_connect_worker(struct work_struct *work)
 		spin_unlock_irq(&sat_cntrl->state_lock);
 		return;
 	}
-	if (!fx3_sat_send_hello) {
+	if (!mhi_sat_send_hello) {
 		spin_unlock_irq(&sat_cntrl->state_lock);
 		pr_info("mhi_sat: HELLO disabled by hello=0\n");
 		return;
@@ -817,7 +817,7 @@ static void mhi_sat_connect_worker(struct work_struct *work)
 
 	MSG_LOG("Entered\n");
 
-	ret = fx3_sat_controller_base(sat_cntrl->mhi_cntrl, &base_addr);
+	ret = mhi_sat_controller_base(sat_cntrl->mhi_cntrl, &base_addr);
 	if (ret) {
 		MSG_ERR("Could not get controller base address\n");
 		goto error_connect_work;
@@ -911,7 +911,7 @@ static int mhi_sat_rpmsg_cb(struct rpmsg_device *rpdev, void *data, int len,
 		return 0;
 	}
 
-	if (!fx3_sat_handle_cmds) {
+	if (!mhi_sat_handle_cmds) {
 		struct sat_tre *tre = SAT_TRE_OFFSET(data);
 
 		pr_info("mhi_sat: cmd ignored (msg_id=%u) tre_type=0x%x ptr=0x%llx size=%u id=%u is_io=%u\n",
@@ -1020,7 +1020,7 @@ static int mhi_sat_rpmsg_probe(struct rpmsg_device *rpdev)
 	if (ret)
 		return ret;
 
-	pr_info("FX3 mhi_sat: rpmsg probe label=%s\n", subsys_name);
+	pr_info("mhi_sat: rpmsg probe label=%s\n", subsys_name);
 
 	/* find which subsystem has probed */
 	subsys = find_subsys_by_name(subsys_name);
@@ -1155,9 +1155,9 @@ static int mhi_sat_dev_probe(struct mhi_device *mhi_dev,
 	struct mhi_sat_device *sat_dev;
 	struct mhi_sat_cntrl *sat_cntrl;
 	struct mhi_sat_subsys *subsys = &mhi_sat_driver.subsys[id->driver_data];
-	u32 dev_id = fx3_sat_numeric_id(mhi_dev->mhi_cntrl);
+	u32 dev_id = mhi_sat_numeric_id(mhi_dev->mhi_cntrl);
 
-	pr_info("FX3 mhi_sat: dev probe %s dev_id=0x%x\n", mhi_dev->name, dev_id);
+	pr_info("mhi_sat: dev probe %s dev_id=0x%x\n", mhi_dev->name, dev_id);
 
 	if (!dev_id) {
 		pr_err("Satellite numeric ID not set by controller\n");
