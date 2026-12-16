@@ -608,6 +608,7 @@ cmd_pack_boot() {
 	local dtc="${DTC:-}"
 	local validate_only=0
 	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
+	local extra_pack_args=()
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--stock-boot|--donor-boot|--kernel-image|--module-root|--module-manifest|--out|--stock-dir|--migration-dir|--enforcing|--dtc)
@@ -629,6 +630,15 @@ cmd_pack_boot() {
 			esac
 			shift 2
 			;;
+		--llvm-strip|--bootconfig-profile|--cmdline-extra|--ksuinit|--kernelsu-ko|--vmlinux-symvers|--vendor-modules-dir|--allow-crc-mismatch)
+			if [[ $# -lt 2 ]]; then
+				echo "error: $1 requires a value" >&2
+				return 2
+			fi
+			extra_pack_args+=("$1" "$2")
+			shift 2
+			;;
+		--strip-debug|--ksu-lkm) extra_pack_args+=("$1"); shift ;;
 		--validate-only) validate_only=1; shift ;;
 		*) echo "error: unknown pack-boot argument: $1" >&2; return 2 ;;
 		esac
@@ -681,6 +691,7 @@ cmd_pack_boot() {
 		pack_args+=(--out "$out_img" --report "${out_img%.img}.validation.json")
 	fi
 	if [[ -n "$dtc" ]]; then pack_args+=(--dtc "$dtc"); fi
+	if [[ "${#extra_pack_args[@]}" -gt 0 ]]; then pack_args+=("${extra_pack_args[@]}"); fi
 	python3 -B "${pack_args[@]}"
 }
 
