@@ -1963,12 +1963,16 @@ static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
 		mhi_unprepare_after_power_down(mhi_cntrl);
 
 	if (!test_and_set_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status)) {
-		if (!crashed)
+		bool link_down = crashed ||
+				 atomic_read(&esoc_mdm_crashed) ||
+				 !pci_device_is_present(pdev);
+
+		if (!link_down)
 			pci_set_power_state(pdev, PCI_D3hot);
 		err = msm_pcie_pm_control(MSM_PCIE_SUSPEND,
 					  pci_domain_nr(pdev->bus),
 					  pdev, NULL,
-					  crashed ? MSM_PCIE_CONFIG_LINKDOWN : 0);
+					  link_down ? MSM_PCIE_CONFIG_LINKDOWN : 0);
 		if (err) {
 			dev_err(&pdev->dev,
 				"%s: msm_pcie_pm_control(SUSPEND) failed: %d\n",
