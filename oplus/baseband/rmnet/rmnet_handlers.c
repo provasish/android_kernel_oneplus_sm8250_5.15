@@ -252,7 +252,7 @@ void rmnet_egress_handler(struct sk_buff *skb)
 
 	rmnet_vnd_tx_fixup(skb, orig_dev);
 
-	if (port->data_format & FX3_RMNET_EGRESS_FORMAT_AGGREGATION) {
+	if (port->data_format & SM8250_RMNET_EGRESS_FORMAT_AGGREGATION) {
 		rmnet_map_tx_aggregate(skb, port);
 		return;
 	}

@@ -32,7 +32,7 @@
 # start so sm8250-modem-bringup.sh owns ESOC/PM/AMSS/QCRIL sequencing without
 # an early-start -> forced-stop -> restart race. Pure sh, zero awk, zero AVC.
 sm8250_defer_qcrild() {
-    if [ -d /sys/module/fx3_esoc_subsys_shim ]; then
+    if [ -d /sys/module/sm8250_esoc_subsys_shim ]; then
         :
     else
         case "$(uname -r 2>/dev/null)" in
@@ -46,8 +46,7 @@ sm8250_defer_qcrild() {
         *) return 1 ;;
     esac
 
-    if [ "$(/vendor/bin/getprop vendor.radio.sm8250_modem_ready)" = "1" ] || \
-       [ "$(/vendor/bin/getprop vendor.radio.fx3_modem_ready)" = "1" ]; then
+    if [ "$(/vendor/bin/getprop vendor.radio.sm8250_modem_ready)" = "1" ]; then
         return 1
     fi
     return 0

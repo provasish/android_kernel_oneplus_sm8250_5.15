@@ -57,7 +57,7 @@ static struct task_struct *dsp_boot_task;
  * android_rvh_override_creds only while this module is inside rproc_boot(),
  * setting fsuid/fsgid=1000 while keeping u:r:kernel:s0 intact.
  */
-static void fx3_rvh_override_creds(void *data, const struct task_struct *task,
+static void sm8250_rvh_override_creds(void *data, const struct task_struct *task,
 				   const struct cred *new)
 {
 	struct cred *mut;
@@ -99,7 +99,7 @@ static void sanitize_sound_mbhc_dt(void)
 					NULL);
 		if (prop) {
 			rc = of_remove_property(snd_np, prop);
-			pr_info("fx3_cdsp_boot: removed oplus,mbhc-use-usbc-detect (no io-channel-names) rc=%d\n",
+			pr_info("sm8250_cdsp_boot: removed oplus,mbhc-use-usbc-detect (no io-channel-names) rc=%d\n",
 				rc);
 		}
 	}
@@ -169,7 +169,7 @@ static void dsp_boot_work_fn(struct work_struct *work)
 			schedule_delayed_work(&ctx->work,
 					      msecs_to_jiffies(RPROC_BOOT_RETRY_MS));
 		} else {
-			pr_err("fx3_cdsp_boot: %s remoteproc not found after %u retries\n",
+			pr_err("sm8250_cdsp_boot: %s remoteproc not found after %u retries\n",
 			       ctx->name, ctx->retries);
 		}
 		return;
@@ -179,19 +179,19 @@ static void dsp_boot_work_fn(struct work_struct *work)
 	if (rc) {
 		if (ctx->retries < RPROC_BOOT_MAX_RETRIES) {
 			ctx->retries++;
-			pr_info("fx3_cdsp_boot: %s rproc_boot rc=%d retry=%u\n",
+			pr_info("sm8250_cdsp_boot: %s rproc_boot rc=%d retry=%u\n",
 				ctx->name, rc, ctx->retries);
 			schedule_delayed_work(&ctx->work,
 					      msecs_to_jiffies(RPROC_BOOT_RETRY_MS));
 		} else {
-			pr_err("fx3_cdsp_boot: %s rproc_boot failed rc=%d\n",
+			pr_err("sm8250_cdsp_boot: %s rproc_boot failed rc=%d\n",
 			       ctx->name, rc);
 		}
 		return;
 	}
 
 	ctx->booted = true;
-	pr_info("fx3_cdsp_boot: %s rproc_boot ok retries=%u\n",
+	pr_info("sm8250_cdsp_boot: %s rproc_boot ok retries=%u\n",
 		ctx->name, ctx->retries);
 }
 
@@ -209,7 +209,7 @@ static ssize_t cdsp_boot_store(struct kobject *kobj,
 static struct kobj_attribute cdsp_boot_attr =
 	__ATTR(boot, 0220, NULL, cdsp_boot_store);
 
-static int __init fx3_cdsp_boot_init(void)
+static int __init sm8250_cdsp_boot_init(void)
 {
 	int rc;
 
@@ -219,27 +219,27 @@ static int __init fx3_cdsp_boot_init(void)
 
 	sanitize_sound_mbhc_dt();
 
-	rc = register_trace_android_rvh_override_creds(fx3_rvh_override_creds,
+	rc = register_trace_android_rvh_override_creds(sm8250_rvh_override_creds,
 						       NULL);
 	if (rc)
-		pr_warn("fx3_cdsp_boot: rvh_override_creds register rc=%d\n", rc);
+		pr_warn("sm8250_cdsp_boot: rvh_override_creds register rc=%d\n", rc);
 	else
-		pr_info("fx3_cdsp_boot: rvh_override_creds registered\n");
+		pr_info("sm8250_cdsp_boot: rvh_override_creds registered\n");
 
 	boot_cdsp_kobj = kobject_create_and_add("boot_cdsp", kernel_kobj);
 	if (boot_cdsp_kobj) {
 		if (sysfs_create_file(boot_cdsp_kobj, &cdsp_boot_attr.attr))
-			pr_warn("fx3_cdsp_boot: failed to create /sys/kernel/boot_cdsp/boot\n");
+			pr_warn("sm8250_cdsp_boot: failed to create /sys/kernel/boot_cdsp/boot\n");
 	}
 
 	schedule_delayed_work(&cdsp_ctx.work, msecs_to_jiffies(2000));
 	schedule_delayed_work(&adsp_ctx.work, msecs_to_jiffies(3000));
 	schedule_delayed_work(&slpi_ctx.work, msecs_to_jiffies(4000));
-	pr_info("fx3_cdsp_boot: initialized native CDSP+ADSP+SLPI loader (rvh_override_creds + mbhc DT sanitize)\n");
+	pr_info("sm8250_cdsp_boot: initialized native CDSP+ADSP+SLPI loader (rvh_override_creds + mbhc DT sanitize)\n");
 	return 0;
 }
 
-module_init(fx3_cdsp_boot_init);
+module_init(sm8250_cdsp_boot_init);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Native kernel-side CDSP+ADSP remoteproc loader + MBHC DT compat for SM8250 5.15");

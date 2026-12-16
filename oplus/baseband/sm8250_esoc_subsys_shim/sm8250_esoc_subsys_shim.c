@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * fx3_esoc_subsys_shim - minimal 4.19 subsystem-restart (SSR) userspace ABI
- * for the external SDX55M of the OPPO Find X3 (PEDM00), backed by the
+ * sm8250_esoc_subsys_shim - minimal 4.19 subsystem-restart (SSR) userspace ABI
+ * for the external SDX55M on SM8250 boards, backed by the
  * Linux 5.15 ESOC remoteproc ("esoc0", registered by qcom_esoc.ko).
  *
  * Stock vendor userspace (libmdmdetect.so, pm-service, mdm_helper) expects:
@@ -40,7 +40,7 @@ static bool allow_boot = true;
 module_param(allow_boot, bool, 0644);
 MODULE_PARM_DESC(allow_boot, "Let open(/dev/subsys_esoc0) power up the modem (kill switch)");
 
-struct fx3_subsys {
+struct esoc_subsys {
 	struct device dev;		/* subsys0 on the msm_subsys bus */
 	struct platform_device *pdev;	/* soc:qcom,mdm0 */
 	phandle mdm_phandle;
@@ -52,11 +52,11 @@ struct fx3_subsys {
 	bool system_debug;
 };
 
-static struct fx3_subsys *fx3_ss;
+static struct esoc_subsys *esoc_ss;
 
-#define to_fx3_subsys(d) container_of(d, struct fx3_subsys, dev)
+#define to_esoc_subsys(d) container_of(d, struct esoc_subsys, dev)
 
-static struct rproc *fx3_ss_get_rproc(struct fx3_subsys *ss)
+static struct rproc *esoc_ss_get_rproc(struct esoc_subsys *ss)
 {
 	return rproc_get_by_phandle(ss->mdm_phandle);
 }
@@ -69,7 +69,7 @@ static DEVICE_ATTR_RO(name);
 
 static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	struct rproc *rproc = fx3_ss_get_rproc(to_fx3_subsys(dev));
+	struct rproc *rproc = esoc_ss_get_rproc(to_esoc_subsys(dev));
 	const char *state = "OFFLINE";
 
 	if (rproc) {
@@ -83,7 +83,7 @@ static DEVICE_ATTR_RO(state);
 
 static ssize_t crash_count_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	struct rproc *rproc = fx3_ss_get_rproc(to_fx3_subsys(dev));
+	struct rproc *rproc = esoc_ss_get_rproc(to_esoc_subsys(dev));
 	unsigned int cnt = 0;
 
 	if (rproc) {
@@ -97,13 +97,13 @@ static DEVICE_ATTR_RO(crash_count);
 static ssize_t restart_level_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	return sysfs_emit(buf, "%s\n",
-			  to_fx3_subsys(dev)->restart_level_system ? "SYSTEM" : "RELATED");
+			  to_esoc_subsys(dev)->restart_level_system ? "SYSTEM" : "RELATED");
 }
 
 static ssize_t restart_level_store(struct device *dev, struct device_attribute *attr,
 				   const char *buf, size_t count)
 {
-	struct fx3_subsys *ss = to_fx3_subsys(dev);
+	struct esoc_subsys *ss = to_esoc_subsys(dev);
 
 	if (sysfs_streq(buf, "SYSTEM") || sysfs_streq(buf, "system")) {
 		ss->restart_level_system = true;
@@ -132,13 +132,13 @@ static DEVICE_ATTR_RW(firmware_name);
 
 static ssize_t system_debug_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%s\n", to_fx3_subsys(dev)->system_debug ? "set" : "reset");
+	return sysfs_emit(buf, "%s\n", to_esoc_subsys(dev)->system_debug ? "set" : "reset");
 }
 
 static ssize_t system_debug_store(struct device *dev, struct device_attribute *attr,
 				  const char *buf, size_t count)
 {
-	struct fx3_subsys *ss = to_fx3_subsys(dev);
+	struct esoc_subsys *ss = to_esoc_subsys(dev);
 
 	if (sysfs_streq(buf, "set"))
 		ss->system_debug = true;
@@ -150,7 +150,7 @@ static ssize_t system_debug_store(struct device *dev, struct device_attribute *a
 }
 static DEVICE_ATTR_RW(system_debug);
 
-static struct attribute *fx3_subsys_attrs[] = {
+static struct attribute *esoc_subsys_attrs[] = {
 	&dev_attr_name.attr,
 	&dev_attr_state.attr,
 	&dev_attr_crash_count.attr,
@@ -159,16 +159,16 @@ static struct attribute *fx3_subsys_attrs[] = {
 	&dev_attr_system_debug.attr,
 	NULL,
 };
-ATTRIBUTE_GROUPS(fx3_subsys);
+ATTRIBUTE_GROUPS(esoc_subsys);
 
-static struct bus_type fx3_msm_subsys_bus = {
+static struct bus_type esoc_msm_subsys_bus = {
 	.name		= "msm_subsys",
-	.dev_groups	= fx3_subsys_groups,
+	.dev_groups	= esoc_subsys_groups,
 };
 
-static int fx3_ss_open(struct inode *inode, struct file *file)
+static int esoc_ss_open(struct inode *inode, struct file *file)
 {
-	struct fx3_subsys *ss = container_of(inode->i_cdev, struct fx3_subsys, cdev);
+	struct esoc_subsys *ss = container_of(inode->i_cdev, struct esoc_subsys, cdev);
 	struct rproc *rproc;
 	int ret;
 
@@ -179,7 +179,7 @@ static int fx3_ss_open(struct inode *inode, struct file *file)
 	}
 
 	/* takes a device ref and pins qcom_esoc.ko while the vote is held */
-	rproc = fx3_ss_get_rproc(ss);
+	rproc = esoc_ss_get_rproc(ss);
 	if (!rproc) {
 		dev_err(&ss->dev, "%s: remoteproc not registered (qcom_esoc loaded?)\n",
 			SHIM_SUBSYS_NAME);
@@ -197,9 +197,9 @@ static int fx3_ss_open(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static int fx3_ss_release(struct inode *inode, struct file *file)
+static int esoc_ss_release(struct inode *inode, struct file *file)
 {
-	struct fx3_subsys *ss = container_of(inode->i_cdev, struct fx3_subsys, cdev);
+	struct esoc_subsys *ss = container_of(inode->i_cdev, struct esoc_subsys, cdev);
 	struct rproc *rproc = file->private_data;
 
 	dev_info(&ss->dev, "%s: power-up vote dropped by %s\n", SHIM_SUBSYS_NAME, current->comm);
@@ -208,27 +208,27 @@ static int fx3_ss_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const struct file_operations fx3_ss_fops = {
+static const struct file_operations esoc_ss_fops = {
 	.owner		= THIS_MODULE,
-	.open		= fx3_ss_open,
-	.release	= fx3_ss_release,
+	.open		= esoc_ss_open,
+	.release	= esoc_ss_release,
 	.llseek		= noop_llseek,
 };
 
-static void fx3_ss_dev_release(struct device *dev)
+static void esoc_ss_dev_release(struct device *dev)
 {
-	kfree(to_fx3_subsys(dev));
+	kfree(to_esoc_subsys(dev));
 }
 
-static int __init fx3_ss_init(void)
+static int __init esoc_ss_init(void)
 {
 	struct device_node *np;
-	struct fx3_subsys *ss;
+	struct esoc_subsys *ss;
 	int ret;
 
 	np = of_find_compatible_node(NULL, NULL, mdm_compatible);
 	if (!np) {
-		pr_err("fx3_esoc_subsys_shim: no %s node\n", mdm_compatible);
+		pr_err("sm8250_esoc_subsys_shim: no %s node\n", mdm_compatible);
 		return -ENODEV;
 	}
 
@@ -241,13 +241,13 @@ static int __init fx3_ss_init(void)
 	ss->pdev = of_find_device_by_node(np);
 	of_node_put(np);
 	if (!ss->pdev || !ss->mdm_phandle) {
-		pr_err("fx3_esoc_subsys_shim: %s platform device/phandle missing\n",
+		pr_err("sm8250_esoc_subsys_shim: %s platform device/phandle missing\n",
 		       mdm_compatible);
 		ret = -ENODEV;
 		goto err_free;
 	}
 
-	ret = bus_register(&fx3_msm_subsys_bus);
+	ret = bus_register(&esoc_msm_subsys_bus);
 	if (ret)
 		goto err_free;
 
@@ -262,9 +262,9 @@ static int __init fx3_ss_init(void)
 		goto err_class;
 
 	device_initialize(&ss->dev);
-	ss->dev.bus = &fx3_msm_subsys_bus;
+	ss->dev.bus = &esoc_msm_subsys_bus;
 	ss->dev.parent = &ss->pdev->dev;
-	ss->dev.release = fx3_ss_dev_release;
+	ss->dev.release = esoc_ss_dev_release;
 	ret = dev_set_name(&ss->dev, "subsys%d", 0);
 	if (ret)
 		goto err_put_dev;
@@ -272,7 +272,7 @@ static int __init fx3_ss_init(void)
 	if (ret)
 		goto err_put_dev;
 
-	cdev_init(&ss->cdev, &fx3_ss_fops);
+	cdev_init(&ss->cdev, &esoc_ss_fops);
 	ss->cdev.owner = THIS_MODULE;
 	ret = cdev_add(&ss->cdev, ss->devt, 1);
 	if (ret)
@@ -285,7 +285,7 @@ static int __init fx3_ss_init(void)
 		goto err_cdev;
 	}
 
-	fx3_ss = ss;
+	esoc_ss = ss;
 	dev_info(&ss->dev, "SSR shim ready: name=%s /dev/subsys_%s (parent %s)\n",
 		 SHIM_SUBSYS_NAME, SHIM_SUBSYS_NAME, dev_name(&ss->pdev->dev));
 	return 0;
@@ -297,14 +297,14 @@ err_del_dev:
 err_put_dev:
 	unregister_chrdev_region(ss->devt, 1);
 	class_destroy(ss->class);
-	bus_unregister(&fx3_msm_subsys_bus);
+	bus_unregister(&esoc_msm_subsys_bus);
 	platform_device_put(ss->pdev);
 	put_device(&ss->dev);	/* frees ss */
 	return ret;
 err_class:
 	class_destroy(ss->class);
 err_bus:
-	bus_unregister(&fx3_msm_subsys_bus);
+	bus_unregister(&esoc_msm_subsys_bus);
 err_free:
 	if (ss->pdev)
 		platform_device_put(ss->pdev);
@@ -312,9 +312,9 @@ err_free:
 	return ret;
 }
 
-static void __exit fx3_ss_exit(void)
+static void __exit esoc_ss_exit(void)
 {
-	struct fx3_subsys *ss = fx3_ss;
+	struct esoc_subsys *ss = esoc_ss;
 	struct platform_device *pdev = ss->pdev;
 
 	device_destroy(ss->class, ss->devt);
@@ -322,11 +322,11 @@ static void __exit fx3_ss_exit(void)
 	unregister_chrdev_region(ss->devt, 1);
 	class_destroy(ss->class);
 	device_unregister(&ss->dev);	/* frees ss */
-	bus_unregister(&fx3_msm_subsys_bus);
+	bus_unregister(&esoc_msm_subsys_bus);
 	platform_device_put(pdev);
 }
 
-module_init(fx3_ss_init);
-module_exit(fx3_ss_exit);
-MODULE_DESCRIPTION("FX3 4.19 SSR char-dev/sysfs ABI shim for the SDX55M ESOC remoteproc");
+module_init(esoc_ss_init);
+module_exit(esoc_ss_exit);
+MODULE_DESCRIPTION("SM8250 4.19 SSR char-dev/sysfs ABI shim for the SDX55M ESOC remoteproc");
 MODULE_LICENSE("GPL v2");

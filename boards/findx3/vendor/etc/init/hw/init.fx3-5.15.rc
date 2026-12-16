@@ -1,54 +1,54 @@
-service fx3_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update panel_event_notifier oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix
+service sm8250_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update panel_event_notifier oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-service fx3_cnss_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 pci_msm_drv cfg80211 qrtr_mhi cnss_prealloc cnss_utils cnss_plat_ipc_qmi_svc wlan_firmware_service cnss_nl cnss2 btpower
+service sm8250_cnss_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 pci_msm_drv cfg80211 qrtr_mhi cnss_prealloc cnss_utils cnss_plat_ipc_qmi_svc wlan_firmware_service cnss_nl cnss2 btpower
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-service fx3_modem_esoc /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 qcom_esoc fx3_esoc_subsys_shim
+service sm8250_modem_esoc /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 qcom_esoc sm8250_esoc_subsys_shim
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-service fx3_modem_mhi /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 mhi_dev_uci mhi_dev_satellite fx3_mhi_pci fx3_rmnet_ctl fx3_mhi_net rmnet
+service sm8250_modem_mhi /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 mhi_dev_uci mhi_dev_satellite sm8250_mhi_pci sm8250_rmnet_ctl sm8250_mhi_net rmnet
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-service fx3_camera_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 qcom-i2c-pmic qcom_pm8008-regulator pm8008-pinctrl-gpio camcc-sm8250 leds-qpnp-flash-v2 synx-driver camera videocc-sm8250 msm-cvp
+service sm8250_camera_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 qcom-i2c-pmic qcom_pm8008-regulator pm8008-pinctrl-gpio camcc-sm8250 leds-qpnp-flash-v2 synx-driver camera videocc-sm8250 msm-cvp
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-service fx3_wlan_module /vendor/bin/vendor_modprobe.sh -d /vendor/lib/modules/5.15 qca_cld3_wlan
+service sm8250_wlan_module /vendor/bin/vendor_modprobe.sh -d /vendor/lib/modules/5.15 qca_cld3_wlan
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
 on post-fs
-    exec_start fx3_input_modules
-    exec_start fx3_cnss_modules
-    exec_start fx3_modem_esoc
+    exec_start sm8250_input_modules
+    exec_start sm8250_cnss_modules
+    exec_start sm8250_modem_esoc
     # MHI must be registered before ESOC_PWR_ON enumerates 0002:01:00.0.
     # mhi_pci_id_table matches only 17cb:0306 (SDX55M), never 17cb:1101
     # (QCA6390 Wi-Fi), so it sits registered until the modem enumerates.
-    exec_start fx3_modem_mhi
+    exec_start sm8250_modem_mhi
 
 on post-fs-data
     wait /sys/devices/platform/soc/b0000000.qcom,cnss-qca6390/fs_ready 5
     write /sys/devices/platform/soc/b0000000.qcom,cnss-qca6390/fs_ready 1
-    start fx3_wlan_module
-    start vendor.fx3_wlan_ready
+    start sm8250_wlan_module
+    start vendor.sm8250_wlan_ready
 
-service vendor.fx3_wlan_ready /vendor/bin/sh /vendor/bin/fx3-wlan-ready.sh
+service vendor.sm8250_wlan_ready /vendor/bin/sh /vendor/bin/fx3-wlan-ready.sh
     disabled
     oneshot
     seclabel u:r:vendor_qti_init_shell:s0
 
-service vendor.fx3_modem_bringup /vendor/bin/sh /vendor/bin/fx3-modem-bringup.sh
+service vendor.sm8250_modem_bringup /vendor/bin/sh /vendor/bin/fx3-modem-bringup.sh
     disabled
     oneshot
     seclabel u:r:vendor_qti_init_shell:s0
@@ -59,36 +59,36 @@ service vendor.fx3_modem_bringup /vendor/bin/sh /vendor/bin/fx3-modem-bringup.sh
 # ENOENT on its hard dependency. exec_start is synchronous, so the provider
 # restart below happens only after the modules are in.
 on property:sys.boot_completed=1
-    exec_start fx3_camera_modules
+    exec_start sm8250_camera_modules
     setprop ctl.restart vendor.camera-provider-2-4
-    start vendor.fx3_modem_bringup
+    start vendor.sm8250_modem_bringup
 
 on property:vendor.wlan.fx3_compat_ready=1
     symlink /dev/null /dev/wlan
-    start fx3_s2idle_wlan_fix
+    start sm8250_s2idle_wlan_fix
 
 on property:init.svc.vendor.mdm_helper=running
-    start vendor.fx3_modem_bringup
+    start vendor.sm8250_modem_bringup
 
 # vendor.qcrild is the client whose vote makes vendor.per_proxy open
 # /dev/subsys_esoc0 and issue ESOC_PWR_ON. It is started by fx3-modem-bringup.sh
-# at ~22 s (vendor.radio.fx3_modem_start) rather than by class_main at ~11 s:
+# at ~22 s (vendor.radio.sm8250_modem_start) rather than by class_main at ~11 s:
 # started that early the modem does power on, but qcrild's QMI client comes up
 # before AMSS and never recovers (no SIM, no baseband).
-on property:vendor.radio.fx3_modem_stage=waiting_amss
+on property:vendor.radio.sm8250_modem_stage=waiting_amss
     stop vendor.qcrild
     stop vendor.qcrild2
 
-on property:vendor.radio.fx3_modem_start=1
+on property:vendor.radio.sm8250_modem_start=1
     start vendor.qcrild
     start vendor.qcrild2
 
-on property:vendor.radio.fx3_modem_ready=1
+on property:vendor.radio.sm8250_modem_ready=1
     start vendor.qcrild
     start vendor.qcrild2
     start vendor.ims_rtp_daemon
 
-service fx3_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/modules/5.15 sm8250_cnss_s2idle_fix
+service sm8250_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/modules/5.15 sm8250_cnss_s2idle_fix
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0

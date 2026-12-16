@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * FX3 RMNET_CTL MHI transport + minimal QMAP control-command handler.
+ * SM8250 RMNET_CTL MHI transport + minimal QMAP control-command handler.
  *
  * History: this file started life as a discard/logging binder for the
  * SDX55M RMNET_CTL channel (chan 109/110): it posted receive buffers and
@@ -62,7 +62,7 @@
  * with its skb.  UNSUPPORTED/INVALID protocol replies stay on ctl.
  *
  * Counters are exposed read-only at
- * /sys/kernel/debug/fx3_rmnet_ctl/stats.
+ * /sys/kernel/debug/sm8250_rmnet_ctl/stats.
  */
 #include <linux/atomic.h>
 #include <linux/bitmap.h>
@@ -82,7 +82,7 @@
 #include <net/rtnetlink.h>
 
 #define RMNET_CTL_MRU		256
-#define FX3_RMNET_CTL_DBGFS	"fx3_rmnet_ctl"
+#define SM8250_RMNET_CTL_DBGFS	"sm8250_rmnet_ctl"
 
 /* QMAP control-command protocol (datarmnet/core/rmnet_qmap.h). */
 #define QMAP_HDR_LEN		sizeof(struct qmap_hdr)
@@ -100,8 +100,8 @@
 #define QMAP_LL_SWITCH_STATUS	26
 
 /* Sizes of the vendor dfc_qmap.c payload structs (header included). */
-#define FX3_QMAP_DFC_IND_LEN		32
-#define FX3_QMAP_END_MARKER_REQ_LEN	20
+#define RMNET_QMAP_DFC_IND_LEN		32
+#define RMNET_QMAP_END_MARKER_REQ_LEN	20
 
 struct qmap_hdr {
 	u8	cd_pad;
@@ -122,7 +122,7 @@ struct qmap_cmd_hdr {
 	__be32	tx_id;
 } __aligned(1);
 
-struct fx3_rmnet_ctl_stats {
+struct rmnet_ctl_stats {
 	atomic64_t rx_pkts;
 	atomic64_t rx_invalid;
 	atomic64_t rx_err;
@@ -165,14 +165,14 @@ struct fx3_rmnet_ctl_stats {
 };
 
 /* qmap_dfc_ind field offsets from frame start (4.19 dfc_qmap.c). */
-#define FX3_IND_OFF_FLAGS	17	/* tx_info_valid:1 tx_info:1 rx_bytes_valid:1 */
-#define FX3_IND_OFF_BEARER	18
-#define FX3_IND_OFF_ANC		19	/* tcp_bidir:1 bearer_status:3 */
-#define FX3_IND_OFF_GRANT	20	/* __be32 */
-#define FX3_IND_TX_INFO_VALID	BIT(0)
-#define FX3_IND_TX_INFO		BIT(1)
-#define FX3_IND_TCP_BIDIR	BIT(0)
-#define FX3_BEARER_ALL		0xff
+#define RMNET_IND_OFF_FLAGS	17	/* tx_info_valid:1 tx_info:1 rx_bytes_valid:1 */
+#define RMNET_IND_OFF_BEARER	18
+#define RMNET_IND_OFF_ANC		19	/* tcp_bidir:1 bearer_status:3 */
+#define RMNET_IND_OFF_GRANT	20	/* __be32 */
+#define RMNET_IND_TX_INFO_VALID	BIT(0)
+#define RMNET_IND_TX_INFO		BIT(1)
+#define RMNET_IND_TCP_BIDIR	BIT(0)
+#define RMNET_BEARER_ALL		0xff
 
 /*
  * Prefix of 5.15 rmnet_config.h struct rmnet_priv
@@ -181,7 +181,7 @@ struct fx3_rmnet_ctl_stats {
  * checked, so there is no symbol dependency on rmnet.ko (which loads
  * after this module).
  */
-struct fx3_rmnet_priv_head {
+struct rmnet_priv_head {
 	u8 mux_id;
 	struct net_device *real_dev;
 };
@@ -204,34 +204,34 @@ struct fx3_rmnet_priv_head {
  * reports a long pause once per episode and never clears bearer state
  * or wakes queues.  fc_enable=0 only suppresses new stops.
  */
-#define FX3_FC_MAX_MUX		8
-#define FX3_FC_NBEARER		256
+#define RMNET_FC_MAX_MUX		8
+#define RMNET_FC_NBEARER		256
 
-struct fx3_fc_mux {
+struct rmnet_fc_mux {
 	bool used;
 	bool stopped;			/* our stop is applied to the netdev */
 	u8 mux_id;
 	bool wd_reported;		/* watchdog report done this episode */
 	unsigned long stop_jiffies;
 	u64 tx_pkts_at_stop;
-	DECLARE_BITMAP(known, FX3_FC_NBEARER);	/* seen with grant > 0 */
-	DECLARE_BITMAP(paused, FX3_FC_NBEARER);	/* grant == 0 or tx_off */
-	DECLARE_BITMAP(tx_off, FX3_FC_NBEARER);	/* tx-down indicated */
+	DECLARE_BITMAP(known, RMNET_FC_NBEARER);	/* seen with grant > 0 */
+	DECLARE_BITMAP(paused, RMNET_FC_NBEARER);	/* grant == 0 or tx_off */
+	DECLARE_BITMAP(tx_off, RMNET_FC_NBEARER);	/* tx-down indicated */
 };
 
-struct fx3_rmnet_ctl {
+struct sm8250_rmnet_ctl {
 	struct mhi_device *mhi_dev;
 	spinlock_t rx_lock;
 	spinlock_t tx_lock;
 	atomic_t in_reset;
-	struct fx3_rmnet_ctl_stats stats;
+	struct rmnet_ctl_stats stats;
 	struct dentry *dbgfs_dir;
 	/* Stage 2a: fc_lock protects fc_mux[] and fc_dying. */
 	spinlock_t fc_lock;
 	bool fc_dying;
 	atomic_t fc_flush;		/* force-wake request (fatal error) */
 	struct delayed_work fc_work;
-	struct fx3_fc_mux fc_mux[FX3_FC_MAX_MUX];
+	struct rmnet_fc_mux fc_mux[RMNET_FC_MAX_MUX];
 };
 
 static bool fc_enable = true;
@@ -244,7 +244,7 @@ module_param(fc_pause_timeout_ms, uint, 0644);
 MODULE_PARM_DESC(fc_pause_timeout_ms,
 		 "Report (never resume) a mux flow-disabled longer than this (clamped 100..30000 ms)");
 
-static unsigned long fx3_fc_timeout_jiffies(void)
+static unsigned long rmnet_fc_timeout_jiffies(void)
 {
 	unsigned int ms = READ_ONCE(fc_pause_timeout_ms);
 
@@ -259,7 +259,7 @@ static unsigned long fx3_fc_timeout_jiffies(void)
  * or reference is kept.  Returns the number of matching netdevs; fills
  * the sum of their tx_packets, num_tx_queues and real_num_tx_queues.
  */
-static int fx3_fc_apply(u8 mux_id, bool stop, u64 *tx_pkts,
+static int rmnet_fc_apply(u8 mux_id, bool stop, u64 *tx_pkts,
 			unsigned int *ntxq, unsigned int *real_ntxq)
 {
 	struct net_device *real_dev;
@@ -274,7 +274,7 @@ static int fx3_fc_apply(u8 mux_id, bool stop, u64 *tx_pkts,
 	if (!real_dev)
 		goto out;
 	for_each_netdev_rcu(&init_net, vnd) {
-		const struct fx3_rmnet_priv_head *priv;
+		const struct rmnet_priv_head *priv;
 		struct rtnl_link_stats64 st;
 
 		if (vnd == real_dev)
@@ -302,10 +302,10 @@ out:
 }
 
 /* Called with fc_lock held.  Bring the netdev in line with slot state. */
-static void fx3_fc_sync(struct fx3_rmnet_ctl *ctx, struct fx3_fc_mux *m,
+static void rmnet_fc_sync(struct sm8250_rmnet_ctl *ctx, struct rmnet_fc_mux *m,
 			const char *why)
 {
-	bool want_stop = !bitmap_empty(m->paused, FX3_FC_NBEARER) &&
+	bool want_stop = !bitmap_empty(m->paused, RMNET_FC_NBEARER) &&
 			 !ctx->fc_dying;
 	unsigned int ntxq, real_ntxq;
 	u64 tx_pkts;
@@ -317,7 +317,7 @@ static void fx3_fc_sync(struct fx3_rmnet_ctl *ctx, struct fx3_fc_mux *m,
 	if (want_stop == m->stopped)
 		return;
 
-	n = fx3_fc_apply(m->mux_id, want_stop, &tx_pkts, &ntxq, &real_ntxq);
+	n = rmnet_fc_apply(m->mux_id, want_stop, &tx_pkts, &ntxq, &real_ntxq);
 	if (want_stop) {
 		if (!n) {
 			/* No rmnet_data* for this mux (yet): stay running;
@@ -335,7 +335,7 @@ static void fx3_fc_sync(struct fx3_rmnet_ctl *ctx, struct fx3_fc_mux *m,
 		atomic64_set(&ctx->stats.fc_last_real_ntxq, real_ntxq);
 		/* Keeps an earlier pending deadline; the work re-arms. */
 		queue_delayed_work(system_wq, &ctx->fc_work,
-				   fx3_fc_timeout_jiffies());
+				   rmnet_fc_timeout_jiffies());
 	} else {
 		u64 ms = jiffies_to_msecs(jiffies - m->stop_jiffies);
 
@@ -353,14 +353,14 @@ static void fx3_fc_sync(struct fx3_rmnet_ctl *ctx, struct fx3_fc_mux *m,
 			     real_ntxq, ntxq, why);
 }
 
-static struct fx3_fc_mux *fx3_fc_find(struct fx3_rmnet_ctl *ctx, u8 mux_id,
+static struct rmnet_fc_mux *rmnet_fc_find(struct sm8250_rmnet_ctl *ctx, u8 mux_id,
 				      bool create)
 {
-	struct fx3_fc_mux *free_slot = NULL;
+	struct rmnet_fc_mux *free_slot = NULL;
 	int i;
 
-	for (i = 0; i < FX3_FC_MAX_MUX; i++) {
-		struct fx3_fc_mux *m = &ctx->fc_mux[i];
+	for (i = 0; i < RMNET_FC_MAX_MUX; i++) {
+		struct rmnet_fc_mux *m = &ctx->fc_mux[i];
 
 		if (m->used && m->mux_id == mux_id)
 			return m;
@@ -391,31 +391,31 @@ static struct fx3_fc_mux *fx3_fc_find(struct fx3_rmnet_ctl *ctx, u8 mux_id,
  *     ignored.
  * Runs in the MHI DL callback (tasklet / softirq).
  */
-static void fx3_fc_handle_ind(struct fx3_rmnet_ctl *ctx, const u8 *ind,
+static void rmnet_fc_handle_ind(struct sm8250_rmnet_ctl *ctx, const u8 *ind,
 			      u8 mux_id)
 {
-	u8 flags = ind[FX3_IND_OFF_FLAGS];
-	u8 bearer = ind[FX3_IND_OFF_BEARER];
-	struct fx3_fc_mux *m;
+	u8 flags = ind[RMNET_IND_OFF_FLAGS];
+	u8 bearer = ind[RMNET_IND_OFF_BEARER];
+	struct rmnet_fc_mux *m;
 	__be32 grant_be;
 	u32 grant;
 
-	memcpy(&grant_be, ind + FX3_IND_OFF_GRANT, sizeof(grant_be));
+	memcpy(&grant_be, ind + RMNET_IND_OFF_GRANT, sizeof(grant_be));
 	grant = ntohl(grant_be);
 
 	spin_lock_bh(&ctx->fc_lock);
 	if (ctx->fc_dying)
 		goto unlock;
 
-	if (flags & FX3_IND_TX_INFO_VALID) {
-		bool tx_up = flags & FX3_IND_TX_INFO;
+	if (flags & RMNET_IND_TX_INFO_VALID) {
+		bool tx_up = flags & RMNET_IND_TX_INFO;
 		unsigned int b;
 
-		m = fx3_fc_find(ctx, mux_id, false);
+		m = rmnet_fc_find(ctx, mux_id, false);
 		if (!m)
 			goto unlock;
-		for_each_set_bit(b, m->known, FX3_FC_NBEARER) {
-			if (bearer != FX3_BEARER_ALL && b != bearer)
+		for_each_set_bit(b, m->known, RMNET_FC_NBEARER) {
+			if (bearer != RMNET_BEARER_ALL && b != bearer)
 				continue;
 			if (tx_up) {
 				clear_bit(b, m->tx_off);
@@ -425,23 +425,23 @@ static void fx3_fc_handle_ind(struct fx3_rmnet_ctl *ctx, const u8 *ind,
 				set_bit(b, m->paused);
 			}
 		}
-		fx3_fc_sync(ctx, m, tx_up ? "tx-up" : "tx-down");
+		rmnet_fc_sync(ctx, m, tx_up ? "tx-up" : "tx-down");
 		goto unlock;
 	}
 
-	if (bearer == FX3_BEARER_ALL) {
-		m = fx3_fc_find(ctx, mux_id, false);
+	if (bearer == RMNET_BEARER_ALL) {
+		m = rmnet_fc_find(ctx, mux_id, false);
 		if (!m)
 			goto unlock;
 		if (grant)	/* tx-down bearers stay paused */
-			bitmap_copy(m->paused, m->tx_off, FX3_FC_NBEARER);
+			bitmap_copy(m->paused, m->tx_off, RMNET_FC_NBEARER);
 		else
-			bitmap_copy(m->paused, m->known, FX3_FC_NBEARER);
-		fx3_fc_sync(ctx, m, grant ? "grant-all" : "zero-grant-all");
+			bitmap_copy(m->paused, m->known, RMNET_FC_NBEARER);
+		rmnet_fc_sync(ctx, m, grant ? "grant-all" : "zero-grant-all");
 		goto unlock;
 	}
 
-	m = fx3_fc_find(ctx, mux_id, grant > 0);
+	m = rmnet_fc_find(ctx, mux_id, grant > 0);
 	if (!m)
 		goto unlock;
 	if (!test_bit(bearer, m->known)) {
@@ -456,7 +456,7 @@ static void fx3_fc_handle_ind(struct fx3_rmnet_ctl *ctx, const u8 *ind,
 	} else {
 		set_bit(bearer, m->paused);
 	}
-	fx3_fc_sync(ctx, m, grant ? "grant" : "zero-grant");
+	rmnet_fc_sync(ctx, m, grant ? "grant" : "zero-grant");
 unlock:
 	spin_unlock_bh(&ctx->fc_lock);
 }
@@ -466,12 +466,12 @@ unlock:
  * bearer state and wake.  Called with fc_lock held.  Never used by the
  * watchdog.
  */
-static void fx3_fc_force_wake(struct fx3_rmnet_ctl *ctx, struct fx3_fc_mux *m,
+static void rmnet_fc_force_wake(struct sm8250_rmnet_ctl *ctx, struct rmnet_fc_mux *m,
 			      const char *why)
 {
-	bitmap_zero(m->paused, FX3_FC_NBEARER);
-	bitmap_zero(m->tx_off, FX3_FC_NBEARER);
-	fx3_fc_sync(ctx, m, why);
+	bitmap_zero(m->paused, RMNET_FC_NBEARER);
+	bitmap_zero(m->tx_off, RMNET_FC_NBEARER);
+	rmnet_fc_sync(ctx, m, why);
 }
 
 /*
@@ -483,25 +483,25 @@ static void fx3_fc_force_wake(struct fx3_rmnet_ctl *ctx, struct fx3_fc_mux *m,
  * one re-arm per other mux with a later deadline).  The fatal-error
  * flush (fc_flush) is the only wake done here: reset cleanup.
  */
-static void fx3_fc_work_fn(struct work_struct *work)
+static void rmnet_fc_work_fn(struct work_struct *work)
 {
-	struct fx3_rmnet_ctl *ctx = container_of(to_delayed_work(work),
-						 struct fx3_rmnet_ctl, fc_work);
-	unsigned long timeout = fx3_fc_timeout_jiffies();
+	struct sm8250_rmnet_ctl *ctx = container_of(to_delayed_work(work),
+						 struct sm8250_rmnet_ctl, fc_work);
+	unsigned long timeout = rmnet_fc_timeout_jiffies();
 	unsigned long next = 0;
 	bool flush = atomic_xchg(&ctx->fc_flush, 0);
 	bool rearm = false;
 	int i;
 
 	spin_lock_bh(&ctx->fc_lock);
-	for (i = 0; i < FX3_FC_MAX_MUX; i++) {
-		struct fx3_fc_mux *m = &ctx->fc_mux[i];
+	for (i = 0; i < RMNET_FC_MAX_MUX; i++) {
+		struct rmnet_fc_mux *m = &ctx->fc_mux[i];
 		unsigned long deadline;
 
 		if (!m->used || !m->stopped)
 			continue;
 		if (flush) {
-			fx3_fc_force_wake(ctx, m, "reset");
+			rmnet_fc_force_wake(ctx, m, "reset");
 			continue;
 		}
 		if (m->wd_reported)
@@ -525,20 +525,20 @@ static void fx3_fc_work_fn(struct work_struct *work)
 	spin_unlock_bh(&ctx->fc_lock);
 }
 
-static unsigned int fx3_fc_paused_now(struct fx3_rmnet_ctl *ctx)
+static unsigned int rmnet_fc_paused_now(struct sm8250_rmnet_ctl *ctx)
 {
 	unsigned int n = 0;
 	int i;
 
 	spin_lock_bh(&ctx->fc_lock);
-	for (i = 0; i < FX3_FC_MAX_MUX; i++)
+	for (i = 0; i < RMNET_FC_MAX_MUX; i++)
 		n += ctx->fc_mux[i].used && ctx->fc_mux[i].stopped;
 	spin_unlock_bh(&ctx->fc_lock);
 	return n;
 }
 
 /* Queue an ACK copy on the RMNET_CTL UL channel (stage 1 path). */
-static void fx3_rmnet_ctl_tx_frame(struct fx3_rmnet_ctl *ctx,
+static void sm8250_rmnet_ctl_tx_frame(struct sm8250_rmnet_ctl *ctx,
 				   const void *data, size_t len, u8 ack_type)
 {
 	struct mhi_device *mhi_dev = ctx->mhi_dev;
@@ -579,8 +579,8 @@ static void fx3_rmnet_ctl_tx_frame(struct fx3_rmnet_ctl *ctx,
  * which dev_queue_xmit()s the (cmd_type-patched) frame on the real
  * device.  The netdev is looked up by name on every ACK and the
  * reference is dropped right after xmit, so no stale-pointer or
- * unload-order coupling to fx3_mhi_net is introduced; no helper
- * export from fx3_mhi_net is needed.  dev_queue_xmit() consumes
+ * unload-order coupling to sm8250_mhi_net is introduced; no helper
+ * export from sm8250_mhi_net is needed.  dev_queue_xmit() consumes
  * the skb in all paths.  Returns 0 on success, negative errno when
  * the netdev is absent or queueing failed; every failure path is
  * counted in tx_inband_err.  Hardened stage 1b: IND and END_MARKER
@@ -592,7 +592,7 @@ static void fx3_rmnet_ctl_tx_frame(struct fx3_rmnet_ctl *ctx,
  * short-frame INVALID and CONFIG/QUERY/UNKNOWN replies stay on ctl,
  * matching 4.19 dfc_qmap_send_cmd().
  */
-static int fx3_rmnet_ctl_tx_inband(struct fx3_rmnet_ctl *ctx,
+static int sm8250_rmnet_ctl_tx_inband(struct sm8250_rmnet_ctl *ctx,
 				   const void *data, size_t len, u8 ack_type)
 {
 	struct mhi_device *mhi_dev = ctx->mhi_dev;
@@ -633,13 +633,13 @@ static int fx3_rmnet_ctl_tx_inband(struct fx3_rmnet_ctl *ctx,
 	return rc ? rc : -EIO;
 }
 
-static void fx3_rmnet_ctl_send_ack(struct fx3_rmnet_ctl *ctx,
+static void sm8250_rmnet_ctl_send_ack(struct sm8250_rmnet_ctl *ctx,
 				   const void *data, size_t len,
 				   u8 ack_type, bool prefer_inband,
 				   bool allow_ctl_fallback)
 {
 	if (prefer_inband &&
-	    !fx3_rmnet_ctl_tx_inband(ctx, data, len, ack_type))
+	    !sm8250_rmnet_ctl_tx_inband(ctx, data, len, ack_type))
 		return;
 	if (prefer_inband) {
 		/* In-band was attempted and failed (already counted in
@@ -651,10 +651,10 @@ static void fx3_rmnet_ctl_send_ack(struct fx3_rmnet_ctl *ctx,
 			return;
 		atomic64_inc(&ctx->stats.tx_ctl_fallback);
 	}
-	fx3_rmnet_ctl_tx_frame(ctx, data, len, ack_type);
+	sm8250_rmnet_ctl_tx_frame(ctx, data, len, ack_type);
 }
 
-static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
+static void rmnet_qmap_cmd_handler(struct sm8250_rmnet_ctl *ctx,
 				 const void *data, size_t len)
 {
 	struct mhi_device *mhi_dev = ctx->mhi_dev;
@@ -688,13 +688,13 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 			atomic64_inc(&ctx->stats.rx_other);
 			return;
 		}
-		if (len < FX3_QMAP_DFC_IND_LEN) {
+		if (len < RMNET_QMAP_DFC_IND_LEN) {
 			/* 4.19: IND replies (incl. INVALID) are always
 			 * in-band.  Hardened stage 1b: in-band only, no
 			 * ctl fallback (failure counts tx_inband_err).
 			 */
 			atomic64_inc(&ctx->stats.rx_dfc_ind_short);
-			fx3_rmnet_ctl_send_ack(ctx, data, len,
+			sm8250_rmnet_ctl_send_ack(ctx, data, len,
 					       QMAP_CMD_INVALID, true, false);
 			return;
 		}
@@ -725,12 +725,12 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 			if (!grant_be)
 				atomic64_inc(&ctx->stats.rx_ind_zero_grant);
 		}
-		if (((const u8 *)data)[FX3_IND_OFF_BEARER] == FX3_BEARER_ALL)
+		if (((const u8 *)data)[RMNET_IND_OFF_BEARER] == RMNET_BEARER_ALL)
 			atomic64_inc(&ctx->stats.rx_ind_all_bearer);
-		if (((const u8 *)data)[FX3_IND_OFF_ANC] & FX3_IND_TCP_BIDIR)
+		if (((const u8 *)data)[RMNET_IND_OFF_ANC] & RMNET_IND_TCP_BIDIR)
 			atomic64_inc(&ctx->stats.rx_ind_tcp_bidir);
-		fx3_fc_handle_ind(ctx, data, cmd->mux_id);
-		fx3_rmnet_ctl_send_ack(ctx, data, len, QMAP_CMD_ACK,
+		rmnet_fc_handle_ind(ctx, data, cmd->mux_id);
+		sm8250_rmnet_ctl_send_ack(ctx, data, len, QMAP_CMD_ACK,
 				       true, false);
 		return;
 	case QMAP_DFC_END_MARKER:
@@ -738,9 +738,9 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 			atomic64_inc(&ctx->stats.rx_other);
 			return;
 		}
-		if (len < FX3_QMAP_END_MARKER_REQ_LEN) {
+		if (len < RMNET_QMAP_END_MARKER_REQ_LEN) {
 			atomic64_inc(&ctx->stats.rx_end_marker_short);
-			fx3_rmnet_ctl_tx_frame(ctx, data, len,
+			sm8250_rmnet_ctl_tx_frame(ctx, data, len,
 					       QMAP_CMD_INVALID);
 			return;
 		}
@@ -749,7 +749,7 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 		 * stage 1b: in-band ONLY, no ctl fallback.  (Short-frame
 		 * INVALID above stays on ctl, per 4.19 send_cmd path.)
 		 */
-		fx3_rmnet_ctl_send_ack(ctx, data, len, QMAP_CMD_ACK,
+		sm8250_rmnet_ctl_send_ack(ctx, data, len, QMAP_CMD_ACK,
 				       true, false);
 		return;
 	case QMAP_DFC_CONFIG:
@@ -759,7 +759,7 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 		}
 		if (cmd_type == QMAP_CMD_REQUEST) {
 			atomic64_inc(&ctx->stats.rx_dfc_config_req);
-			fx3_rmnet_ctl_tx_frame(ctx, data, len,
+			sm8250_rmnet_ctl_tx_frame(ctx, data, len,
 					       QMAP_CMD_UNSUPPORTED);
 			return;
 		}
@@ -775,7 +775,7 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 	case QMAP_DFC_POWERSAVE:
 		if (cmd_type == QMAP_CMD_REQUEST) {
 			atomic64_inc(&ctx->stats.rx_powersave_req);
-			fx3_rmnet_ctl_tx_frame(ctx, data, len,
+			sm8250_rmnet_ctl_tx_frame(ctx, data, len,
 					       QMAP_CMD_UNSUPPORTED);
 			return;
 		}
@@ -785,7 +785,7 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 	case QMAP_LL_SWITCH_STATUS:
 		if (cmd_type == QMAP_CMD_REQUEST) {
 			atomic64_inc(&ctx->stats.rx_ll_req);
-			fx3_rmnet_ctl_tx_frame(ctx, data, len,
+			sm8250_rmnet_ctl_tx_frame(ctx, data, len,
 					       QMAP_CMD_UNSUPPORTED);
 			return;
 		}
@@ -798,7 +798,7 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 					     "RMNET_CTL unsupported cmd=%u len=%zu tx_id=%08x\n",
 					     cmd_name, len,
 					     ntohl(cmd->tx_id));
-			fx3_rmnet_ctl_tx_frame(ctx, data, len,
+			sm8250_rmnet_ctl_tx_frame(ctx, data, len,
 					       QMAP_CMD_UNSUPPORTED);
 			return;
 		}
@@ -807,7 +807,7 @@ static void fx3_qmap_cmd_handler(struct fx3_rmnet_ctl *ctx,
 	}
 }
 
-static void fx3_rmnet_ctl_refill(struct fx3_rmnet_ctl *ctx, gfp_t gfp, void *reuse)
+static void sm8250_rmnet_ctl_refill(struct sm8250_rmnet_ctl *ctx, gfp_t gfp, void *reuse)
 {
 	int n = mhi_get_free_desc_count(ctx->mhi_dev, DMA_FROM_DEVICE);
 	int i, rc;
@@ -832,10 +832,10 @@ static void fx3_rmnet_ctl_refill(struct fx3_rmnet_ctl *ctx, gfp_t gfp, void *reu
 	}
 }
 
-static void fx3_rmnet_ctl_dl_cb(struct mhi_device *mhi_dev,
+static void sm8250_rmnet_ctl_dl_cb(struct mhi_device *mhi_dev,
 				struct mhi_result *res)
 {
-	struct fx3_rmnet_ctl *ctx = dev_get_drvdata(&mhi_dev->dev);
+	struct sm8250_rmnet_ctl *ctx = dev_get_drvdata(&mhi_dev->dev);
 
 	if (!ctx) {
 		kfree(res->buf_addr);
@@ -847,23 +847,23 @@ static void fx3_rmnet_ctl_dl_cb(struct mhi_device *mhi_dev,
 	}
 	if (!res->transaction_status && res->bytes_xferd) {
 		atomic64_inc(&ctx->stats.rx_pkts);
-		fx3_qmap_cmd_handler(ctx, res->buf_addr, res->bytes_xferd);
+		rmnet_qmap_cmd_handler(ctx, res->buf_addr, res->bytes_xferd);
 	} else {
 		atomic64_inc(&ctx->stats.rx_err);
 	}
-	fx3_rmnet_ctl_refill(ctx, GFP_ATOMIC, res->buf_addr);
+	sm8250_rmnet_ctl_refill(ctx, GFP_ATOMIC, res->buf_addr);
 }
 
-static void fx3_rmnet_ctl_ul_cb(struct mhi_device *mhi_dev,
+static void sm8250_rmnet_ctl_ul_cb(struct mhi_device *mhi_dev,
 				struct mhi_result *res)
 {
 	kfree(res->buf_addr);
 }
 
-static void fx3_rmnet_ctl_status_cb(struct mhi_device *mhi_dev,
+static void sm8250_rmnet_ctl_status_cb(struct mhi_device *mhi_dev,
 				    enum mhi_callback mhi_cb)
 {
-	struct fx3_rmnet_ctl *ctx = dev_get_drvdata(&mhi_dev->dev);
+	struct sm8250_rmnet_ctl *ctx = dev_get_drvdata(&mhi_dev->dev);
 
 	if (!ctx || mhi_cb != MHI_CB_FATAL_ERROR)
 		return;
@@ -876,10 +876,10 @@ static void fx3_rmnet_ctl_status_cb(struct mhi_device *mhi_dev,
 	spin_unlock_bh(&ctx->fc_lock);
 }
 
-static int fx3_rmnet_ctl_stats_show(struct seq_file *seq, void *arg)
+static int rmnet_ctl_stats_show(struct seq_file *seq, void *arg)
 {
-	struct fx3_rmnet_ctl *ctx = seq->private;
-	struct fx3_rmnet_ctl_stats *s = &ctx->stats;
+	struct sm8250_rmnet_ctl *ctx = seq->private;
+	struct rmnet_ctl_stats *s = &ctx->stats;
 
 	seq_printf(seq, "rx_pkts=%lld\n", (long long)atomic64_read(&s->rx_pkts));
 	seq_printf(seq, "rx_invalid=%lld\n", (long long)atomic64_read(&s->rx_invalid));
@@ -919,25 +919,25 @@ static int fx3_rmnet_ctl_stats_show(struct seq_file *seq, void *arg)
 	seq_printf(seq, "fc_pause_max_ms=%lld\n", (long long)atomic64_read(&s->fc_pause_max_ms));
 	seq_printf(seq, "fc_last_ntxq=%lld\n", (long long)atomic64_read(&s->fc_last_ntxq));
 	seq_printf(seq, "fc_last_real_ntxq=%lld\n", (long long)atomic64_read(&s->fc_last_real_ntxq));
-	seq_printf(seq, "fc_paused_now=%u\n", fx3_fc_paused_now(ctx));
+	seq_printf(seq, "fc_paused_now=%u\n", rmnet_fc_paused_now(ctx));
 	seq_printf(seq, "in_reset=%d\n", atomic_read(&ctx->in_reset));
 	return 0;
 }
 
-static int fx3_rmnet_ctl_stats_open(struct inode *inode, struct file *file)
+static int rmnet_ctl_stats_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, fx3_rmnet_ctl_stats_show, inode->i_private);
+	return single_open(file, rmnet_ctl_stats_show, inode->i_private);
 }
 
-static const struct file_operations fx3_rmnet_ctl_stats_fops = {
+static const struct file_operations rmnet_ctl_stats_fops = {
 	.owner = THIS_MODULE,
-	.open = fx3_rmnet_ctl_stats_open,
+	.open = rmnet_ctl_stats_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
 	.release = single_release,
 };
 
-static void fx3_rmnet_ctl_stats_init(struct fx3_rmnet_ctl_stats *s)
+static void rmnet_ctl_stats_init(struct rmnet_ctl_stats *s)
 {
 	atomic64_set(&s->rx_pkts, 0);
 	atomic64_set(&s->rx_invalid, 0);
@@ -979,10 +979,10 @@ static void fx3_rmnet_ctl_stats_init(struct fx3_rmnet_ctl_stats *s)
 	atomic64_set(&s->fc_last_real_ntxq, 0);
 }
 
-static int fx3_rmnet_ctl_probe(struct mhi_device *mhi_dev,
+static int sm8250_rmnet_ctl_probe(struct mhi_device *mhi_dev,
 			       const struct mhi_device_id *id)
 {
-	struct fx3_rmnet_ctl *ctx;
+	struct sm8250_rmnet_ctl *ctx;
 	int rc;
 
 	ctx = devm_kzalloc(&mhi_dev->dev, sizeof(*ctx), GFP_KERNEL);
@@ -994,8 +994,8 @@ static int fx3_rmnet_ctl_probe(struct mhi_device *mhi_dev,
 	atomic_set(&ctx->in_reset, 0);
 	spin_lock_init(&ctx->fc_lock);
 	atomic_set(&ctx->fc_flush, 0);
-	INIT_DELAYED_WORK(&ctx->fc_work, fx3_fc_work_fn);
-	fx3_rmnet_ctl_stats_init(&ctx->stats);
+	INIT_DELAYED_WORK(&ctx->fc_work, rmnet_fc_work_fn);
+	rmnet_ctl_stats_init(&ctx->stats);
 	dev_set_drvdata(&mhi_dev->dev, ctx);
 
 	rc = mhi_prepare_for_transfer(mhi_dev);
@@ -1003,21 +1003,21 @@ static int fx3_rmnet_ctl_probe(struct mhi_device *mhi_dev,
 		dev_err(&mhi_dev->dev, "mhi_prepare_for_transfer failed: %d\n", rc);
 		return rc;
 	}
-	fx3_rmnet_ctl_refill(ctx, GFP_KERNEL, NULL);
+	sm8250_rmnet_ctl_refill(ctx, GFP_KERNEL, NULL);
 
-	ctx->dbgfs_dir = debugfs_create_dir(FX3_RMNET_CTL_DBGFS, NULL);
+	ctx->dbgfs_dir = debugfs_create_dir(SM8250_RMNET_CTL_DBGFS, NULL);
 	if (!IS_ERR_OR_NULL(ctx->dbgfs_dir) &&
 	    !debugfs_create_file("stats", 0444, ctx->dbgfs_dir, ctx,
-				 &fx3_rmnet_ctl_stats_fops))
+				 &rmnet_ctl_stats_fops))
 		dev_warn(&mhi_dev->dev, "failed to create debugfs stats\n");
 
-	dev_info(&mhi_dev->dev, "fx3_rmnet_ctl probed\n");
+	dev_info(&mhi_dev->dev, "sm8250_rmnet_ctl probed\n");
 	return 0;
 }
 
-static void fx3_rmnet_ctl_remove(struct mhi_device *mhi_dev)
+static void sm8250_rmnet_ctl_remove(struct mhi_device *mhi_dev)
 {
-	struct fx3_rmnet_ctl *ctx = dev_get_drvdata(&mhi_dev->dev);
+	struct sm8250_rmnet_ctl *ctx = dev_get_drvdata(&mhi_dev->dev);
 
 	if (ctx) {
 		int i;
@@ -1028,9 +1028,9 @@ static void fx3_rmnet_ctl_remove(struct mhi_device *mhi_dev)
 		spin_unlock_bh(&ctx->fc_lock);
 		cancel_delayed_work_sync(&ctx->fc_work);
 		spin_lock_bh(&ctx->fc_lock);
-		for (i = 0; i < FX3_FC_MAX_MUX; i++)
+		for (i = 0; i < RMNET_FC_MAX_MUX; i++)
 			if (ctx->fc_mux[i].used && ctx->fc_mux[i].stopped)
-				fx3_fc_force_wake(ctx, &ctx->fc_mux[i],
+				rmnet_fc_force_wake(ctx, &ctx->fc_mux[i],
 						  "remove");
 		spin_unlock_bh(&ctx->fc_lock);
 		if (ctx->dbgfs_dir)
@@ -1038,28 +1038,28 @@ static void fx3_rmnet_ctl_remove(struct mhi_device *mhi_dev)
 	}
 	mhi_unprepare_from_transfer(mhi_dev);
 	dev_set_drvdata(&mhi_dev->dev, NULL);
-	dev_info(&mhi_dev->dev, "fx3_rmnet_ctl removed\n");
+	dev_info(&mhi_dev->dev, "sm8250_rmnet_ctl removed\n");
 }
 
-static const struct mhi_device_id fx3_rmnet_ctl_match[] = {
+static const struct mhi_device_id sm8250_rmnet_ctl_match[] = {
 	{ .chan = "RMNET_CTL" },
 	{}
 };
-MODULE_DEVICE_TABLE(mhi, fx3_rmnet_ctl_match);
+MODULE_DEVICE_TABLE(mhi, sm8250_rmnet_ctl_match);
 
-static struct mhi_driver fx3_rmnet_ctl_driver = {
-	.probe = fx3_rmnet_ctl_probe,
-	.remove = fx3_rmnet_ctl_remove,
-	.dl_xfer_cb = fx3_rmnet_ctl_dl_cb,
-	.ul_xfer_cb = fx3_rmnet_ctl_ul_cb,
-	.status_cb = fx3_rmnet_ctl_status_cb,
-	.id_table = fx3_rmnet_ctl_match,
+static struct mhi_driver sm8250_rmnet_ctl_driver = {
+	.probe = sm8250_rmnet_ctl_probe,
+	.remove = sm8250_rmnet_ctl_remove,
+	.dl_xfer_cb = sm8250_rmnet_ctl_dl_cb,
+	.ul_xfer_cb = sm8250_rmnet_ctl_ul_cb,
+	.status_cb = sm8250_rmnet_ctl_status_cb,
+	.id_table = sm8250_rmnet_ctl_match,
 	.driver = {
-		.name = "fx3_rmnet_ctl",
+		.name = "sm8250_rmnet_ctl",
 		.owner = THIS_MODULE,
 	},
 };
-module_mhi_driver(fx3_rmnet_ctl_driver);
+module_mhi_driver(sm8250_rmnet_ctl_driver);
 
-MODULE_DESCRIPTION("FX3 upstream-ABI MHI RMNET_CTL transport + QMAP ctl ACK handler");
+MODULE_DESCRIPTION("SM8250 upstream-ABI MHI RMNET_CTL transport + QMAP ctl ACK handler");
 MODULE_LICENSE("GPL v2");

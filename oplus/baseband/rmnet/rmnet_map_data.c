@@ -527,12 +527,12 @@ int rmnet_map_process_next_hdr_packet(struct sk_buff *skb,
 }
 
 /*
- * FX3: 4.19-compatible QMAP UL packet aggregation.
+ * SM8250: 4.19-compatible QMAP UL packet aggregation.
  * Mirrors working 4.19 rmnet_map_data.c:1295-1671 (10ms bypass, 1ms limit,
  * hrtimer + workqueue flush).
  */
-#define FX3_RMNET_AGG_TIME_LIMIT_NS   1000000ULL   /* 1 ms */
-#define FX3_RMNET_AGG_BYPASS_TIME_NS  10000000ULL  /* 10 ms */
+#define RMNET_AGG_TIME_LIMIT_NS   1000000ULL   /* 1 ms */
+#define RMNET_AGG_BYPASS_TIME_NS  10000000ULL  /* 10 ms */
 
 static void rmnet_map_flush_tx_packet_work(struct work_struct *work)
 {
@@ -613,7 +613,7 @@ new_packet:
 
 		size = (int)max_sz - (int)skb->len;
 		if (port->egress_agg_params.agg_count <= 1 ||
-		    (last_ns && (now_ns - last_ns) > FX3_RMNET_AGG_BYPASS_TIME_NS) ||
+		    (last_ns && (now_ns - last_ns) > RMNET_AGG_BYPASS_TIME_NS) ||
 		    size <= 0) {
 			spin_unlock_irqrestore(&port->agg_lock, flags);
 			skb->protocol = htons(ETH_P_MAP);
@@ -652,7 +652,7 @@ new_packet:
 	size = (int)port->egress_agg_params.agg_size - (int)port->agg_skb->len;
 	if ((int)skb->len > size ||
 	    port->agg_count >= port->egress_agg_params.agg_count ||
-	    (now_ns - port->agg_time_ns) > FX3_RMNET_AGG_TIME_LIMIT_NS) {
+	    (now_ns - port->agg_time_ns) > RMNET_AGG_TIME_LIMIT_NS) {
 		rmnet_map_send_agg_skb(port, flags);
 		goto new_packet;
 	}

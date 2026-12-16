@@ -128,32 +128,32 @@ static void rmnet_unregister_bridge(struct rmnet_port *port)
 }
 
 
-#define FX3_VENDOR_RMNET_INGRESS_CKSUMV5  (1U << 5)
-#define FX3_VENDOR_RMNET_EGRESS_CKSUMV5   (1U << 6)
+#define VENDOR_RMNET_INGRESS_CKSUMV5  (1U << 5)
+#define VENDOR_RMNET_EGRESS_CKSUMV5   (1U << 6)
 
-static u32 fx3_rmnet_vendor_to_upstream_flags(u32 v)
+static u32 sm8250_rmnet_vendor_to_upstream_flags(u32 v)
 {
 	u32 u = v & 0x0fU;
 
-	if (v & FX3_VENDOR_RMNET_INGRESS_CKSUMV5)
+	if (v & VENDOR_RMNET_INGRESS_CKSUMV5)
 		u |= RMNET_FLAGS_INGRESS_MAP_CKSUMV5;
-	if (v & FX3_VENDOR_RMNET_EGRESS_CKSUMV5)
+	if (v & VENDOR_RMNET_EGRESS_CKSUMV5)
 		u |= RMNET_FLAGS_EGRESS_MAP_CKSUMV5;
-	if (v & FX3_RMNET_EGRESS_FORMAT_AGGREGATION)
-		u |= FX3_RMNET_EGRESS_FORMAT_AGGREGATION;
+	if (v & SM8250_RMNET_EGRESS_FORMAT_AGGREGATION)
+		u |= SM8250_RMNET_EGRESS_FORMAT_AGGREGATION;
 	return u;
 }
 
-static u32 fx3_rmnet_upstream_to_vendor_flags(u32 u)
+static u32 sm8250_rmnet_upstream_to_vendor_flags(u32 u)
 {
 	u32 v = u & 0x0fU;
 
 	if (u & RMNET_FLAGS_INGRESS_MAP_CKSUMV5)
-		v |= FX3_VENDOR_RMNET_INGRESS_CKSUMV5;
+		v |= VENDOR_RMNET_INGRESS_CKSUMV5;
 	if (u & RMNET_FLAGS_EGRESS_MAP_CKSUMV5)
-		v |= FX3_VENDOR_RMNET_EGRESS_CKSUMV5;
-	if (u & FX3_RMNET_EGRESS_FORMAT_AGGREGATION)
-		v |= FX3_RMNET_EGRESS_FORMAT_AGGREGATION;
+		v |= VENDOR_RMNET_EGRESS_CKSUMV5;
+	if (u & SM8250_RMNET_EGRESS_FORMAT_AGGREGATION)
+		v |= SM8250_RMNET_EGRESS_FORMAT_AGGREGATION;
 	return v;
 }
 
@@ -209,9 +209,9 @@ static int rmnet_newlink(struct net *src_net, struct net_device *dev,
 		u32 uflags, umask;
 
 		flags = nla_data(data[IFLA_RMNET_FLAGS]);
-		uflags = fx3_rmnet_vendor_to_upstream_flags(flags->flags);
-		umask = fx3_rmnet_vendor_to_upstream_flags(flags->mask);
-		netdev_info(dev, "fx3_rmnet: newlink flags 0x%x/0x%x -> 0x%x/0x%x\n",
+		uflags = sm8250_rmnet_vendor_to_upstream_flags(flags->flags);
+		umask = sm8250_rmnet_vendor_to_upstream_flags(flags->mask);
+		netdev_info(dev, "rmnet: newlink flags 0x%x/0x%x -> 0x%x/0x%x\n",
 			    flags->flags, flags->mask, uflags, umask);
 		data_format &= ~umask;
 		data_format |= uflags & umask;
@@ -222,7 +222,7 @@ static int rmnet_newlink(struct net *src_net, struct net_device *dev,
 
 	if (data[IFLA_RMNET_UL_AGG_PARAMS]) {
 		struct rmnet_egress_agg_params *ap = nla_data(data[IFLA_RMNET_UL_AGG_PARAMS]);
-		netdev_info(dev, "fx3_rmnet: newlink ul_agg size=%u count=%u feat=%u time=%u\n",
+		netdev_info(dev, "rmnet: newlink ul_agg size=%u count=%u feat=%u time=%u\n",
 			    ap->agg_size, ap->agg_count, ap->agg_features, ap->agg_time);
 		rmnet_map_update_ul_agg_config(port, ap->agg_size, ap->agg_count,
 					       ap->agg_features, ap->agg_time);
@@ -395,9 +395,9 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 
 		old_data_format = port->data_format;
 		flags = nla_data(data[IFLA_RMNET_FLAGS]);
-		uflags = fx3_rmnet_vendor_to_upstream_flags(flags->flags);
-		umask = fx3_rmnet_vendor_to_upstream_flags(flags->mask);
-		netdev_info(dev, "fx3_rmnet: changelink flags 0x%x/0x%x -> 0x%x/0x%x\n",
+		uflags = sm8250_rmnet_vendor_to_upstream_flags(flags->flags);
+		umask = sm8250_rmnet_vendor_to_upstream_flags(flags->mask);
+		netdev_info(dev, "rmnet: changelink flags 0x%x/0x%x -> 0x%x/0x%x\n",
 			    flags->flags, flags->mask, uflags, umask);
 		port->data_format &= ~umask;
 		port->data_format |= uflags & umask;
@@ -411,7 +411,7 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 
 	if (data[IFLA_RMNET_UL_AGG_PARAMS]) {
 		struct rmnet_egress_agg_params *ap = nla_data(data[IFLA_RMNET_UL_AGG_PARAMS]);
-		netdev_info(dev, "fx3_rmnet: changelink ul_agg size=%u count=%u feat=%u time=%u\n",
+		netdev_info(dev, "rmnet: changelink ul_agg size=%u count=%u feat=%u time=%u\n",
 			    ap->agg_size, ap->agg_count, ap->agg_features, ap->agg_time);
 		rmnet_map_update_ul_agg_config(port, ap->agg_size, ap->agg_count,
 					       ap->agg_features, ap->agg_time);
@@ -445,7 +445,7 @@ static int rmnet_fill_info(struct sk_buff *skb, const struct net_device *dev)
 
 	if (rmnet_is_real_dev_registered(real_dev)) {
 		port = rmnet_get_port_rtnl(real_dev);
-		f.flags = fx3_rmnet_upstream_to_vendor_flags(port->data_format);
+		f.flags = sm8250_rmnet_upstream_to_vendor_flags(port->data_format);
 	} else {
 		f.flags = 0;
 	}

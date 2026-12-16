@@ -13,8 +13,8 @@ qcom_esoc-y := \
 	qcom_esoc/esoc-mdm-4x.o \
 	qcom_esoc/esoc-mdm-drv.o
 
-obj-m += fx3_esoc_subsys_shim.o
-fx3_esoc_subsys_shim-y := fx3_esoc_subsys_shim/fx3_esoc_subsys_shim.o
+obj-m += sm8250_esoc_subsys_shim.o
+sm8250_esoc_subsys_shim-y := sm8250_esoc_subsys_shim/sm8250_esoc_subsys_shim.o
 
 obj-m += rmnet.o
 rmnet-y := \
@@ -24,8 +24,8 @@ rmnet-y := \
 	rmnet/rmnet_map_data.o \
 	rmnet/rmnet_map_command.o
 
-obj-m += fx3_rmnet_ctl.o
-fx3_rmnet_ctl-y := fx3_rmnet_ctl/fx3_rmnet_ctl.o
+obj-m += sm8250_rmnet_ctl.o
+sm8250_rmnet_ctl-y := sm8250_rmnet_ctl/sm8250_rmnet_ctl.o
 
 obj-m += mhi_dev_satellite.o
 mhi_dev_satellite-y := mhi_satellite/mhi_satellite_upstream.o

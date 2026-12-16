@@ -8,8 +8,7 @@
 #     NO /proc/uptime or /proc/version reads (SELinux denied).
 #   * Oneshot execution: exits cleanly upon reaching radio_ready or timeout;
 #     zero background polling daemons / zero extra timerfd wakeups.
-#   * Dual-compatible with both legacy vendor.radio.fx3_modem_* and
-#     vendor.radio.sm8250_modem_* triggers, plus structured Stage 5A state
+#   * Uses unified vendor.radio.sm8250_modem_* triggers and structured Stage 5A state
 #     machine property: vendor.radio.sm8250_modem_state
 #       init -> esoc_ready -> pm_ready -> waiting_boot_completed ->
 #       qcril_starting -> mhi_mission -> qcril_ready -> radio_ready
@@ -88,14 +87,12 @@ check_esoc_mhi_loaded() {
     MHI_PCI_MOD="none"
 
     [ -d /sys/module/qcom_esoc ] && ESOC_MOD=1
-    [ -d /sys/module/fx3_esoc_subsys_shim ] && SHIM_MOD=1
+    [ -d /sys/module/sm8250_esoc_subsys_shim ] && SHIM_MOD=1
     SUBSYS_NAME=$(read_line /sys/bus/msm_subsys/devices/subsys0/name)
     if [ -d /sys/module/sm8250_mhi_pci ]; then
         MHI_PCI_MOD="sm8250_mhi_pci"
     elif [ -d /sys/module/mhi_pci_generic ]; then
         MHI_PCI_MOD="mhi_pci_generic"
-    elif [ -d /sys/module/fx3_mhi_pci ]; then
-        MHI_PCI_MOD="fx3_mhi_pci"
     fi
 
     if [ "$ESOC_MOD" = "1" ] && [ "$SHIM_MOD" = "1" ] && \
@@ -167,9 +164,9 @@ scan_amss_channels() {
 }
 
 # 0. Kernel gate: 5.15 external SDX55M only; strict no-op on 4.19.
-if [ ! -d /sys/module/fx3_esoc_subsys_shim ]; then
+if [ ! -d /sys/module/sm8250_esoc_subsys_shim ]; then
     if [ "$PROBE_ONLY" = "1" ]; then
-        echo "probe: fx3_esoc_subsys_shim absent (not 5.15 SDX55M); would exit 0"
+        echo "probe: sm8250_esoc_subsys_shim absent (not 5.15 SDX55M); would exit 0"
     fi
     exit 0
 fi
@@ -196,9 +193,8 @@ fi
 
 # 1. Idempotency / re-entrancy guard (both mdm_helper and boot_completed may trigger)
 CUR_READY=$($GP vendor.radio.sm8250_modem_ready)
-FX3_READY=$($GP vendor.radio.fx3_modem_ready)
 CUR_STATE=$($GP vendor.radio.sm8250_modem_state)
-if [ "$CUR_READY" = "1" ] || [ "$FX3_READY" = "1" ]; then
+if [ "$CUR_READY" = "1" ]; then
     exit 0
 fi
 case "$CUR_STATE" in
@@ -213,16 +209,14 @@ case "$BASEBAND" in
     *)
         set_state non_mdm_ready "baseband=$BASEBAND"
         set_prop vendor.radio.sm8250_modem_stage amss_ready
-        set_prop vendor.radio.fx3_modem_stage amss_ready
         set_prop vendor.radio.sm8250_modem_ready 1
-        set_prop vendor.radio.fx3_modem_ready 1
         exit 0
         ;;
 esac
 
 set_state init "device=$DEVICE model=$MODEL baseband=$BASEBAND"
 
-# 2. Wait for ESOC + MHI PCI controller module (supports both native mhi_pci_generic and KSU fx3_mhi_pci)
+# 2. Wait for ESOC + MHI PCI controller module (supports sm8250_mhi_pci and mhi_pci_generic)
 i=0
 while [ "$i" -lt 30 ]; do
     if check_esoc_mhi_loaded; then
@@ -242,7 +236,6 @@ set_state esoc_ready "mhi=$MHI_PCI_MOD subsys=$SUBSYS_NAME"
 
 # 3. Ensure premature qcrild stays stopped while framework/dependencies settle (legacy + unified triggers)
 set_prop vendor.radio.sm8250_modem_stage waiting_amss
-set_prop vendor.radio.fx3_modem_stage waiting_amss
 
 # 4. Wait for peripheral manager / helper / QRTR / TFTP dependencies
 i=0
@@ -287,9 +280,7 @@ fi
 # 6. Allow QCRIL to start and cast its ESOC_PWR_ON vote via per_proxy
 set_state qcril_starting "settle=${SETTLE_S}s"
 set_prop vendor.radio.sm8250_modem_stage requesting_start
-set_prop vendor.radio.fx3_modem_stage requesting_start
 set_prop vendor.radio.sm8250_modem_start 1
-set_prop vendor.radio.fx3_modem_start 1
 
 # 7. Observe real AMSS multi-channel readiness (replaces any-non-SAHARA + blind sleep 3)
 i=0
@@ -307,7 +298,6 @@ T_MHI=$(elapsed_s)
 if [ "$AMSS_OK" != "1" ]; then
     set_state amss_timeout "rproc3=$RPROC3_STATE subsys0=$SUBSYS0_STATE mhi_cnt=$MHI_CNT ipcr=$HAS_IPCR ip_hw0=$HAS_IP_HW0 ctl=$HAS_RMNET_CTL efs=$HAS_EFS sahara=$HAS_SAHARA"
     set_prop vendor.radio.sm8250_modem_stage amss_timeout
-    set_prop vendor.radio.fx3_modem_stage amss_timeout
     set_prop vendor.radio.sm8250_modem_summary "err=amss_timeout cnt=$MHI_CNT ipcr=$HAS_IPCR t=$T_MHI"
     log_w "AMSS readiness timeout after 90s"
     exit 1
@@ -352,8 +342,6 @@ fi
 T_TOTAL=$(elapsed_s)
 set_prop vendor.radio.sm8250_modem_summary "ok mhi=$MHI_CNT net=$HAS_RMNET_MHI0 lock=0 t=$T_ESOC/$T_PM/$T_BOOT/$T_MHI/$T_TOTAL"
 set_prop vendor.radio.sm8250_modem_stage amss_ready
-set_prop vendor.radio.fx3_modem_stage amss_ready
 set_prop vendor.radio.sm8250_modem_ready 1
-set_prop vendor.radio.fx3_modem_ready 1
 set_state radio_ready "mhi=$MHI_CNT net=$HAS_RMNET_MHI0 total=${T_TOTAL}s"
 exit 0
