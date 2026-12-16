@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-obj-m += q6_dlkm.o
+obj-m += q6_dlkm.o audio_extend_dlkm.o machine_dlkm.o
+audio_extend_dlkm-y := oppo/driver/audio_extend_drv.o
+machine_dlkm-y := asoc/kona.o
+
 q6_dlkm-y := \
 	dsp/msm-audio-event-notify.o \
 	dsp/audio_calibration.o \
