@@ -111,5 +111,42 @@ class S6e3hc3GlobalHbmMigrationTests(unittest.TestCase):
         self.assertEqual(stub.props["oplus,dsi-bl-normal-max-level"], "<0x7ff>")
         self.assertIsNone(root.get("/soc/qcom,mdss_mdp@ae00000/qcom,mdss_dsi_oplus20828_amb655x"))
 
+
+class GpuArcCornerMigrationTests(unittest.TestCase):
+    def test_ignores_legacy_non_rpmh_gpu_opp_table_and_enforces_gate(self) -> None:
+        dts = (
+            '/dts-v1/;\n/ {\n'
+            '\treserved-memory {\n\t\tlinux,cma {\n\t\t\tphandle = <0x05>;\n\t\t};\n\t};\n'
+            '\tsoc {\n'
+            '\t\trsc@18200000 {\n\t\t};\n'
+            '\t\tqcom,gcc@100000 {\n\t\t\tphandle = <0x16>;\n\t\t};\n'
+            '\t\tgpu-opp-table_v2 {\n\t\t\tcompatible = "operating-points-v2";\n\t\t\tphandle = <0x336>;\n'
+            '\t\t\topp-587000000 {\n\t\t\t\topp-hz = <0x00 0x22fce8c0>;\n\t\t\t\topp-microvolt = <0x88>;\n\t\t\t};\n'
+            '\t\t\topp-150000000 {\n\t\t\t\topp-hz = <0x00 0x8f0d180>;\n\t\t\t\topp-microvolt = <0x04>;\n\t\t\t};\n'
+            '\t\t};\n'
+            '\t\tqcom,kgsl-3d0@3d00000 {\n'
+            '\t\t\toperating-points-v2 = <0x336>;\n'
+            '\t\t\tqcom,gpu-pwrlevel-bins {\n'
+            '\t\t\t\tqcom,gpu-pwrlevels-0 {\n'
+            '\t\t\t\t\tqcom,gpu-pwrlevel@0 {\n\t\t\t\t\t\tqcom,gpu-freq = <0x22fce8c0>;\n\t\t\t\t\t\tqcom,bus-freq-ddr8 = <0x0a>;\n\t\t\t\t\t\tqcom,bus-min-ddr8 = <0x08>;\n\t\t\t\t\t\tqcom,bus-max-ddr8 = <0x0a>;\n\t\t\t\t\t};\n'
+            '\t\t\t\t\tqcom,gpu-pwrlevel@1 {\n\t\t\t\t\t\tqcom,gpu-freq = <0x8f0d180>;\n\t\t\t\t\t\tqcom,bus-freq-ddr8 = <0x01>;\n\t\t\t\t\t\tqcom,bus-min-ddr8 = <0x01>;\n\t\t\t\t\t\tqcom,bus-max-ddr8 = <0x02>;\n\t\t\t\t\t};\n'
+            '\t\t\t\t};\n'
+            '\t\t\t};\n'
+            '\t\t};\n'
+            '\t};\n'
+            '};\n'
+        )
+        root = dt_migrate.parse_dts(dts)
+        alloc = dt_migrate.PhandleAllocator(dt_migrate.collect_phandles(root))
+        dt_migrate.migrate_tree(root, alloc, {})
+        lvl0 = root.get("/soc/qcom,kgsl-3d0@3d00000/qcom,gpu-pwrlevel-bins/qcom,gpu-pwrlevels-0/qcom,gpu-pwrlevel@0")
+        lvl1 = root.get("/soc/qcom,kgsl-3d0@3d00000/qcom,gpu-pwrlevel-bins/qcom,gpu-pwrlevels-0/qcom,gpu-pwrlevel@1")
+        self.assertEqual(lvl0.props["qcom,level"], "<0x100>")
+        self.assertEqual(lvl1.props["qcom,level"], "<0x40>")
+        dt_migrate.gate_migrated_dt(root)
+        lvl1.props["qcom,level"] = "<0x04>"
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(root)
+
 if __name__ == "__main__":
     unittest.main()

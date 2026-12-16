@@ -252,9 +252,11 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         pipe_clk.props["compatible"] = '"fixed-clock"'
         pipe_clk.props["#clock-cells"] = "<0x00>"
         pipe_clk.props["clock-frequency"] = "<0x7735940>"
+        pipe_clk.props["clock-output-names"] = '"usb3_phy_wrapper_gcc_usb30_pipe_clk"'
         pipe_clk.props["phandle"] = f"<0x{pipe_ph:x}>"
         clocks_node.children["usb3-phy-wrapper-gcc-usb30-pipe-clk"] = pipe_clk
     else:
+        pipe_clk.props.setdefault("clock-output-names", '"usb3_phy_wrapper_gcc_usb30_pipe_clk"')
         pipe_ph = parse_u32_cells(pipe_clk.props["phandle"])[0]
 
     sleep_clk = root.get("/soc/clocks/sleep-clk")
@@ -878,17 +880,27 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             205000000: 0x40,
             150000000: 0x40,
         }
+        # Active Kona RPMh ARC corners (include/dt-bindings/power/qcom-rpmpd.h).
+        # Find X3 (SM8250-AC) 4.19 gpu-opp-table_v2 stores legacy corner indices
+        # (0x04..0xee) rather than RPMh ARC values; only adopt table entries when
+        # the entire table uses valid active RPMh ARC corners.
         opp_ph = parse_u32_cells(kgsl.props.get("operating-points-v2") or "")
         if opp_ph:
             for _p, node in root.walk():
                 ph = parse_u32_cells(node.props.get("phandle") or "")
                 if ph and ph[0] == opp_ph[0]:
+                    parsed_opps: list[tuple[int, int]] = []
                     for cn in node.children.values():
                         hz = parse_u32_cells(cn.props.get("opp-hz") or "")
                         uv = parse_u32_cells(cn.props.get("opp-microvolt") or "")
                         if hz and uv:
                             freq = ((hz[0] << 32) | hz[1]) if len(hz) == 2 else hz[0]
-                            opp_levels[freq] = uv[0]
+                            parsed_opps.append((freq, uv[0]))
+                    if parsed_opps and all(
+                        uv in VALID_RPMH_GPU_CORNERS for _, uv in parsed_opps
+                    ):
+                        for freq, uv in parsed_opps:
+                            opp_levels[freq] = uv
                     break
 
         bins = kgsl.children.get("qcom,gpu-pwrlevel-bins")
@@ -968,6 +980,12 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
 
     report["allocated_phandles"] = {k: hex(v) for k, v in alloc.allocated.items()}
     return report
+
+
+# Valid active Qualcomm RPMh ARC voltage corners for Kona GPU (qcom-rpmpd.h).
+VALID_RPMH_GPU_CORNERS = frozenset({
+    0x30, 0x40, 0x50, 0x60, 0x80, 0x90, 0xC0, 0xE0, 0x100, 0x140, 0x150, 0x180, 0x1A0,
+})
 
 
 # PMIC5 ADC channels the 5.15 qcom-spmi-adc5 driver knows by name
@@ -1291,6 +1309,11 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
                     if fc and fc[0] > 0:
                         if "qcom,level" not in lv.props:
                             raise SystemExit(f"GATE FAIL: {bname}/{lname} missing qcom,level")
+                        lv_cells = parse_u32_cells(lv.props["qcom,level"] or "")
+                        if not lv_cells or lv_cells[0] not in VALID_RPMH_GPU_CORNERS:
+                            raise SystemExit(
+                                f"GATE FAIL: {bname}/{lname} invalid RPMh qcom,level={lv.props['qcom,level']}"
+                            )
                         if "qcom,bus-freq" not in lv.props:
                             raise SystemExit(f"GATE FAIL: {bname}/{lname} missing qcom,bus-freq")
 
