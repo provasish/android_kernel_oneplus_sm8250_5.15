@@ -265,11 +265,15 @@ int kgsl_devfreq_target(struct device *dev, unsigned long *freq, u32 flags)
 
 	/* If the governor recommends a new frequency, update it here */
 	if (rec_freq != cur_freq) {
-		for (i = 0; i < pwr->num_pwrlevels; i++)
-			if (rec_freq == pwr->pwrlevels[i].gpu_freq) {
-				level = i;
+		int best = 0;
+
+		for (i = 0; i < pwr->num_pwrlevels; i++) {
+			if (pwr->pwrlevels[i].gpu_freq >= rec_freq)
+				best = i;
+			else
 				break;
-			}
+		}
+		level = best;
 		if (level != pwr->active_pwrlevel)
 			kgsl_pwrctrl_pwrlevel_change(device, level);
 	}
