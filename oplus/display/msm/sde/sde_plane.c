@@ -4323,7 +4323,9 @@ static inline void _sde_plane_set_scaler_v2(struct sde_plane *psde,
 		goto end;
 	}
 
-	if (copy_from_user(&scale_v2, usr, sizeof(scale_v2))) {
+	memset(&scale_v2, 0, sizeof(scale_v2));
+	if (copy_from_user(&scale_v2, usr,
+			offsetof(struct sde_drm_scaler_v2, de_lpf_flags))) {
 		SDE_ERROR_PLANE(psde, "failed to copy scale data\n");
 		return;
 	}
@@ -4683,6 +4685,12 @@ sde_plane_duplicate_state(struct drm_plane *plane)
 	/* duplicate value helper */
 	msm_property_duplicate_state(&psde->property_info, old_state, pstate,
 			&pstate->property_state, pstate->property_values);
+
+	/* Re-anchor self-referential CSC pointers copied by memcpy */
+	if (old_state->csc_usr_ptr == &old_state->csc_cfg)
+		pstate->csc_usr_ptr = &pstate->csc_cfg;
+	if (old_state->csc_ptr == &old_state->csc_cfg)
+		pstate->csc_ptr = &pstate->csc_cfg;
 
 	/* clear out any input fence */
 	pstate->input_fence = 0;
