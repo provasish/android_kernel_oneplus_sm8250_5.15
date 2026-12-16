@@ -206,5 +206,37 @@ class KonaDcvsMemlatMigrationTests(unittest.TestCase):
         reparsed = dt_migrate.parse_dts(dt_migrate.serialize_dts(root))
         dt_migrate.gate_migrated_dt(reparsed)
 
+    def test_gcc_clock_remap_respects_clock_cells_stride(self) -> None:
+        dts = (
+            '/dts-v1/;\n/ {\n'
+            '\treserved-memory {\n\t\tlinux,cma {\n\t\t\tphandle = <0x05>;\n\t\t};\n\t};\n'
+            '\tsoc {\n'
+            '\t\trsc@18200000 {\n\t\t};\n'
+            '\t\tqcom,gcc@100000 {\n'
+            '\t\t\t#clock-cells = <0x01>;\n'
+            '\t\t\tphandle = <0x16>;\n'
+            '\t\t};\n'
+            '\t\tqcom,camcc@ad00000 {\n'
+            '\t\t\t#clock-cells = <0x01>;\n'
+            '\t\t\tphandle = <0x6c>;\n'
+            '\t\t};\n'
+            '\t\tqcom,csiphy@ac70000 {\n'
+            '\t\t\tclocks = <0x6c 0x0e 0x6c 0x1e 0x6c 0x16 0x6c 0x15 0x16 0x0b>;\n'
+            '\t\t};\n'
+            '\t};\n'
+            '};\n'
+        )
+        root = dt_migrate.parse_dts(dts)
+        alloc = dt_migrate.PhandleAllocator(dt_migrate.collect_phandles(root))
+        report = dt_migrate.migrate_tree(root, alloc, {11: 10})
+        self.assertEqual(report["gcc_clocks_remapped"], 1)
+        csiphy = root.get("/soc/qcom,csiphy@ac70000")
+        # 0x16 as camcc clock-id must NOT corrupt the next <0x6c 0x15> pair;
+        # only the genuine <0x16 0x0b> GCC entry remaps to <0x16 0x0a>.
+        self.assertEqual(
+            csiphy.props["clocks"],
+            "<0x6c 0xe 0x6c 0x1e 0x6c 0x16 0x6c 0x15 0x16 0xa>",
+        )
+
 if __name__ == "__main__":
     unittest.main()
