@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# External 5.15 build for SM8250 AW8697 / AW8692x haptic driver set.
+ccflags-y += -I$(src)/include
+ccflags-y += -DCONFIG_OPLUS_HAPTIC_OOS
+ccflags-y += -DOPLUS_FEATURE_CHG_BASIC
+ccflags-y += -DCONFIG_HAPTIC_FEEDBACK_MODULE
+
+obj-m += aw8697.o
+obj-m += haptic.o
+haptic-objs := aw8692x.o haptic_hv.o
+obj-m += haptic_feedback.o
