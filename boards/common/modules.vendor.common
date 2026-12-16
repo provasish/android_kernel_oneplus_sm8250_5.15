@@ -14,12 +14,13 @@ oplus_bsp_tp_custom.ko
 oplus_fp_common.ko
 goodix_optical_fp.ko
 
-# Sensors / PMIC PON / UART / BT / NFC
+# Sensors / PMIC PON / UART / BT / NFC / APSS PDC wakeup
 oplus_sensor.ko
 qpnp_power_on.ko
 msm_geni_serial.ko
 btpower.ko
 nxp-nci.ko
+sm8250_pdc_wakeup.ko
 
 # PCIe / CNSS / Wi-Fi (QCA6390) / SDX55M Baseband (ESOC + MHI + QMAP rmnet)
 pci_msm_drv.ko
