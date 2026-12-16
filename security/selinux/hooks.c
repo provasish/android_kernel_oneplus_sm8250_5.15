@@ -546,6 +546,43 @@ fallback:
 	return 0;
 }
 
+/*
+ * Opt-in deferred labeling during initial selinux_complete_init():
+ * when fx3sel.lazy_label=1 is passed, detach pre-policy isec_head entries
+ * so early inodes stay LABEL_INVALID and label lazily on first access.
+ * SELinux enforcement state is never altered.
+ */
+static bool fx3sel_lazy_label __ro_after_init;
+static struct task_struct *fx3sel_ci_task;
+
+static int __init fx3sel_lazy_label_setup(char *str)
+{
+	fx3sel_lazy_label = !strcmp(str, "1");
+	return 1;
+}
+__setup("fx3sel.lazy_label=", fx3sel_lazy_label_setup);
+
+static bool fx3sel_lazy_active(void)
+{
+	return fx3sel_lazy_label && READ_ONCE(fx3sel_ci_task) == current;
+}
+
+static void fx3sel_lazy_detach(struct superblock_security_struct *sbsec)
+{
+	unsigned long n = 0;
+
+	spin_lock(&sbsec->isec_lock);
+	while (!list_empty(&sbsec->isec_head)) {
+		list_del_init(sbsec->isec_head.next);
+		if (!(++n & 1023)) {
+			spin_unlock(&sbsec->isec_lock);
+			cond_resched();
+			spin_lock(&sbsec->isec_lock);
+		}
+	}
+	spin_unlock(&sbsec->isec_lock);
+}
+
 static int sb_finish_set_opts(struct super_block *sb)
 {
 	struct superblock_security_struct *sbsec = selinux_superblock(sb);
@@ -573,6 +610,11 @@ static int sb_finish_set_opts(struct super_block *sb)
 
 	/* Initialize the root inode. */
 	rc = inode_doinit_with_dentry(root_inode, root);
+
+	if (fx3sel_lazy_active()) {
+		fx3sel_lazy_detach(sbsec);
+		return rc;
+	}
 
 	/* Initialize any other inodes associated with the superblock, e.g.
 	   inodes created prior to initial policy load or inodes created
@@ -7502,7 +7544,9 @@ void selinux_complete_init(void)
 
 	/* Set up any superblocks initialized prior to the policy load. */
 	pr_debug("SELinux:  Setting up existing superblocks.\n");
+	WRITE_ONCE(fx3sel_ci_task, current);
 	iterate_supers(delayed_superblock_init, NULL);
+	WRITE_ONCE(fx3sel_ci_task, NULL);
 }
 
 /* SELinux requires early initialization in order to label
