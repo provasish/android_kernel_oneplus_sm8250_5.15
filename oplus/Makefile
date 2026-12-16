@@ -18,6 +18,8 @@ DEFAULT_OPLUS_SUBDIRS += smp2p_sleepstate
 
 DEFAULT_OPLUS_SUBDIRS += sm8250_bt_wakeup_fix
 
+DEFAULT_OPLUS_SUBDIRS += rq_stats
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else
