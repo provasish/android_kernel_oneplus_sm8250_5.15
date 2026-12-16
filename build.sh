@@ -556,9 +556,11 @@ cmd_dt_migrate() {
 	local out_dir="${MIGRATION_DIR:-}"
 	local dtc="${DTC:-}"
 	local fdtoverlay="${FDTOVERLAY:-}"
+	local enable_psci_cpuidle=0
+	local cpuidle_apss_param=""
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--stock-dir|--out-dir|--dtc|--fdtoverlay)
+		--stock-dir|--out-dir|--dtc|--fdtoverlay|--cpuidle-apss-param)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
@@ -568,9 +570,11 @@ cmd_dt_migrate() {
 			--out-dir) out_dir="$2" ;;
 			--dtc) dtc="$2" ;;
 			--fdtoverlay) fdtoverlay="$2" ;;
+			--cpuidle-apss-param) cpuidle_apss_param="$2" ;;
 			esac
 			shift 2
 			;;
+		--enable-psci-cpuidle) enable_psci_cpuidle=1; shift ;;
 		*) echo "error: unknown dt-migrate argument: $1" >&2; return 2 ;;
 		esac
 	done
@@ -587,6 +591,8 @@ cmd_dt_migrate() {
 	)
 	if [[ -n "$dtc" ]]; then migrate_args+=(--dtc "$dtc"); fi
 	if [[ -n "$fdtoverlay" ]]; then migrate_args+=(--fdtoverlay "$fdtoverlay"); fi
+	if [[ "$enable_psci_cpuidle" -eq 1 ]]; then migrate_args+=(--enable-psci-cpuidle); fi
+	if [[ -n "$cpuidle_apss_param" ]]; then migrate_args+=(--cpuidle-apss-param "$cpuidle_apss_param"); fi
 	python3 -B "${migrate_args[@]}"
 }
 
