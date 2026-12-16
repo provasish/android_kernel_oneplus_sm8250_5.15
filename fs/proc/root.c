@@ -285,20 +285,20 @@ static struct file_system_type proc_fs_type = {
 	.fs_flags		= FS_USERNS_MOUNT | FS_DISALLOW_NOTIFY_PERM,
 };
 
-static bool fx3_odm_manifest_dsds __initdata;
+static bool sm8250_odm_manifest_dsds __initdata;
 
-static int __init fx3_odm_manifest_dsds_setup(char *value)
+static int __init sm8250_odm_manifest_dsds_setup(char *value)
 {
-	fx3_odm_manifest_dsds = value[0] == '1' && value[1] == '\0';
+	sm8250_odm_manifest_dsds = value[0] == '1' && value[1] == '\0';
 	return 1;
 }
-__setup("fx3.odm_manifest_dsds=", fx3_odm_manifest_dsds_setup);
+__setup("sm8250.odm_manifest_dsds=", sm8250_odm_manifest_dsds_setup);
 
-static void __init fx3_add_odm_manifest_link(void)
+static void __init sm8250_add_odm_manifest_link(void)
 {
 	struct proc_dir_entry *dir;
 
-	if (!fx3_odm_manifest_dsds)
+	if (!sm8250_odm_manifest_dsds)
 		return;
 
 	dir = proc_mkdir("oplusVersion", NULL);
@@ -321,7 +321,7 @@ void __init proc_root_init(void)
 	proc_self_init();
 	proc_thread_self_init();
 	proc_symlink("mounts", NULL, "self/mounts");
-	fx3_add_odm_manifest_link();
+	sm8250_add_odm_manifest_link();
 
 	proc_net_init();
 	proc_mkdir("fs", NULL);

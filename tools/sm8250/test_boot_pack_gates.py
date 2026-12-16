@@ -116,7 +116,10 @@ class BootPackGatesTests(unittest.TestCase):
         footer = pack_boot.build_bootconfig_footer(text)
         decoded, flen = pack_boot.verify_bootconfig_footer(footer)
         self.assertEqual(flen, len(footer))
-        self.assertIn('kernel.fx3sel.permissive = "0"', decoded)
+        self.assertIn('kernel.sm8250.ufs_no_pm = "1"', decoded)
+        self.assertIn('kernel.sm8250.odm_manifest_dsds = "1"', decoded)
+        self.assertIn('kernel.sm8250.selinux_lazy_label = "1"', decoded)
+        self.assertNotIn("fx3", decoded)
         self.assertNotIn("hb_ms", decoded)
         self.assertEqual(len(footer) % 4, 0)
 
