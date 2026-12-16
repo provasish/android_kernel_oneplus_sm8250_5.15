@@ -1091,7 +1091,7 @@ int cam_sensor_match_id(struct cam_sensor_ctrl_t *s_ctrl)
 	}
 #endif
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-	if (cam_uapi_profile != CAM_UAPI_OPPO_419)
+	if (!cam_uapi_legacy())
 		rc = cam_sensor_match_id_oem(s_ctrl, chipid);
 #endif
 

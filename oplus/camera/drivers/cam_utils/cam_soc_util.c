@@ -11,6 +11,7 @@
 #include <linux/of_gpio.h>
 #include <linux/clk/qcom.h>
 #include "cam_soc_util.h"
+#include "cam_uapi_compat.h"
 #include "cam_debug_util.h"
 #include "cam_cx_ipeak.h"
 #include "cam_mem_mgr.h"
@@ -2565,6 +2566,17 @@ int cam_soc_util_regulator_enable(struct regulator *rgltr,
 		/* A 0..0 uV entry describes an enable-only supply. */
 		if (rgltr_min_volt || rgltr_max_volt) {
 			rc = regulator_set_voltage(rgltr, rgltr_min_volt, rgltr_max_volt);
+			if (rc == -EINVAL && cam_uapi_legacy() &&
+			    rgltr_min_volt == rgltr_max_volt &&
+			    rgltr_max_volt <= UINT_MAX - 8000) {
+				rc = regulator_set_voltage(rgltr, rgltr_min_volt,
+					rgltr_max_volt + 8000);
+				if (!rc)
+					CAM_INFO(CAM_UTIL,
+						"%s snapped legacy single-point voltage %u..%u -> <=%u uV",
+						rgltr_name, rgltr_min_volt,
+						rgltr_max_volt, rgltr_max_volt + 8000);
+			}
 			if (rc) {
 				CAM_ERR(CAM_UTIL, "%s set voltage %u..%u uV failed: %d",
 					rgltr_name, rgltr_min_volt, rgltr_max_volt, rc);
