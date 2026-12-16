@@ -2489,7 +2489,10 @@ static phys_addr_t arm_smmu_iova_to_phys(struct iommu_domain *domain,
 		return 0;
 
 	if (smmu_domain->smmu->features & ARM_SMMU_FEAT_TRANS_OPS &&
-			smmu_domain->stage == ARM_SMMU_DOMAIN_S1) {
+			smmu_domain->stage == ARM_SMMU_DOMAIN_S1 &&
+			!(smmu_domain->delayed_s1_trans_enable &&
+			  of_find_property(smmu_domain->dev->of_node,
+					   "qcom,mdp-only-splash-memory", NULL))) {
 		if (arm_smmu_rpm_get(smmu) < 0)
 			return 0;
 
@@ -2901,6 +2904,36 @@ static int arm_smmu_of_xlate(struct device *dev, struct of_phandle_args *args)
 	return iommu_fwspec_add_ids(dev, &fwid, 1);
 }
 
+static void arm_smmu_get_mdp_splash_region(struct device *dev,
+					  struct list_head *head)
+{
+	struct device_node *node;
+	struct iommu_resv_region *region;
+	struct resource res;
+	int ret;
+
+	if (!of_machine_is_compatible("qcom,kona") ||
+	    !of_device_is_compatible(dev->of_node, "qcom,smmu_sde_unsec") ||
+	    !of_property_read_bool(dev->of_node, "qcom,iommu-earlymap"))
+		return;
+
+	node = of_parse_phandle(dev->of_node, "qcom,mdp-only-splash-memory", 0);
+	if (!node)
+		return;
+
+	ret = of_address_to_resource(node, 0, &res);
+	of_node_put(node);
+	if (ret || res.end < res.start || !IS_ALIGNED(res.start, PAGE_SIZE) ||
+	    !IS_ALIGNED(resource_size(&res), PAGE_SIZE))
+		return;
+
+	region = iommu_alloc_resv_region(res.start, resource_size(&res),
+					 IOMMU_READ | IOMMU_NOEXEC,
+					 IOMMU_RESV_DIRECT);
+	if (region)
+		list_add_tail(&region->list, head);
+}
+
 static void arm_smmu_get_resv_regions(struct device *dev,
 				      struct list_head *head)
 {
@@ -2917,6 +2950,7 @@ static void arm_smmu_get_resv_regions(struct device *dev,
 	iommu_dma_get_resv_regions(dev, head);
 
 	qcom_iommu_generate_resv_regions(dev, head);
+	arm_smmu_get_mdp_splash_region(dev, head);
 }
 
 static int arm_smmu_def_domain_type(struct device *dev)
