@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += arm_smmu.o
+arm_smmu-objs := arm-smmu.o arm-smmu-impl.o arm-smmu-nvidia.o \
+	arm-smmu-qcom.o arm-smmu-qcom-pm.o arm-smmu-debug.o
+
+LINUXINCLUDE := -I$(src) -I$(src)/include $(LINUXINCLUDE)
+ccflags-y += -I$(srctree)/drivers/iommu \
+	-DCONFIG_ARM_SMMU_MODULE=1 \
+	-DCONFIG_ARM_SMMU_QCOM_MODULE=1 \
+	-DCONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT=1 \
+	-DCONFIG_IOMMU_IO_PGTABLE_FAST=1 \
+	-DCONFIG_QTI_IOMMU_SUPPORT_MODULE=1
