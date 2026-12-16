@@ -185,7 +185,7 @@ def main():
             if name in expected_ko_names:
                 fail("duplicate .ko artifact name across selections: {}".format(name))
             expected_ko_names.add(name)
-        command_files = list(subdir.glob(".*.cmd"))
+        command_files = list(subdir.rglob(".*.cmd"))
         command_text = "\n".join(
             path.read_text(encoding="utf-8", errors="replace") for path in command_files
         )
