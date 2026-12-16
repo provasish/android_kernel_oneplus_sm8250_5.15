@@ -169,7 +169,7 @@ static int msm_smmu_check_mdp_splash(struct msm_smmu_client *client)
 		if (iommu_iova_to_phys(client->domain, addr) != addr)
 			return -EIO;
 
-	dev_info(client->dev, "FX3SEL MDP-only splash identity mapping verified %pR\n",
+	dev_info(client->dev, "sm8250_disp: MDP-only splash identity mapping verified %pR\n",
 		 &res);
 	return 0;
 }
@@ -185,7 +185,7 @@ static int msm_enable_smmu_translations(struct msm_mmu *mmu)
 
 	ret = msm_smmu_check_mdp_splash(client);
 	if (ret) {
-		DISP_DEV_ERR(client->dev, "FX3SEL MDP-only splash mapping check failed: %d\n",
+		DISP_DEV_ERR(client->dev, "sm8250_disp: MDP-only splash mapping check failed: %d\n",
 				ret);
 		return ret;
 	}
@@ -193,7 +193,7 @@ static int msm_enable_smmu_translations(struct msm_mmu *mmu)
 	ret = qcom_iommu_enable_s1_translation(client->domain);
 	if (!ret && of_find_property(client->dev->of_node,
 				     "qcom,mdp-only-splash-memory", NULL))
-		dev_info(client->dev, "FX3SEL MDP-only S1 enabled\n");
+		dev_info(client->dev, "sm8250_disp: MDP-only S1 enabled\n");
 	if (ret)
 		DRM_ERROR("enable iommu s1 translations failed:%d\n", ret);
 

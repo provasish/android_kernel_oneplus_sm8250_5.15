@@ -2385,7 +2385,7 @@ static int sde_intf_parse_dt(struct device_node *np,
 			else if (intf->id == INTF_2)
 				intf->te_irq_offset = 0x6e900;
 			if (intf->te_irq_offset)
-				pr_info("FX3SEL E5AO intf_te_fallback intf=%d off=%#x\n",
+				pr_info("sm8250_disp: E5AO intf_te_fallback intf=%d off=%#x\n",
 					intf->id - INTF_0,
 					intf->te_irq_offset);
 		}

@@ -1150,14 +1150,14 @@ bool q6core_is_adsp_ready(void)
 	ocm_core_open();
 	if (q6core_lcl.core_handle_q) {
 		q6core_lcl.bus_bw_resp_received = 0;
-		pr_info("FX3E5D9 core_send opcode=0x%x handle=%d\n",
+		pr_info("q6core: core_send opcode=0x%x handle=%d\n",
 			hdr.opcode, 1);
 		rc = apr_send_pkt(q6core_lcl.core_handle_q, (uint32_t *)&hdr);
-		pr_info("FX3E5D9 core_send_rc rc=%d\n", rc);
+		pr_info("q6core: core_send_rc rc=%d\n", rc);
 		if (rc < 0) {
 			pr_err_ratelimited("%s: Get ADSP state APR packet send event %d\n",
 				__func__, rc);
-			pr_info("FX3E5D9 core_reply rc=%d param=%d ret=%d abort=1\n",
+			pr_info("q6core: core_reply rc=%d param=%d ret=%d abort=1\n",
 				rc, q6core_lcl.param, 0);
 			goto bail;
 		}
@@ -1165,17 +1165,17 @@ bool q6core_is_adsp_ready(void)
 		rc = wait_event_timeout(q6core_lcl.bus_bw_req_wait,
 					(q6core_lcl.bus_bw_resp_received == 1),
 					msecs_to_jiffies(Q6_READY_TIMEOUT_MS));
-		pr_info("FX3E5D9 core_wait_rc rc=%d resp=%d\n", rc,
+		pr_info("q6core: core_wait_rc rc=%d resp=%d\n", rc,
 			q6core_lcl.bus_bw_resp_received);
 		if (rc > 0 && q6core_lcl.bus_bw_resp_received) {
 			/* ensure to read updated param by callback thread */
 			rmb();
 			ret = !!q6core_lcl.param;
 		}
-		pr_info("FX3E5D9 core_reply rc=%d param=%d ret=%d\n", rc,
+		pr_info("q6core: core_reply rc=%d param=%d ret=%d\n", rc,
 			q6core_lcl.param, ret);
 	} else {
-		pr_info("FX3E5D9 core_no_handle\n");
+		pr_info("q6core: core_no_handle\n");
 	}
 bail:
 	pr_debug("%s: leave, rc %d, adsp ready %d\n", __func__, rc, ret);
@@ -2068,12 +2068,12 @@ static int q6core_probe(struct platform_device *pdev)
 	struct device_node *child;
 
 	rc = q6core_is_avs_up(&avs_state);
-	dev_info(&pdev->dev, "FX3E5D9 q6core_probe avs_up rc=%d state=%d\n",
+	dev_info(&pdev->dev, "q6core: q6core_probe avs_up rc=%d state=%d\n",
 		 rc, avs_state);
 	if (rc < 0)
 		goto err;
 	q6core_lcl.avs_state = avs_state;
-	dev_info(&pdev->dev, "FX3E5D9 q6core_nested_populate_enter node=%pOF\n",
+	dev_info(&pdev->dev, "q6core: q6core_nested_populate_enter node=%pOF\n",
 		 pdev->dev.of_node);
 	/*
 	 * v2.7 diagnostic: instantiate the direct children one at a time so a
@@ -2095,26 +2095,26 @@ static int q6core_probe(struct platform_device *pdev)
 		struct platform_device *cdev;
 
 		dev_info(&pdev->dev,
-			 "FX3E5D9 q6core_child_enter name=%pOFn\n", child);
+			 "q6core: q6core_child_enter name=%pOFn\n", child);
 		if (!of_get_property(child, "compatible", NULL) ||
 		    of_node_check_flag(child, OF_POPULATED_BUS)) {
 			dev_info(&pdev->dev,
-				 "FX3E5D9 q6core_child_exit name=%pOFn dev=0 rc=0\n",
+				 "q6core: q6core_child_exit name=%pOFn dev=0 rc=0\n",
 				 child);
 			continue;
 		}
 		dev_info(&pdev->dev,
-			 "FX3E5D8 of_create_enter name=%pOFn\n", child);
+			 "q6core: of_create_enter name=%pOFn\n", child);
 		cdev = of_platform_device_create(child, NULL, &pdev->dev);
 		dev_info(&pdev->dev,
-			 "FX3E5D8 of_create_exit name=%pOFn dev=%d\n",
+			 "q6core: of_create_exit name=%pOFn dev=%d\n",
 			 child, cdev ? 1 : 0);
 		dev_info(&pdev->dev,
-			 "FX3E5D9 q6core_child_exit name=%pOFn dev=%d rc=0\n",
+			 "q6core: q6core_child_exit name=%pOFn dev=%d rc=0\n",
 			 child, cdev ? 1 : 0);
 	}
 	of_node_set_flag(pdev->dev.of_node, OF_POPULATED_BUS);
-	dev_info(&pdev->dev, "FX3E5D9 q6core_nested_populate_return rc=%d\n",
+	dev_info(&pdev->dev, "q6core: q6core_nested_populate_return rc=%d\n",
 		 rc);
 	if (rc) {
 		dev_err(&pdev->dev, "%s: failed to add child nodes, rc=%d\n",

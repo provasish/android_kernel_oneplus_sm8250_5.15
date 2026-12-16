@@ -59,7 +59,7 @@ struct tp_dev_name tp_dev_names[] = {
 
 #define GET_TP_DEV_NAME(tp_type) ((tp_dev_names[tp_type].type == (tp_type))?tp_dev_names[tp_type].name:"UNMATCH")
 
-static void fx3_populate_dsi_display_primary(void)
+static void sm8250_populate_dsi_display_primary(void)
 {
 	struct device_node *chosen;
 	const char *bootargs = NULL;
@@ -85,7 +85,7 @@ static void fx3_populate_dsi_display_primary(void)
 				if (len > 0) {
 					memcpy(tp_dsi_display_primary, p, len);
 					tp_dsi_display_primary[len] = '\0';
-					pr_info("[TP] fx3 parsed msm_drm.dsi_display0=%s\n",
+					pr_info("[TP] sm8250 parsed msm_drm.dsi_display0=%s\n",
 						tp_dsi_display_primary);
 				}
 			}
@@ -99,7 +99,7 @@ static void fx3_populate_dsi_display_primary(void)
 			strlcpy(tp_dsi_display_primary,
 				"mdss_dsi_oplus20061_samsung_1440_3216",
 				MAX_CMDLINE_PARAM_LEN);
-			pr_info("[TP] fx3 fallback dsi_display0=%s (prj=%d)\n",
+			pr_info("[TP] findx3 fallback dsi_display0=%s (prj=%d)\n",
 				tp_dsi_display_primary, prj_id);
 		} else if (prj_id == 19805) {
 			strlcpy(tp_dsi_display_primary,
@@ -115,7 +115,7 @@ bool tp_judge_ic_match(char *tp_ic_name)
 {
 	int prj_id = get_project();
 
-	fx3_populate_dsi_display_primary();
+	sm8250_populate_dsi_display_primary();
 	pr_err("[TP] tp_ic_name = %s prj_id = %d\n", tp_ic_name, prj_id);
 	pr_err("[TP] tp_dsi_display_primary = %s \n", tp_dsi_display_primary);
 	pr_err("[TP] tp_dsi_display_secondary = %s \n", tp_dsi_display_secondary);
@@ -130,7 +130,7 @@ bool tp_judge_ic_match(char *tp_ic_name)
 	     strstr(tp_dsi_display_primary, "oplus20061") ||
 	     strstr(tp_dsi_display_primary, "oplus20828") ||
 	     strstr(tp_dsi_display_primary, "amb655x"))) {
-		pr_err("[TP] tp_judge_ic_match fx3 s3908 match ok (prj=%d)\n", prj_id);
+		pr_err("[TP] tp_judge_ic_match sm8250 s3908 match ok (prj=%d)\n", prj_id);
 		return true;
 	}
 
@@ -151,7 +151,7 @@ int tp_judge_ic_match_commandline(struct panel_info *panel_data)
 	int i = 0;
 	struct touch_custom_data *p_touch_custom_data = NULL;
 
-	fx3_populate_dsi_display_primary();
+	sm8250_populate_dsi_display_primary();
 	prj_id = get_project();
 	if (prj_id == 0 &&
 	    (strstr(tp_dsi_display_primary, "oplus20828") ||

@@ -413,7 +413,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             # R13: 5.15 qcom_apr.ko enumerates APR service devices exclusively
             # from apr-service@* child nodes under qcom,apr_tal_rpmsg. Without
             # them, q6_dlkm fails with "ocm_core_open: Unable to register CORE"
-            # (FX3E5D9 core_no_handle), no ALSA card registers, and Android's
+            # (q6core core_no_handle), no ALSA card registers, and Android's
             # SoundTriggerMiddlewareService loops on getProperties_2_3 (-19).
             apr.props["#address-cells"] = "<0x01>"
             apr.props["#size-cells"] = "<0x00>"

@@ -20,7 +20,7 @@
 
 #include "msm_drv.h"
 #include "sde_encoder.h"
-#include "fx3_disp_diag.h"
+#include "sde_disp_diag.h"
 
 #ifdef OPLUS_FEATURE_DISPLAY_ADFR
 #include "../oplus/oplus_adfr.h"
@@ -177,9 +177,9 @@ static void dsi_convert_to_msm_mode(const struct dsi_display_mode *dsi_mode,
 		msm_mode->private_flags |= MSM_MODE_FLAG_SEAMLESS_DYN_CLK;
 }
 
-#define FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH BIT(10)
-#define FX3_DSI_MODE_FLAG_SEAMLESS_CHECKED BIT(11)
-#define FX3_DSI_MODE_FLAG_SEAMLESS_SENT BIT(12)
+#define OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH BIT(10)
+#define OPLUS_DSI_MODE_FLAG_SEAMLESS_CHECKED BIT(11)
+#define OPLUS_DSI_MODE_FLAG_SEAMLESS_SENT BIT(12)
 
 static int dsi_bridge_attach(struct drm_bridge *bridge,
 			enum drm_bridge_attach_flags flags)
@@ -253,18 +253,18 @@ static void dsi_bridge_pre_enable(struct drm_bridge *bridge)
 	SDE_ATRACE_BEGIN("dsi_display_prepare");
 	rc = dsi_display_prepare(c_bridge->display);
 	if (rc == -EUCLEAN &&
-	    (c_bridge->display->panel->cur_mode->dsi_mode_flags & FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH)) {
+	    (c_bridge->display->panel->cur_mode->dsi_mode_flags & OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH)) {
 		u32 recovery_mask = DSI_MODE_FLAG_DMS | DSI_MODE_FLAG_DMS_FPS |
 			DSI_MODE_FLAG_SEAMLESS | DSI_MODE_FLAG_DFPS |
 			DSI_MODE_FLAG_VBLANK_PRE_MODESET |
-			FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH |
-			FX3_DSI_MODE_FLAG_SEAMLESS_CHECKED |
-			FX3_DSI_MODE_FLAG_SEAMLESS_SENT;
+			OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH |
+			OPLUS_DSI_MODE_FLAG_SEAMLESS_CHECKED |
+			OPLUS_DSI_MODE_FLAG_SEAMLESS_SENT;
 		struct dsi_display *display = c_bridge->display;
 		u32 mdp_clk_mask = 0;
 		int recovery_rc;
 
-		DSI_INFO("FX3 S6E3HC3 seamless switch fallback: full disable/enable\n");
+		DSI_INFO("SM8250 S6E3HC3 seamless switch fallback: full disable/enable\n");
 		c_bridge->dsi_mode.dsi_mode_flags &= ~recovery_mask;
 		display->panel->cur_mode->dsi_mode_flags &= ~recovery_mask;
 
@@ -278,31 +278,31 @@ static void dsi_bridge_pre_enable(struct drm_bridge *bridge)
 		 */
 		recovery_rc = dsi_display_pre_disable(display);
 		if (recovery_rc)
-			DSI_ERR("FX3 S6E3HC3 fallback pre_disable failed rc=%d\n", recovery_rc);
+			DSI_ERR("SM8250 S6E3HC3 fallback pre_disable failed rc=%d\n", recovery_rc);
 		recovery_rc = dsi_display_disable(display);
 		if (recovery_rc)
-			DSI_ERR("FX3 S6E3HC3 fallback disable failed rc=%d\n", recovery_rc);
+			DSI_ERR("SM8250 S6E3HC3 fallback disable failed rc=%d\n", recovery_rc);
 		mdp_clk_mask = dsi_clk_get_active_mask(display->mdp_clk_handle);
 		if (mdp_clk_mask) {
 			recovery_rc = dsi_display_clk_ctrl(display->mdp_clk_handle,
 					mdp_clk_mask, DSI_CLK_OFF);
 			if (recovery_rc)
-				DSI_ERR("FX3 S6E3HC3 fallback mdp clk off failed rc=%d\n",
+				DSI_ERR("SM8250 S6E3HC3 fallback mdp clk off failed rc=%d\n",
 					recovery_rc);
 		}
 		recovery_rc = dsi_display_unprepare(display);
 		if (recovery_rc)
-			DSI_ERR("FX3 S6E3HC3 fallback unprepare failed rc=%d\n", recovery_rc);
+			DSI_ERR("SM8250 S6E3HC3 fallback unprepare failed rc=%d\n", recovery_rc);
 		rc = dsi_display_prepare(display);
 		if (!rc && mdp_clk_mask) {
 			recovery_rc = dsi_display_clk_ctrl(display->mdp_clk_handle,
 					mdp_clk_mask, DSI_CLK_ON);
 			if (recovery_rc)
-				DSI_ERR("FX3 S6E3HC3 fallback mdp clk on failed rc=%d\n",
+				DSI_ERR("SM8250 S6E3HC3 fallback mdp clk on failed rc=%d\n",
 					recovery_rc);
 		}
 		if (!rc)
-			DSI_INFO("FX3 S6E3HC3 fallback full prepare succeeded\n");
+			DSI_INFO("SM8250 S6E3HC3 fallback full prepare succeeded\n");
 	}
 	if (rc) {
 		DSI_ERR("[%d] DSI display prepare failed, rc=%d\n",
@@ -320,13 +320,13 @@ static void dsi_bridge_pre_enable(struct drm_bridge *bridge)
 		(void)dsi_display_unprepare(c_bridge->display);
 	}
 	SDE_ATRACE_END("dsi_display_enable");
-	fx3_disp_log("br_pre_en flags=0x%x act=%d en_rc=%d",
+	sde_disp_log("br_pre_en flags=0x%x act=%d en_rc=%d",
 		     c_bridge->dsi_mode.dsi_mode_flags,
 		     bridge->encoder->crtc->state->active_changed ? 1 : 0, rc);
 
-	if (c_bridge->display->fx3_cold_takeover && !c_bridge->display->fx3_cold_ready) {
-		c_bridge->display->fx3_cold_ready = !rc;
-		DSI_INFO("FX3SEL E5AO cold_dsi_enable rc=%d\n", rc);
+	if (c_bridge->display->cold_takeover && !c_bridge->display->cold_takeover_ready) {
+		c_bridge->display->cold_takeover_ready = !rc;
+		DSI_INFO("sm8250_disp: E5AO cold_dsi_enable rc=%d\n", rc);
 	}
 
 	rc = dsi_display_splash_res_cleanup(c_bridge->display);
@@ -354,7 +354,7 @@ static void dsi_bridge_enable(struct drm_bridge *bridge)
 	}
 	display = c_bridge->display;
 
-	if (display && display->fx3_cold_takeover && !display->fx3_cold_ready)
+	if (display && display->cold_takeover && !display->cold_takeover_ready)
 		return;
 
 	rc = dsi_display_post_enable(display);
@@ -364,8 +364,8 @@ static void dsi_bridge_enable(struct drm_bridge *bridge)
 
 	if (display) {
 		display->enabled = true;
-		atomic_inc(&fx3_disp_enables);
-		fx3_disp_log("br_en poms=%d", display->poms_pending ? 1 : 0);
+		atomic_inc(&sde_disp_enables);
+		sde_disp_log("br_en poms=%d", display->poms_pending ? 1 : 0);
 	}
 
 	if (display && display->drm_conn) {
@@ -399,8 +399,8 @@ static void dsi_bridge_disable(struct drm_bridge *bridge)
 
 	if (display) {
 		display->enabled = false;
-		atomic_inc(&fx3_disp_disables);
-		fx3_disp_log("br_dis poms=%d", display->poms_pending ? 1 : 0);
+		atomic_inc(&sde_disp_disables);
+		sde_disp_log("br_dis poms=%d", display->poms_pending ? 1 : 0);
 	}
 
 	if (display && display->drm_conn) {
@@ -455,7 +455,7 @@ static void dsi_bridge_post_disable(struct drm_bridge *bridge)
 		sde_connector_helper_bridge_post_disable(display->drm_conn);
 
 	rc = dsi_display_unprepare(c_bridge->display);
-	fx3_disp_log("br_post_dis unprep_rc=%d", rc);
+	sde_disp_log("br_post_dis unprep_rc=%d", rc);
 	if (rc) {
 		DSI_ERR("[%d] DSI display unprepare failed, rc=%d\n",
 		       c_bridge->id, rc);

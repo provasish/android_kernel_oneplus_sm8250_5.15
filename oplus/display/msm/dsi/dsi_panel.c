@@ -14,7 +14,7 @@
 #include "dsi_panel.h"
 #include "dsi_ctrl_hw.h"
 #include "dsi_parser.h"
-#include "fx3_disp_diag.h"
+#include "sde_disp_diag.h"
 #include "sde_dbg.h"
 #include "sde_dsc_helper.h"
 #include "sde_vdc_helper.h"
@@ -361,7 +361,7 @@ static int dsi_panel_reset(struct dsi_panel *panel)
 	}
 
 	if (r_config->count)
-		pr_info_once("FX3SEL E5AO panel_reset steps=%u\n", r_config->count);
+		pr_info_once("sm8250_disp: E5AO panel_reset steps=%u\n", r_config->count);
 
 skip_reset_gpio:
 	if (gpio_is_valid(panel->bl_config.en_gpio)) {
@@ -818,9 +818,9 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 		if (iris_is_chip_supported() && !iris_is_pt_mode(panel))
 			rc = iris_update_backlight_value(bl_lvl);
 #endif
-		atomic_set(&fx3_disp_last_bl_req, (int)req_lvl);
-		atomic_set(&fx3_disp_last_bl_wire, (int)(bl_lvl & 0xffff));
-		fx3_disp_log("bl_dcs req=%u inv=%d wire=%02x,%02x lp=%d rc=%d",
+		atomic_set(&sde_disp_last_bl_req, (int)req_lvl);
+		atomic_set(&sde_disp_last_bl_wire, (int)(bl_lvl & 0xffff));
+		sde_disp_log("bl_dcs req=%u inv=%d wire=%02x,%02x lp=%d rc=%d",
 			     req_lvl, panel->bl_config.bl_inverted_dbv ? 1 : 0,
 			     bl_lvl & 0xff, (bl_lvl >> 8) & 0xff,
 			     panel->bl_config.lp_mode ? 1 : 0, rc);
@@ -3379,8 +3379,8 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 			 panel->name ? panel->name : "panel",
 			 panel->bl_config.bl_max_level);
 	}
-	atomic_set(&fx3_disp_bl_inv, panel->bl_config.bl_inverted_dbv ? 1 : 0);
-	fx3_disp_log("bl_cfg type=%d max=%u br_max=%u inv=%d upd=%d",
+	atomic_set(&sde_disp_bl_inv, panel->bl_config.bl_inverted_dbv ? 1 : 0);
+	sde_disp_log("bl_cfg type=%d max=%u br_max=%u inv=%d upd=%d",
 		     panel->bl_config.type, panel->bl_config.bl_max_level,
 		     panel->bl_config.brightness_max_level,
 		     panel->bl_config.bl_inverted_dbv ? 1 : 0,
@@ -5317,7 +5317,7 @@ int dsi_panel_update_pps(struct dsi_panel *panel)
 	if (priv_info->dsc_enabled) {
 		const struct drm_dsc_config *dsc = &priv_info->dsc.config;
 
-		pr_info_once("FX3SEL E5AO pps_first rc=%d pic=%ux%u slice=%ux%u bpc=%u bpp_x16=%u chunk=%u slices_per_packet=%u\n",
+		pr_info_once("sm8250_disp: E5AO pps_first rc=%d pic=%ux%u slice=%ux%u bpc=%u bpp_x16=%u chunk=%u slices_per_packet=%u\n",
 			     rc, dsc->pic_width, dsc->pic_height, dsc->slice_width,
 			     dsc->slice_height, dsc->bits_per_component,
 			     dsc->bits_per_pixel, dsc->slice_chunk_size,

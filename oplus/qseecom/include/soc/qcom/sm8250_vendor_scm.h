@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Interface of the initramfs vendor SCM module (qcom-scm.ko, name qcom_scm)
- * as seen by the FX3 r47 QSEECOM module.  Layouts are copied from the
+ * as seen by the SM8250 QSEECOM module.  Layouts are copied from the
  * msm-kernel headers that module was built with:
  *   include/soc/qcom/qseecom_scm.h   (struct qseecom_scm_desc)
  *   include/linux/qtee_shmbridge.h   (struct qtee_shm, bridge API)
  *   include/soc/qcom/secure_buffer.h (VMID_HLOS, PERM_*)
  * MODVERSIONS CRCs for these imports come from that module's Module.symvers.
  */
-#ifndef __FX3_VENDOR_SCM_H__
-#define __FX3_VENDOR_SCM_H__
+#ifndef __SM8250_VENDOR_SCM_H__
+#define __SM8250_VENDOR_SCM_H__
 
 #include <linux/types.h>
 

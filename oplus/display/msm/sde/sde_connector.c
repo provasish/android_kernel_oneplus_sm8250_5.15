@@ -7,7 +7,7 @@
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
 #include "msm_drv.h"
 #include "sde_dbg.h"
-#include "fx3_disp_diag.h"
+#include "sde_disp_diag.h"
 
 #include "sde_kms.h"
 #include "sde_connector.h"
@@ -223,14 +223,14 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	if (!c_conn->allow_bl_update) {
 		c_conn->unset_bl_level = bl_lvl;
-		atomic_set(&fx3_disp_allow_bl, 0);
-		atomic_set(&fx3_disp_unset_bl, bl_lvl);
-		fx3_disp_log("bl_upd allow=0 pwr=%d st=0x%x req=%d lvl=%d",
+		atomic_set(&sde_disp_allow_bl, 0);
+		atomic_set(&sde_disp_unset_bl, bl_lvl);
+		sde_disp_log("bl_upd allow=0 pwr=%d st=0x%x req=%d lvl=%d",
 			     bd->props.power, bd->props.state,
 			     bd->props.brightness, bl_lvl);
 		return 0;
 	}
-	atomic_set(&fx3_disp_allow_bl, 1);
+	atomic_set(&sde_disp_allow_bl, 1);
 
 	sde_vm_lock(sde_kms);
 
@@ -253,8 +253,8 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 		if (!rc)
 			sde_dimming_bl_notify(c_conn, &display->panel->bl_config);
 		c_conn->unset_bl_level = 0;
-		atomic_set(&fx3_disp_unset_bl, 0);
-		fx3_disp_log("bl_upd allow=1 pwr=%d st=0x%x req=%d lvl=%d rc=%d",
+		atomic_set(&sde_disp_unset_bl, 0);
+		sde_disp_log("bl_upd allow=1 pwr=%d st=0x%x req=%d lvl=%d rc=%d",
 			     bd->props.power, bd->props.state,
 			     bd->props.brightness, bl_lvl, rc);
 	}
@@ -1355,8 +1355,8 @@ void sde_connector_helper_bridge_disable(struct drm_connector *connector)
 	}
 
 	c_conn->allow_bl_update = false;
-	atomic_set(&fx3_disp_allow_bl, 0);
-	fx3_disp_log("conn_dis allow_bl=0 poms=%d", poms_pending ? 1 : 0);
+	atomic_set(&sde_disp_allow_bl, 0);
+	sde_disp_log("conn_dis allow_bl=0 poms=%d", poms_pending ? 1 : 0);
 }
 
 void sde_connector_helper_bridge_post_disable(struct drm_connector *connector)
@@ -1393,8 +1393,8 @@ void sde_connector_helper_bridge_enable(struct drm_connector *connector)
 		sde_encoder_wait_for_event(c_conn->encoder,
 				MSM_ENC_TX_COMPLETE);
 	c_conn->allow_bl_update = true;
-	atomic_set(&fx3_disp_allow_bl, 1);
-	fx3_disp_log("conn_en allow_bl=1 br=%d poms=%d",
+	atomic_set(&sde_disp_allow_bl, 1);
+	sde_disp_log("conn_en allow_bl=1 br=%d poms=%d",
 		     c_conn->bl_device ? c_conn->bl_device->props.brightness : -1,
 		     display->poms_pending ? 1 : 0);
 
@@ -3205,7 +3205,7 @@ static void sde_connector_check_status_work(struct work_struct *work)
 	}
 
 	rc = conn->ops.check_status(&conn->base, conn->display, false);
-	pr_info_once("FX3SEL E5AO delayed_status conn=%u rc=%d\n",
+	pr_info_once("sm8250_disp: E5AO delayed_status conn=%u rc=%d\n",
 		     conn->base.base.id, rc);
 	mutex_unlock(&conn->lock);
 

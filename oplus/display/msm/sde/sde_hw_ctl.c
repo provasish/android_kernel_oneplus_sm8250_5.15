@@ -1169,7 +1169,7 @@ int sde_hw_ctl_check_boot_cmd(struct sde_hw_ctl *ctl, u32 route)
 	start = ctl->ops.get_start_state(ctl);
 	wb = SDE_REG_READ(c, CTL_WB_ACTIVE);
 	cwb = SDE_REG_READ(c, CTL_CWB_ACTIVE);
-	pr_info("FX3SEL E5AO boot_ctl id=%d top=%#x route=%#x start=%#x wb=%#x cwb=%#x\n",
+	pr_info("sm8250_disp: E5AO boot_ctl id=%d top=%#x route=%#x start=%#x wb=%#x cwb=%#x\n",
 		ctl->idx, top, intf, start, wb, cwb);
 	if (intf != route || !(top & BIT(17)) || wb || cwb)
 		return -EINVAL;
@@ -1208,7 +1208,7 @@ int sde_hw_ctl_quiesce_boot_cmd(struct sde_hw_ctl *ctl, u32 route)
 	    SDE_REG_READ(c, CTL_FETCH_PIPE_ACTIVE))
 		return -EIO;
 
-	pr_info("FX3SEL E5AO boot_ctl_stopped id=%d\n", ctl->idx);
+	pr_info("sm8250_disp: E5AO boot_ctl_stopped id=%d\n", ctl->idx);
 	return 0;
 }
 

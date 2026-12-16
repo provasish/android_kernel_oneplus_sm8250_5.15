@@ -22,7 +22,7 @@
 #include "dsi_panel.h"
 
 #include "sde_dbg.h"
-#include "fx3_disp_diag.h"
+#include "sde_disp_diag.h"
 
 #ifdef OPLUS_FEATURE_DISPLAY
 #include "../oplus/oplus_display_interface.h"
@@ -1128,7 +1128,7 @@ static int dsi_ctrl_update_link_freqs(struct dsi_ctrl *dsi_ctrl,
 	SDE_EVT32(dsi_ctrl->cell_index, bit_rate, byte_clk_rate, pclk_rate);
 
 	if (dsi_ctrl->cell_index == 0 && config->panel_mode == DSI_OP_CMD_MODE)
-		pr_info_once("FX3SEL E5AO link_request h=%u v=%u fps=%u phy=%u lanes=%u wire_bpp=%u per_lane=%llu byte=%llu byte_intf=%llu pix=%llu override=%llu transfer=%llu\n",
+		pr_info_once("sm8250_disp: E5AO link_request h=%u v=%u fps=%u phy=%u lanes=%u wire_bpp=%u per_lane=%llu byte=%llu byte_intf=%llu pix=%llu override=%llu transfer=%llu\n",
 			     timing->h_active, timing->v_active, timing->refresh_rate,
 			     host_cfg->phy_type, num_of_lanes, bpp,
 			     bit_rate_per_lane, byte_clk_rate, byte_intf_clk_rate,
@@ -3608,11 +3608,11 @@ int dsi_ctrl_cmd_transfer(struct dsi_ctrl *dsi_ctrl, struct dsi_cmd_desc *cmd)
 		if (op == 0x0a && rd) {
 			u8 rx0 = (rc > 0 && cmd->msg.rx_buf) ?
 				((const u8 *)cmd->msg.rx_buf)[0] : 0;
-			int prev = atomic_xchg(&fx3_disp_last_esd_0a, rx0);
-			int cnt = atomic_inc_return(&fx3_disp_esd_cnt);
+			int prev = atomic_xchg(&sde_disp_last_esd_0a, rx0);
+			int cnt = atomic_inc_return(&sde_disp_esd_cnt);
 
 			if (cnt <= 6 || prev != rx0 || rc <= 0)
-				fx3_disp_log("dcs_rx 0a=%02x cnt=%d rc=%d",
+				sde_disp_log("dcs_rx 0a=%02x cnt=%d rc=%d",
 					     rx0, cnt, rc);
 		} else if (!rd && (op == 0x10 || op == 0x11 || op == 0x28 ||
 				   op == 0x29 || op == 0x51 || op == 0x53 ||
@@ -3620,7 +3620,7 @@ int dsi_ctrl_cmd_transfer(struct dsi_ctrl *dsi_ctrl, struct dsi_cmd_desc *cmd)
 			u8 p1 = cmd->msg.tx_len > 1 ? tx[1] : 0;
 			u8 p2 = cmd->msg.tx_len > 2 ? tx[2] : 0;
 
-			fx3_disp_log("dcs_tx op=%02x ty=%02x lp=%d len=%zu p=%02x,%02x rc=%d",
+			sde_disp_log("dcs_tx op=%02x ty=%02x lp=%d len=%zu p=%02x,%02x rc=%d",
 				     op, cmd->msg.type,
 				     !!(cmd->msg.flags & MIPI_DSI_MSG_USE_LPM),
 				     cmd->msg.tx_len, p1, p2, rc);

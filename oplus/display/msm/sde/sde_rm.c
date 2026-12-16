@@ -2309,12 +2309,12 @@ int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 		}
 
 		if (splash_data->num_splash_displays == 1) {
-			pr_info("FX3SEL E5T ctl_read_before ctl=%d\n", ctl->idx);
+			pr_info("sm8250_disp: E5T ctl_read_before ctl=%d\n", ctl->idx);
 			msleep(80);
 		}
 		intf_sel = ctl->ops.get_ctl_intf(ctl);
 		if (splash_data->num_splash_displays == 1)
-			pr_info("FX3SEL E5T ctl_read_after ctl=%d intf=%#x\n",
+			pr_info("sm8250_disp: E5T ctl_read_after ctl=%d intf=%#x\n",
 					ctl->idx, intf_sel);
 		if (intf_sel && (!primary_intf || intf_sel == primary_intf)) {
 			splash_display =
@@ -2330,7 +2330,7 @@ int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 			splash_display->ctl_ids[splash_display->ctl_cnt++] =
 				iter_c.blk->id;
 			if (splash_data->num_splash_displays == 1)
-				pr_info("FX3SEL E5T splash_route ctl=%d lm=%u dsc=%u\n",
+				pr_info("sm8250_disp: E5T splash_route ctl=%d lm=%u dsc=%u\n",
 						ctl->idx, splash_display->lm_cnt,
 						splash_display->dsc_cnt);
 			splash_disp_count++;

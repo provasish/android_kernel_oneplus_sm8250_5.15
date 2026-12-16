@@ -678,7 +678,7 @@ void dsi_ctrl_hw_cmn_setup_cmd_stream(struct dsi_ctrl_hw *ctrl,
 	}
 
 	if (ctrl->index == 0)
-		pr_info_once("FX3SEL E5AO stream_first h=%u v=%u roi=%u,%u %ux%u dsc=%u wide=%u slice_bytes=%u pkt=%u ctrl=%#x total=%#x comp=%#x/%#x\n",
+		pr_info_once("sm8250_disp: E5AO stream_first h=%u v=%u roi=%u,%u %ux%u dsc=%u wide=%u slice_bytes=%u pkt=%u ctrl=%#x total=%#x comp=%#x/%#x\n",
 			     mode->h_active, mode->v_active, roi ? roi->x : 0,
 			     roi ? roi->y : 0, roi ? roi->w : mode->h_active,
 			     roi ? roi->h : mode->v_active,
@@ -1364,7 +1364,7 @@ u64 dsi_ctrl_hw_cmn_get_error_status(struct dsi_ctrl_hw *ctrl)
 	    DSI_CMD_DMA_FIFO_UNDERFLOW | DSI_DLN0_HS_FIFO_UNDERFLOW |
 	    DSI_DLN1_HS_FIFO_UNDERFLOW | DSI_DLN2_HS_FIFO_UNDERFLOW |
 	    DSI_DLN3_HS_FIFO_UNDERFLOW)))
-		pr_info_once("FX3SEL E5AO fifo_first errors=%#llx fifo=%#x phy=%#x ack=%#x timeout=%#x clk=%#x dsi=%#x\n",
+		pr_info_once("sm8250_disp: E5AO fifo_first errors=%#llx fifo=%#x phy=%#x ack=%#x timeout=%#x clk=%#x dsi=%#x\n",
 			     errors, fifo_status, dln0_phy_err, ack_error,
 			     timeout_errors, clk_error, dsi_status);
 
