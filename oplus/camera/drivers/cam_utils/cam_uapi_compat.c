@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/module.h>
+#include <linux/of.h>
+#include "cam_uapi_compat.h"
+
+enum cam_uapi_profile cam_uapi_profile;
+static char *compat_profile = "auto";
+module_param(compat_profile, charp, 0444);
+MODULE_PARM_DESC(compat_profile, "auto, fx3_419, op_sm8250_419, or native_515");
+
+int cam_uapi_init(void)
+{
+	struct device_node *root;
+	const char *model;
+	u32 project = 0;
+
+	cam_uapi_check_layout();
+	if (!strcmp(compat_profile, "native_515"))
+		return 0;
+	if (!strcmp(compat_profile, "fx3_419")) {
+		cam_uapi_profile = CAM_UAPI_FX3_419;
+		return 0;
+	}
+	if (!strcmp(compat_profile, "op_sm8250_419")) {
+		cam_uapi_profile = CAM_UAPI_OP_SM8250_419;
+		return 0;
+	}
+	if (strcmp(compat_profile, "auto"))
+		return -EINVAL;
+
+	root = of_find_node_by_path("/");
+	if (!root)
+		return 0;
+	of_property_read_u32(root, "oplus,project-id", &project);
+	if (project == 20061 || of_machine_is_compatible("oppo,pedm00") ||
+	    (!of_property_read_string(root, "model", &model) &&
+	     (strstr(model, "PEDM00") || strstr(model, "Find X3"))))
+		cam_uapi_profile = CAM_UAPI_FX3_419;
+	else if (project == 19805 || project == 20828 ||
+		 project == 19821 || project == 19811 ||
+		 of_machine_is_compatible("oneplus,kebab") ||
+		 of_machine_is_compatible("oneplus,lemonades") ||
+		 of_machine_is_compatible("oneplus,instantnoodle") ||
+		 of_machine_is_compatible("oneplus,instantnoodlep"))
+		cam_uapi_profile = CAM_UAPI_OP_SM8250_419;
+	of_node_put(root);
+	pr_info("camera: selected UAPI profile %u\n", cam_uapi_profile);
+	return 0;
+}
