@@ -97,6 +97,7 @@ static void q6_apr_dispatch(struct device *adev_dev,
 	struct q6_apr_handle *h, *snapshot[APR_MAX_PORTS];
 	struct apr_client_data data = { 0 };
 	int port_key = -1, n = 0, i;
+	bool has_port_match = false;
 
 	if (!reset) {
 		port_key = q6_apr_port_key(dest_port);
@@ -113,11 +114,35 @@ static void q6_apr_dispatch(struct device *adev_dev,
 	}
 
 	mutex_lock(&q6_apr_lock);
+	if (!reset && port_key >= 0) {
+		/*
+		 * Match stock 4.19 ipc/apr.c dispatch precedence: when an exact
+		 * destination-port stream handle is registered on this service
+		 * device, deliver only to matching port-specific handle(s) and
+		 * skip the common 0x0FFFFFFFF service callback (eliminating
+		 * duplicate q6asm_srvc_callback session-0 warnings).
+		 * Port-0 MAP/control replies and SSR reset broadcasts stay intact.
+		 */
+		list_for_each_entry(h, &q6_apr_handles, node) {
+			if (h->adev_dev != adev_dev || h->need_reset)
+				continue;
+			if (h->port_specific && port_key == h->port_key) {
+				has_port_match = true;
+				break;
+			}
+		}
+	}
 	list_for_each_entry(h, &q6_apr_handles, node) {
 		if (h->adev_dev != adev_dev || h->need_reset)
 			continue;
-		if (!reset && h->port_specific && port_key != h->port_key)
-			continue;
+		if (!reset) {
+			if (h->port_specific) {
+				if (port_key != h->port_key)
+					continue;
+			} else if (has_port_match) {
+				continue;
+			}
+		}
 		if (n == ARRAY_SIZE(snapshot))
 			break;
 		if (reset)
