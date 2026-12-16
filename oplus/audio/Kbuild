@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += q6_dlkm.o
+q6_dlkm-y := \
+	dsp/msm-audio-event-notify.o \
+	dsp/audio_calibration.o \
+	dsp/audio_cal_utils.o \
+	dsp/q6adm.o \
+	dsp/q6afe.o \
+	dsp/q6asm.o \
+	dsp/q6audio-v2.o \
+	dsp/q6voice.o \
+	dsp/q6core.o \
+	dsp/q6common.o \
+	dsp/rtac.o \
+	dsp/q6lsm.o \
+	dsp/adsp_err.o \
+	dsp/msm_audio_ion.o \
+	dsp/avtimer.o \
+	dsp/q6_init.o \
+	dsp/q6-apr-compat.o \
+	dsp/q6-apr-bus.o \
+	dsp/voice_mhi.o \
+	dsp/digital-cdc-rsc-mgr.o
+
+ccflags-y += -DANI_LITTLE_BYTE_ENDIAN -DANI_LITTLE_BIT_ENDIAN -DDOT11F_LITTLE_ENDIAN_HOST
+ccflags-y += -DANI_COMPILER_TYPE_GCC -DANI_OS_TYPE_ANDROID=6 -DPTT_SOCK_SVC_ENABLE
+ccflags-y += -D__linux__ -DMULTI_IF_NAME=\"audio\" -DOPLUS_ARCH_EXTENDS
+ccflags-y += -Wno-unused-but-set-variable -Wno-unused-const-variable
+ccflags-y += -include $(src)/config/konaautoconf.h
+ccflags-y += -I$(src)/include -I$(src)/include/uapi -Wheader-guard
