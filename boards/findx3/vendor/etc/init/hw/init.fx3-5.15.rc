@@ -48,11 +48,6 @@ service vendor.sm8250_wlan_ready /vendor/bin/sh /vendor/bin/fx3-wlan-ready.sh
     oneshot
     seclabel u:r:vendor_qti_init_shell:s0
 
-service vendor.sm8250_modem_bringup /vendor/bin/sh /vendor/bin/fx3-modem-bringup.sh
-    disabled
-    oneshot
-    seclabel u:r:vendor_qti_init_shell:s0
-
 # The camera cohort is loaded once, after boot_completed: at post-fs-data the
 # i2c / pm8008 drivers are not up yet, so qcom-i2c-pmic, qcom_pm8008-regulator,
 # pm8008-pinctrl-gpio and leds-qpnp-flash-v2 fail and camera.ko then aborts with
@@ -61,49 +56,44 @@ service vendor.sm8250_modem_bringup /vendor/bin/sh /vendor/bin/fx3-modem-bringup
 on property:sys.boot_completed=1
     exec_start sm8250_camera_modules
     setprop ctl.restart vendor.camera-provider-2-4
-    start vendor.sm8250_modem_bringup
 
 on property:vendor.wlan.fx3_compat_ready=1
     symlink /dev/null /dev/wlan
     start sm8250_s2idle_wlan_fix
 
-on property:init.svc.vendor.mdm_helper=running
-    start vendor.sm8250_modem_bringup
-
-# vendor.qcrild is the client whose vote makes vendor.per_proxy open
-# /dev/subsys_esoc0 and issue ESOC_PWR_ON. It is started by fx3-modem-bringup.sh
-# at ~22 s (vendor.radio.sm8250_modem_start) rather than by class_main at ~11 s:
-# started that early the modem does power on, but qcrild's QMI client comes up
-# before AMSS and never recovers (no SIM, no baseband).
-on property:vendor.radio.sm8250_modem_stage=waiting_amss
-    stop vendor.qcrild
-    stop vendor.qcrild2
-
-on property:vendor.radio.sm8250_modem_start=1
-    start vendor.qcrild
-    start vendor.qcrild2
-
-on property:vendor.radio.sm8250_modem_ready=1
-    start vendor.qcrild
-    start vendor.qcrild2
-    start vendor.ims_rtp_daemon
-
 service sm8250_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/modules/5.15 sm8250_cnss_s2idle_fix
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
-# Stage 5A unified state-machine triggers (compatible with legacy triggers above)
-on property:vendor.radio.sm8250_modem_state=waiting_boot_completed
-    stop vendor.qcrild
-    stop vendor.qcrild2
 
-on property:vendor.radio.sm8250_modem_state=qcril_starting
+# Native event-driven SDX55M modem bring-up (replaces shell polling and the
+# sys.boot_completed + 5s gate):
+# - qcom_esoc pre-boots SDX55M on ESOC_REQ_ENG_ON (as soon as mdm_helper
+#   attaches) and holds rproc_boot() until MHI AMSS channels + rmnet_mhi0
+#   are bound.
+# - Start vendor.qcrild/qcrild2 natively as soon as the baseband daemon
+#   dependencies are running; keep a boot_completed fallback in case an
+#   optional dependency service is absent.
+on property:ro.baseband=mdm && property:init.svc.vendor.per_mgr=running && property:init.svc.vendor.per_proxy=running && property:init.svc.vendor.mdm_helper=running && property:init.svc.vendor.qrtr-ns=running && property:init.svc.vendor.tftp_server=running
     start vendor.qcrild
     start vendor.qcrild2
 
-on property:vendor.radio.sm8250_modem_state=radio_ready
+on property:ro.baseband=mdm2 && property:init.svc.vendor.per_mgr=running && property:init.svc.vendor.per_proxy=running && property:init.svc.vendor.mdm_helper=running && property:init.svc.vendor.qrtr-ns=running && property:init.svc.vendor.tftp_server=running
     start vendor.qcrild
     start vendor.qcrild2
+
+on property:ro.baseband=mdm && property:sys.boot_completed=1
+    start vendor.qcrild
+    start vendor.qcrild2
+
+on property:ro.baseband=mdm2 && property:sys.boot_completed=1
+    start vendor.qcrild
+    start vendor.qcrild2
+
+on property:ro.baseband=mdm && property:vendor.radio.qcril_pre_init_lock_held=0
+    start vendor.ims_rtp_daemon
+
+on property:ro.baseband=mdm2 && property:vendor.radio.qcril_pre_init_lock_held=0
     start vendor.ims_rtp_daemon
 
 # Stage 6: shutdown-time cpuidle deep-state gate (zero standby cost)
