@@ -148,5 +148,63 @@ class GpuArcCornerMigrationTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             dt_migrate.gate_migrated_dt(root)
 
+
+class KonaDcvsMemlatMigrationTests(unittest.TestCase):
+    def test_injects_dcvs_memlat_pmu_and_rewires_bwmon(self) -> None:
+        cpu_blocks = "\n".join(
+            f'\t\t{c} {{\n\t\t\tenable-method = "psci";\n\t\t\tphandle = <0x{0x0d + i:x}>;\n\t\t}};'
+            for i, c in enumerate(dt_migrate.PSCI_CPUIDLE_CPUS)
+        )
+        dts = (
+            '/dts-v1/;\n/ {\n'
+            '\treserved-memory {\n\t\tlinux,cma {\n\t\t\tphandle = <0x05>;\n\t\t};\n\t};\n'
+            f'\tcpus {{\n{cpu_blocks}\n\t}};\n'
+            '\tsoc {\n'
+            '\t\trsc@18200000 {\n\t\t};\n'
+            '\t\tqcom,gcc@100000 {\n\t\t\tphandle = <0x16>;\n\t\t};\n'
+            '\t\tqcom,cpu-cpu-llcc-bwmon@90b6400 {\n'
+            '\t\t\tcompatible = "qcom,bimc-bwmon4";\n'
+            '\t\t\tqcom,target-dev = <0x4b>;\n'
+            '\t\t};\n'
+            '\t\tqcom,cpu-llcc-ddr-bwmon@9091000 {\n'
+            '\t\t\tcompatible = "qcom,bimc-bwmon5";\n'
+            '\t\t\tqcom,target-dev = <0x4d>;\n'
+            '\t\t};\n'
+            '\t};\n'
+            '};\n'
+        )
+        root = dt_migrate.parse_dts(dts)
+        alloc = dt_migrate.PhandleAllocator(dt_migrate.collect_phandles(root))
+        report = dt_migrate.migrate_tree(root, alloc, {})
+        self.assertIn("dcvs_memlat", report)
+        self.assertEqual(len(report["dcvs_memlat"]["bwmon_migrated"]), 2)
+        dcvs = root.get("/soc/qcom,dcvs")
+        memlat = root.get("/soc/qcom,memlat")
+        self.assertIsNotNone(dcvs)
+        self.assertIsNotNone(memlat)
+        self.assertIsNotNone(root.get("/soc/qcom,pmu"))
+        self.assertEqual(
+            root.get("/soc/qcom,cpu-cpu-llcc-bwmon@90b6400").props["compatible"],
+            '"qcom,bwmon4"',
+        )
+        self.assertEqual(
+            root.get("/soc/qcom,cpu-cpu-llcc-bwmon@90b6400").props["qcom,target-dev"],
+            dcvs.children["llcc"].props["phandle"],
+        )
+        self.assertEqual(
+            root.get("/soc/qcom,cpu-llcc-ddr-bwmon@9091000").props["compatible"],
+            '"qcom,bwmon5"',
+        )
+        self.assertEqual(
+            root.get("/soc/qcom,cpu-llcc-ddr-bwmon@9091000").props["qcom,target-dev"],
+            dcvs.children["ddr"].props["phandle"],
+        )
+        self.assertEqual(
+            memlat.get("l3/prime").props["qcom,cpulist"],
+            "<0x14>",
+        )
+        reparsed = dt_migrate.parse_dts(dt_migrate.serialize_dts(root))
+        dt_migrate.gate_migrated_dt(reparsed)
+
 if __name__ == "__main__":
     unittest.main()
