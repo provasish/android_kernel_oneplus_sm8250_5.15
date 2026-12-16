@@ -1854,7 +1854,7 @@ static int Download124Or128FW(struct cam_ois_ctrl_t *o_ctrl)
 
 	CAM_INFO(CAM_OIS, "cam_ois_fw_download rc=%d, (Spend: %d ms)", rc, mSpendTime);
 
-	return 0;
+	return rc ? -EIO : 0;
 }
 
 int DownloadFW(struct cam_ois_ctrl_t *o_ctrl)
@@ -1866,16 +1866,19 @@ int DownloadFW(struct cam_ois_ctrl_t *o_ctrl)
 		mutex_lock(&ois_mutex);
 		if(o_ctrl->opcode.prog == 1)
 		{
+			uint8_t bmi260_vendor = strstr(o_ctrl->ois_name, "124") ? GYRO_BMI260 : 6;
 			CAM_INFO(CAM_OIS, "update gyro vendor to =%d",o_ctrl->opcode.prog);
 			if(o_ctrl->ois_type == CAM_OIS_MASTER)
 			{
-				o_ctrl->ois_gyro_vendor = 6;
+				o_ctrl->ois_gyro_vendor = bmi260_vendor;
 			}
 			else if(o_ctrl->ois_type == CAM_OIS_SLAVE)
 			{
 				o_ctrl->ois_gyro_vendor = 3;
 			}
-			ois_ctrls[CAM_OIS_MASTER]->ois_gyro_vendor = 6;
+			if(ois_ctrls[CAM_OIS_MASTER])
+				ois_ctrls[CAM_OIS_MASTER]->ois_gyro_vendor =
+					strstr(ois_ctrls[CAM_OIS_MASTER]->ois_name, "124") ? GYRO_BMI260 : 6;
 			if(ois_ctrls[CAM_OIS_SLAVE])
 				ois_ctrls[CAM_OIS_SLAVE]->ois_gyro_vendor = 3;
 		}
@@ -3353,14 +3356,14 @@ bool IsOISReady(struct cam_ois_ctrl_t *o_ctrl)
 			}
 			else
 			{
-				RamRead32A_oneplus(o_ctrl,0xF100, &temp);
-				if (temp == 0)
+				rc = RamRead32A_oneplus(o_ctrl,0xF100, &temp);
+				if (rc == 0 && temp == 0)
 				{
 					CAM_INFO(CAM_OIS, "OIS %d IsOISReady", o_ctrl->ois_type);
 					ois_state[o_ctrl->ois_type] = CAM_OIS_READY;
 					return true;
 				}
-				CAM_INFO(CAM_OIS, "OIS %d 0xF100 = 0x%x", o_ctrl->ois_type, temp);
+				CAM_INFO(CAM_OIS, "OIS %d 0xF100 rc=%d val=0x%x", o_ctrl->ois_type, rc, temp);
 			}
 			retry_cnt--;
 			msleep(5);
@@ -3712,41 +3715,46 @@ int32_t oplus_cam_ois_construct_default_power_setting(
 {
 	int rc = 0;
 
-	power_info->power_setting_size = 5;
+	power_info->power_setting_size = 6;
 	power_info->power_setting =
-		kzalloc(sizeof(struct cam_sensor_power_setting)*5,
+		kzalloc(sizeof(struct cam_sensor_power_setting)*6,
 			GFP_KERNEL);
 	if (!power_info->power_setting)
 		return -ENOMEM;
 
-	power_info->power_setting[0].seq_type = SENSOR_VAF;
-	power_info->power_setting[0].seq_val = CAM_VAF;
+	power_info->power_setting[0].seq_type = SENSOR_VIO;
+	power_info->power_setting[0].seq_val = CAM_VIO;
 	power_info->power_setting[0].config_val = 1;
-	power_info->power_setting[0].delay = 0;
+	power_info->power_setting[0].delay = 1;
 
-	power_info->power_setting[1].seq_type = SENSOR_VIO;
-	power_info->power_setting[1].seq_val = CAM_VIO;
+	power_info->power_setting[1].seq_type = SENSOR_VDIG;
+	power_info->power_setting[1].seq_val = CAM_VDIG;
 	power_info->power_setting[1].config_val = 1;
-	power_info->power_setting[1].delay = 0;
+	power_info->power_setting[1].delay = 1;
 
-	power_info->power_setting[2].seq_type = SENSOR_VANA;
-	power_info->power_setting[2].seq_val = CAM_VANA;
+	power_info->power_setting[2].seq_type = SENSOR_VAF;
+	power_info->power_setting[2].seq_val = CAM_VAF;
 	power_info->power_setting[2].config_val = 1;
-	power_info->power_setting[2].delay = 0;
+	power_info->power_setting[2].delay = 5;
 
-	power_info->power_setting[3].seq_type = SENSOR_CUSTOM_REG1;
-	power_info->power_setting[3].seq_val = CAM_V_CUSTOM1;
+	power_info->power_setting[3].seq_type = SENSOR_VANA;
+	power_info->power_setting[3].seq_val = CAM_VANA;
 	power_info->power_setting[3].config_val = 1;
 	power_info->power_setting[3].delay = 0;
 
-	power_info->power_setting[4].seq_type = SENSOR_CUSTOM_REG2;
-	power_info->power_setting[4].seq_val = CAM_V_CUSTOM2;
+	power_info->power_setting[4].seq_type = SENSOR_CUSTOM_REG1;
+	power_info->power_setting[4].seq_val = CAM_V_CUSTOM1;
 	power_info->power_setting[4].config_val = 1;
-	power_info->power_setting[4].delay = 10;
+	power_info->power_setting[4].delay = 0;
 
-	power_info->power_down_setting_size = 5;
+	power_info->power_setting[5].seq_type = SENSOR_CUSTOM_REG2;
+	power_info->power_setting[5].seq_val = CAM_V_CUSTOM2;
+	power_info->power_setting[5].config_val = 1;
+	power_info->power_setting[5].delay = 10;
+
+	power_info->power_down_setting_size = 6;
 	power_info->power_down_setting =
-		kzalloc(sizeof(struct cam_sensor_power_setting)*5,
+		kzalloc(sizeof(struct cam_sensor_power_setting)*6,
 			GFP_KERNEL);
 	if (!power_info->power_down_setting) {
 		rc = -ENOMEM;
@@ -3757,21 +3765,25 @@ int32_t oplus_cam_ois_construct_default_power_setting(
 	power_info->power_down_setting[0].seq_val = CAM_VAF;
 	power_info->power_down_setting[0].config_val = 0;
 
-	power_info->power_down_setting[1].seq_type = SENSOR_VIO;
-	power_info->power_down_setting[1].seq_val = CAM_VIO;
+	power_info->power_down_setting[1].seq_type = SENSOR_VDIG;
+	power_info->power_down_setting[1].seq_val = CAM_VDIG;
 	power_info->power_down_setting[1].config_val = 0;
 
-	power_info->power_down_setting[2].seq_type = SENSOR_VANA;
-	power_info->power_down_setting[2].seq_val = CAM_VANA;
+	power_info->power_down_setting[2].seq_type = SENSOR_VIO;
+	power_info->power_down_setting[2].seq_val = CAM_VIO;
 	power_info->power_down_setting[2].config_val = 0;
 
-	power_info->power_down_setting[3].seq_type = SENSOR_CUSTOM_REG2;
-	power_info->power_down_setting[3].seq_val = CAM_V_CUSTOM2;
+	power_info->power_down_setting[3].seq_type = SENSOR_VANA;
+	power_info->power_down_setting[3].seq_val = CAM_VANA;
 	power_info->power_down_setting[3].config_val = 0;
 
-	power_info->power_down_setting[4].seq_type = SENSOR_CUSTOM_REG1;
-	power_info->power_down_setting[4].seq_val = CAM_V_CUSTOM1;
+	power_info->power_down_setting[4].seq_type = SENSOR_CUSTOM_REG2;
+	power_info->power_down_setting[4].seq_val = CAM_V_CUSTOM2;
 	power_info->power_down_setting[4].config_val = 0;
+
+	power_info->power_down_setting[5].seq_type = SENSOR_CUSTOM_REG1;
+	power_info->power_down_setting[5].seq_val = CAM_V_CUSTOM1;
+	power_info->power_down_setting[5].config_val = 0;
 
 	return rc;
 
