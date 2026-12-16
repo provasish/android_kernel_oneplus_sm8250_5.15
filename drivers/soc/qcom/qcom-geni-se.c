@@ -794,8 +794,15 @@ int geni_icc_get(struct geni_se *se, const char *icc_ddr)
 			continue;
 
 		se->icc_paths[i].path = devm_of_icc_get(se->dev, icc_names[i]);
-		if (IS_ERR(se->icc_paths[i].path))
+		if (IS_ERR(se->icc_paths[i].path)) {
+			err = PTR_ERR(se->icc_paths[i].path);
+			/* Vendor 4.19 SE nodes may omit interconnects. */
+			if (err == -ENODATA || err == -ENOENT) {
+				se->icc_paths[i].path = NULL;
+				continue;
+			}
 			goto err;
+		}
 	}
 
 	return 0;
@@ -815,6 +822,8 @@ int geni_icc_set_bw(struct geni_se *se)
 	int i, ret;
 
 	for (i = 0; i < ARRAY_SIZE(se->icc_paths); i++) {
+		if (!se->icc_paths[i].path)
+			continue;
 		ret = icc_set_bw(se->icc_paths[i].path,
 			se->icc_paths[i].avg_bw, se->icc_paths[i].avg_bw);
 		if (ret) {
@@ -833,7 +842,8 @@ void geni_icc_set_tag(struct geni_se *se, u32 tag)
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(se->icc_paths); i++)
-		icc_set_tag(se->icc_paths[i].path, tag);
+		if (se->icc_paths[i].path)
+			icc_set_tag(se->icc_paths[i].path, tag);
 }
 EXPORT_SYMBOL(geni_icc_set_tag);
 
@@ -843,6 +853,8 @@ int geni_icc_enable(struct geni_se *se)
 	int i, ret;
 
 	for (i = 0; i < ARRAY_SIZE(se->icc_paths); i++) {
+		if (!se->icc_paths[i].path)
+			continue;
 		ret = icc_enable(se->icc_paths[i].path);
 		if (ret) {
 			dev_err_ratelimited(se->dev, "ICC enable failed on path '%s': %d\n",
@@ -860,6 +872,8 @@ int geni_icc_disable(struct geni_se *se)
 	int i, ret;
 
 	for (i = 0; i < ARRAY_SIZE(se->icc_paths); i++) {
+		if (!se->icc_paths[i].path)
+			continue;
 		ret = icc_disable(se->icc_paths[i].path);
 		if (ret) {
 			dev_err_ratelimited(se->dev, "ICC disable failed on path '%s': %d\n",
@@ -892,7 +906,9 @@ static int geni_se_probe(struct platform_device *pdev)
 	if (!has_acpi_companion(&pdev->dev)) {
 		wrapper->ahb_clks[0].id = "m-ahb";
 		wrapper->ahb_clks[1].id = "s-ahb";
-		ret = devm_clk_bulk_get(dev, NUM_AHB_CLKS, wrapper->ahb_clks);
+		/* Vendor 4.19 QUP wrappers place AHB clocks on child SE nodes. */
+		ret = devm_clk_bulk_get_optional(dev, NUM_AHB_CLKS,
+						 wrapper->ahb_clks);
 		if (ret) {
 			dev_err(dev, "Err getting AHB clks %d\n", ret);
 			return ret;
@@ -906,6 +922,7 @@ static int geni_se_probe(struct platform_device *pdev)
 
 static const struct of_device_id geni_se_dt_match[] = {
 	{ .compatible = "qcom,geni-se-qup", },
+	{ .compatible = "qcom,qupv3-geni-se", },
 	{}
 };
 MODULE_DEVICE_TABLE(of, geni_se_dt_match);
