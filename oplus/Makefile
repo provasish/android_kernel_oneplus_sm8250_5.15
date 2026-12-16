@@ -14,6 +14,8 @@ ifeq ($(OPLUS_FEATURE_KMSG_WB),yes)
 DEFAULT_OPLUS_SUBDIRS += kmsg_wb
 endif
 
+DEFAULT_OPLUS_SUBDIRS += smp2p_sleepstate
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else
