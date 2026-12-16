@@ -34,7 +34,14 @@ FEATURE_NAMES = (
     "OPLUS_FEATURE_WIRELESS_CHG",
     "OPLUS_FEATURE_TRI_STATE_KEY",
     "OPLUS_FEATURE_PM8008",
+    "OPLUS_FEATURE_PM8008_NOMINAL_MAX",
     "OPLUS_FEATURE_PXLW_IRIS5",
+)
+BOARD_CONFIG_NAMES = (
+    "OPLUS_CAMERA_UAPI_PROFILE",
+    "OPLUS_VENDOR_INIT_RC",
+    "OPLUS_VENDOR_MODEM_SCRIPT",
+    "OPLUS_VENDOR_WLAN_SCRIPT",
 )
 
 
@@ -387,6 +394,11 @@ def print_target_info(target):
         ("OPLUS_PANEL_FAMILY", profile["panel_family"]),
     ):
         print("{}={}".format(name, value))
+    board_values = _board_mk_values(Path(__file__).resolve().parents[2], target)
+    for name in BOARD_CONFIG_NAMES:
+        value = os.environ.get(name, board_values.get(name))
+        if value:
+            print("{}={}".format(name, value))
     for name, value in _feature_defaults(target).items():
         print("{}={}".format(name, value))
 
