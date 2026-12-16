@@ -99,6 +99,7 @@ static struct arm_smmu_option_prop arm_smmu_options[] = {
 	{ ARM_SMMU_OPT_CONTEXT_FAULT_RETRY, "qcom,context-fault-retry" },
 	{ ARM_SMMU_OPT_MULTI_MATCH_HANDOFF_SMR, "qcom,multi-match-handoff-smr" },
 	{ ARM_SMMU_OPT_STATIC_CB, "qcom,enable-static-cb"},
+	{ ARM_SMMU_OPT_SKIP_INIT, "qcom,skip-init" },
 	{ 0, NULL},
 };
 
@@ -3172,17 +3173,19 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 			arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_FSR_FAULT);
 		}
 #else
-	/*
-	 * Reset stream mapping groups: Initial values mark all SMRn as
-	 * invalid and all S2CRn as bypass unless overridden.
-	 */
-	for (i = 0; i < smmu->num_mapping_groups; ++i)
-		arm_smmu_write_sme(smmu, i);
+	if (!(smmu->options & ARM_SMMU_OPT_SKIP_INIT)) {
+		/*
+		 * Reset stream mapping groups: Initial values mark all SMRn as
+		 * invalid and all S2CRn as bypass unless overridden.
+		 */
+		for (i = 0; i < smmu->num_mapping_groups; ++i)
+			arm_smmu_write_sme(smmu, i);
 
-	/* Make sure all context banks are disabled and clear CB_FSR  */
-	for (i = 0; i < smmu->num_context_banks; ++i) {
-		arm_smmu_write_context_bank(smmu, i);
-		arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_FSR_FAULT);
+		/* Make sure all context banks are disabled and clear CB_FSR */
+		for (i = 0; i < smmu->num_context_banks; ++i) {
+			arm_smmu_write_context_bank(smmu, i);
+			arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_FSR_FAULT);
+		}
 	}
 #endif
 
@@ -3287,6 +3290,53 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 	return 0;
 }
 #else
+static int arm_smmu_handoff_skip_init_cbs(struct arm_smmu_device *smmu)
+{
+	u32 i, smr, s2cr, handed_off = 0;
+	struct arm_smmu_smr smrs;
+	enum arm_smmu_s2cr_type type;
+	u8 cbndx;
+
+	for (i = 0; i < smmu->num_mapping_groups; ++i) {
+		smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
+		s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
+
+		if (smmu->features & ARM_SMMU_FEAT_EXIDS) {
+			smrs.valid = FIELD_GET(ARM_SMMU_S2CR_EXIDVALID, s2cr);
+			if (!smrs.valid)
+				continue;
+			smrs.id = FIELD_GET(ARM_SMMU_SMR_ID, smr);
+			smrs.mask = FIELD_GET(ARM_SMMU_SMR_MASK, smr);
+		} else {
+			smrs.valid = FIELD_GET(ARM_SMMU_SMR_VALID, smr);
+			if (!smrs.valid)
+				continue;
+			smrs.id = FIELD_GET(ARM_SMMU_SMR_ID, smr);
+			smrs.mask = FIELD_GET(ARM_SMMU_SMR_MASK,
+					      smr & ~ARM_SMMU_SMR_VALID);
+		}
+
+		type = FIELD_GET(ARM_SMMU_S2CR_TYPE, s2cr);
+		cbndx = FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr);
+
+		smmu->smrs[i] = smrs;
+		smmu->s2crs[i].group = NULL;
+		smmu->s2crs[i].count = 0;
+		smmu->s2crs[i].type = type;
+		smmu->s2crs[i].privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, s2cr);
+		smmu->s2crs[i].cbndx = cbndx;
+		smmu->s2crs[i].pinned = true;
+
+		if (type == S2CR_TYPE_TRANS && cbndx < smmu->num_context_banks)
+			bitmap_set(smmu->context_map, cbndx, 1);
+
+		handed_off++;
+	}
+
+	dev_info(smmu->dev, "handoff-skip-init: pinned %u active SMR/CB entries\n", handed_off);
+	return 0;
+}
+
 static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 {
 	u32 i, smr, s2cr;
@@ -3297,8 +3347,11 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 	const __be32 *cell;
 
 	cell = of_get_property(smmu->dev->of_node, "qcom,handoff-smrs", NULL);
-	if (!cell)
+	if (!cell) {
+		if (smmu->options & ARM_SMMU_OPT_SKIP_INIT)
+			return arm_smmu_handoff_skip_init_cbs(smmu);
 		return 0;
+	}
 
 	num_handoff_smrs = of_property_count_elems_of_size(smmu->dev->of_node,
 					"qcom,handoff-smrs", sizeof(u32) * 2);
