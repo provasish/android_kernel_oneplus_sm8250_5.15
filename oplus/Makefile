@@ -18,6 +18,8 @@ DEFAULT_OPLUS_SUBDIRS += smp2p_sleepstate
 
 DEFAULT_OPLUS_SUBDIRS += sm8250_bt_wakeup_fix
 
+DEFAULT_OPLUS_SUBDIRS += sm8250_pdc_wakeup
+
 DEFAULT_OPLUS_SUBDIRS += rq_stats
 
 DEFAULT_OPLUS_SUBDIRS += cdsp_boot
