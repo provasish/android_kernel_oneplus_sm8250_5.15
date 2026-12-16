@@ -201,6 +201,7 @@ static int esoc_ss_open(struct inode *inode, struct file *file)
 		rproc_put(rproc);
 		return ret;
 	}
+	esoc_claim_early_boot(0);
 	file->private_data = rproc;
 	return 0;
 }

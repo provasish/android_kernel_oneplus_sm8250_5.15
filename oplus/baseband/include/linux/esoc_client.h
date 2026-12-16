@@ -59,6 +59,7 @@ int esoc_report_silent_hang(int esoc_id, const char *reason);
 void esoc_set_amss_ready(int esoc_id, bool ready);
 bool esoc_is_amss_ready(int esoc_id);
 int esoc_wait_amss_ready(int esoc_id, unsigned int timeout_ms);
+void esoc_claim_early_boot(int esoc_id);
 
 #else
 static inline struct esoc_desc *devm_register_esoc_client(struct device *dev,
@@ -118,6 +119,10 @@ static inline bool esoc_is_amss_ready(int esoc_id)
 static inline int esoc_wait_amss_ready(int esoc_id, unsigned int timeout_ms)
 {
 	return -EPERM;
+}
+
+static inline void esoc_claim_early_boot(int esoc_id)
+{
 }
 #endif
 #endif
