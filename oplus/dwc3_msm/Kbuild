@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+LINUXINCLUDE := -I$(src)/include $(LINUXINCLUDE)
+ccflags-y += -I$(src) -I$(srctree)/drivers/usb/dwc3 -I$(srctree)/drivers/usb/host \
+	-DCONFIG_USB_DWC3_MSM_MODULE=1 -DCONFIG_USB_REDRIVER_MODULE=1 \
+	-DCONFIG_USB_PD_POLICY_MODULE=1 -Wno-shift-count-overflow
+obj-m += dwc3-msm.o
+dwc3-msm-y := dwc3-msm-core.o debug_ipc.o dwc3-msm-ops.o
