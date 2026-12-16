@@ -38,6 +38,15 @@ from boot_v2 import (  # noqa: E402
     verify_boot_v2_roundtrip,
 )
 from module_manifest import validate_manifest  # noqa: E402
+from elf_abi import (  # noqa: E402
+    check_cpio_modes,
+    evaluate_abi_closure,
+    load_vendor_module_dir,
+    load_vmlinux_symvers,
+    parse_elf64_ko,
+    resolve_llvm_strip,
+    strip_ko_debug,
+)
 
 PAGE = 4096
 BOOT_CAP_BYTES = 100_663_296  # 96 MiB (SM8250 boot / boot_a / boot_b cap)
@@ -97,6 +106,86 @@ def build_cpio_record(name: bytes, fields: list[int], data: bytes) -> bytes:
 def make_dir_entry(name: bytes, ino: int) -> tuple[bytes, list[int], bytes]:
     fields = [ino, 0o040755, 0, 0, 2, 0, 0, 0, 0, 0, 0, len(name) + 1, 0]
     return (name, fields, b"")
+
+
+
+
+UNIFIED_CMDLINE_TOKENS = (
+    "androidboot.hardware=qcom",
+    "androidboot.memcg=1",
+    "androidboot.usbcontroller=a600000.dwc3",
+    "bootconfig",
+)
+
+
+def build_unified_bootconfig_text(enforcing: str) -> str:
+    """Build the unified SM8250 5.15 #BOOTCONFIG payload (zero hb_ms)."""
+    sel_val = "0" if enforcing == "yes" else "1"
+    lines = [
+        'kernel.firmware_class.path = "/vendor/firmware,/vendor/firmware_mnt/image,/odm/firmware"',
+        'kernel.log_buf_len = "4M"',
+        'kernel.audit = "0"',
+        'kernel.lpm_levels.sleep_disabled = "1"',
+        'kernel.service_locator.enable = "1"',
+        'kernel.swiotlb = "2048"',
+        'kernel.loop.max_part = "7"',
+        'kernel.cgroup.memory = "nokmem,nosocket"',
+        'kernel.reboot = "panic_warm"',
+        'kernel.kpti = "off"',
+        'kernel.buildvariant = "user"',
+        'kernel.fx3.mod_strict_abi = "1"',
+        'kernel.fx3.ufs_no_pm = "1"',
+        'kernel.fx3.odm_manifest_dsds = "1"',
+        f'kernel.fx3sel.permissive = "{sel_val}"',
+        'kernel.fx3sel.lazy_label = "1"',
+        'kernel.printk.devkmsg = "on"',
+        'kernel.panic = "5"',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def apply_ksu_lkm_overlay(
+    entries: list[tuple[bytes, list[int], bytes]],
+    ksuinit_bytes: bytes,
+    kernelsu_ko_bytes: bytes,
+    first_ino: int,
+) -> tuple[list[tuple[bytes, list[int], bytes]], int]:
+    """Wrap stock /init as /init.real and stage /init (ksuinit) + /kernelsu.ko."""
+    names = {name for name, _f, _d in entries}
+    if b"init" not in names:
+        raise ValueError("stock ramdisk missing /init required for --ksu-lkm")
+    if b"init.real" in names or b"kernelsu.ko" in names:
+        raise ValueError("ramdisk already contains init.real or kernelsu.ko")
+
+    out: list[tuple[bytes, list[int], bytes]] = []
+    for name, fields, data in entries:
+        if name == b"init":
+            real_fields = list(fields)
+            real_fields[11] = len(b"init.real") + 1
+            out.append((b"init.real", real_fields, data))
+        else:
+            out.append((name, fields, data))
+
+    def make_exec(ename: bytes, payload: bytes, ino: int) -> tuple[bytes, list[int], bytes]:
+        f = [ino, stat.S_IFREG | 0o755, 0, 0, 1, 0, len(payload), 0, 0, 0, 0, len(ename) + 1, 0]
+        return (ename, f, payload)
+
+    out.append(make_exec(b"init", ksuinit_bytes, first_ino))
+    out.append(make_exec(b"kernelsu.ko", kernelsu_ko_bytes, first_ino + 1))
+    return out, first_ino + 2
+
+
+def verify_bootconfig_footer(footer: bytes) -> tuple[str, int]:
+    """Validate #BOOTCONFIG trailer magic and checksum; return (text, size)."""
+    if not footer.endswith(b"#BOOTCONFIG\n") or len(footer) < 20:
+        raise ValueError("missing or truncated #BOOTCONFIG footer")
+    bc_size, bc_csum = struct.unpack_from("<II", footer, len(footer) - 20)
+    if len(footer) != bc_size + 20:
+        raise ValueError("malformed #BOOTCONFIG footer size")
+    payload = footer[:bc_size]
+    if (sum(payload) & 0xFFFFFFFF) != bc_csum:
+        raise ValueError("#BOOTCONFIG checksum mismatch")
+    return payload.rstrip(b"\x00").decode("ascii"), len(footer)
 
 
 def build_bootconfig_footer(text: str) -> bytes:
@@ -402,7 +491,8 @@ def verify_module_cpio_entries(
             raise ValueError("staged module CPIO mode mismatch: {}".format(relative))
         if fields[2] != 0 or fields[3] != 0:
             raise ValueError("staged module CPIO owner mismatch: {}".format(relative))
-        if sha256_bytes(data) != row["sha256"]:
+        expected_sha = sha256_bytes(contents[relative])
+        if sha256_bytes(data) != expected_sha:
             raise ValueError("staged module CPIO hash mismatch: {}".format(relative))
     for path in ("modules.load", "modules.dep"):
         data = seen[path][1]
@@ -410,9 +500,20 @@ def verify_module_cpio_entries(
             raise ValueError("staged module control file changed: {}".format(path))
 
 
-def verify_module_ramdisk(ramdisk: bytes, expected_footer: bytes, files: list[dict], contents: dict[str, bytes]):
+def verify_module_ramdisk(
+    ramdisk: bytes,
+    expected_footer: bytes,
+    files: list[dict],
+    contents: dict[str, bytes],
+    allow_gz_pad: bool = False,
+):
     cpio, footer = decompress_ramdisk(ramdisk)
-    if footer != expected_footer:
+    if allow_gz_pad and footer != expected_footer:
+        trimmed = footer.lstrip(b"\x00")
+        pad_len = len(footer) - len(trimmed)
+        if pad_len >= 4 or trimmed != expected_footer:
+            raise ValueError("ramdisk bootconfig/footer changed during packing")
+    elif footer != expected_footer:
         raise ValueError("ramdisk bootconfig/footer changed during packing")
     entries = parse_cpio(cpio)
     verify_module_cpio_entries(entries, files, contents)
@@ -445,11 +546,35 @@ def main() -> None:
     ap.add_argument("--dtb", required=True, type=Path)
     ap.add_argument("--dtc", type=str, help="dtc executable; defaults to PATH lookup")
     ap.add_argument("--enforcing", choices=("yes", "no"), default="yes")
+    ap.add_argument("--strip-debug", action="store_true",
+                    help="strip .debug* sections from staged .ko modules via llvm-strip")
+    ap.add_argument("--llvm-strip", type=str,
+                    help="llvm-strip executable (used with --strip-debug; defaults to PATH)")
+    ap.add_argument("--bootconfig-profile", choices=("default", "unified"), default="default",
+                    help="default preserves legacy cmdline/136B bootconfig; unified emits 604B #BOOTCONFIG")
+    ap.add_argument("--cmdline-extra", action="append", default=[],
+                    help="append an extra kernel cmdline token (repeatable)")
+    ap.add_argument("--ksu-lkm", action="store_true",
+                    help="stage KSU LKM ramdisk wrapper (requires --ksuinit and --kernelsu-ko)")
+    ap.add_argument("--ksuinit", type=Path, help="ksuinit binary for --ksu-lkm")
+    ap.add_argument("--kernelsu-ko", type=Path, help="kernelsu.ko module for --ksu-lkm")
+    ap.add_argument("--vmlinux-symvers", type=Path,
+                    help="enable offline Boot (+ optional Vendor) modversions ABI CRC closure gate")
+    ap.add_argument("--vendor-modules-dir", type=Path,
+                    help="vendor lib/modules/5.15 directory for combined ABI gate (requires --vmlinux-symvers)")
+    ap.add_argument("--allow-crc-mismatch", action="append", default=[],
+                    help="pinned legacy CRC mismatch spec allowed in ABI gate (repeatable)")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--report", type=Path)
     ap.add_argument("--validate-only", action="store_true",
                     help="run identity and packing gates without writing an image")
     args = ap.parse_args()
+    if args.ksu_lkm and (args.ksuinit is None or args.kernelsu_ko is None):
+        ap.error("--ksu-lkm requires both --ksuinit and --kernelsu-ko")
+    if not args.ksu_lkm and (args.ksuinit is not None or args.kernelsu_ko is not None):
+        ap.error("--ksuinit and --kernelsu-ko require --ksu-lkm")
+    if args.vendor_modules_dir is not None and args.vmlinux_symvers is None:
+        ap.error("--vendor-modules-dir requires --vmlinux-symvers")
 
     if args.validate_only and (args.out is not None or args.report is not None):
         ap.error("--validate-only cannot be combined with --out or --report")
@@ -476,8 +601,17 @@ def main() -> None:
         input_paths.append(args.kernel_image)
     else:
         input_paths.append(args.donor_boot)
-    input_directories = (args.module_root,)
-    validate_output_paths(args.out, args.report, tuple(input_paths), input_directories)
+    if args.ksu_lkm:
+        require_input_file(args.ksuinit, "ksuinit binary")
+        require_input_file(args.kernelsu_ko, "kernelsu.ko module")
+        input_paths.extend([args.ksuinit, args.kernelsu_ko])
+    if args.vmlinux_symvers is not None:
+        require_input_file(args.vmlinux_symvers, "vmlinux.symvers")
+        input_paths.append(args.vmlinux_symvers)
+    input_dirs_list = [args.module_root]
+    if args.vendor_modules_dir is not None:
+        input_dirs_list.append(args.vendor_modules_dir)
+    validate_output_paths(args.out, args.report, tuple(input_paths), tuple(input_dirs_list))
 
     module_source = resolve_module_source(args.module_root, args.module_manifest, args.board)
     module_manifest = module_source["manifest"]
@@ -548,8 +682,26 @@ def main() -> None:
     for path, fields, _data in merged:
         if path in (b"lib", b"lib/modules") and not stat.S_ISDIR(fields[1]):
             raise ValueError("stock ramdisk module parent is not a directory: {}".format(path.decode()))
-    module_entries = make_module_cpio_entries(module_files, module_contents, max_ino)
-    verify_module_cpio_entries(module_entries, module_files, module_contents)
+    staged_contents = dict(module_contents)
+    pre_strip_ko_bytes = sum(len(d) for p, d in staged_contents.items() if p.endswith(".ko"))
+    strip_cache: dict[str, bytes] = {}
+    llvm_strip_bin = resolve_llvm_strip(args.llvm_strip) if args.strip_debug else None
+    if args.strip_debug:
+        for rel, data in list(staged_contents.items()):
+            if rel.endswith(".ko"):
+                staged_contents[rel] = strip_ko_debug(llvm_strip_bin, data, rel, strip_cache)
+    post_strip_ko_bytes = sum(len(d) for p, d in staged_contents.items() if p.endswith(".ko"))
+
+    if args.ksu_lkm:
+        ksuinit_bytes = args.ksuinit.read_bytes()
+        kernelsu_bytes = args.kernelsu_ko.read_bytes()
+        parse_elf64_ko(kernelsu_bytes)
+        if args.strip_debug:
+            kernelsu_bytes = strip_ko_debug(llvm_strip_bin, kernelsu_bytes, "kernelsu.ko", strip_cache)
+        merged, max_ino = apply_ksu_lkm_overlay(merged, ksuinit_bytes, kernelsu_bytes, max_ino)
+
+    module_entries = make_module_cpio_entries(module_files, staged_contents, max_ino)
+    verify_module_cpio_entries(module_entries, module_files, staged_contents)
     merged.extend(module_entries)
     staged_module_set = normalized_manifest_module_set(module_files)
     if staged_module_set != module_source["module_set"]:
@@ -574,9 +726,15 @@ def main() -> None:
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
-    if stock_footer:
+    if args.bootconfig_profile == "unified":
+        bc_footer = build_bootconfig_footer(build_unified_bootconfig_text(args.enforcing))
+        bc_footer_source = "generated-unified"
+        gz_pad = b"\x00" * (-len(new_rd_gz) % 4)
+        new_ramdisk = new_rd_gz + gz_pad + bc_footer
+    elif stock_footer:
         bc_footer = stock_footer
         bc_footer_source = "stock-ramdisk"
+        new_ramdisk = new_rd_gz + bc_footer
     else:
         bc_text = (
             'kernel.firmware_class.path = "/vendor/firmware,/vendor/firmware_mnt/image,/odm/firmware"\n'
@@ -584,45 +742,55 @@ def main() -> None:
         )
         bc_footer = build_bootconfig_footer(bc_text)
         bc_footer_source = "generated-default"
-    new_ramdisk = new_rd_gz + bc_footer
-    verify_module_ramdisk(new_ramdisk, bc_footer, module_files, module_contents)
-
-    # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
-    # fault on unclocked UART MMIO in 5.15, then append required 5.15 flags.
-    sel_val = "0" if args.enforcing == "yes" else "1"
-    drop_prefixes = (
-        "console=ttyMSM0",
-        "earlycon=msm_geni_serial",
-        "androidboot.console=ttyMSM0",
-        "video=vfb:",
-        "msm_rtb.filter=",
+        new_ramdisk = new_rd_gz + bc_footer
+    verify_module_ramdisk(
+        new_ramdisk,
+        bc_footer,
+        module_files,
+        staged_contents,
+        allow_gz_pad=(args.bootconfig_profile == "unified"),
     )
-    tokens = [
-        tok for tok in stock.cmdline.split()
-        if not any(tok.startswith(p) for p in drop_prefixes)
-    ]
-    cmdline = " ".join(tokens)
-    add_flags = [
-        "fx3.mod_strict_abi=1",
-        "fx3.ufs_no_pm=1",
-        f"fx3sel.permissive={sel_val}",
-        "fx3sel.lazy_label=1",
-        "fx3sel.hb_ms=250",
-        "androidboot.boot_devices=soc/1d84000.ufshc",
-        "fx3.odm_manifest_dsds=1",
-        "printk.devkmsg=on",
-        "log_buf_len=1M",
-        "panic=5",
-        "bootconfig",
-    ]
-    for flag in add_flags:
-        if "=" in flag:
-            key = flag.split("=", 1)[0]
-            if f"{key}=" not in cmdline:
-                cmdline = f"{cmdline} {flag}"
-        else:
-            if flag not in cmdline.split():
-                cmdline = f"{cmdline} {flag}"
+
+    if args.bootconfig_profile == "unified":
+        cmdline_tokens = list(UNIFIED_CMDLINE_TOKENS) + list(args.cmdline_extra)
+        cmdline = " ".join(cmdline_tokens)
+    else:
+        # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
+        # fault on unclocked UART MMIO in 5.15, then append required 5.15 flags.
+        sel_val = "0" if args.enforcing == "yes" else "1"
+        drop_prefixes = (
+            "console=ttyMSM0",
+            "earlycon=msm_geni_serial",
+            "androidboot.console=ttyMSM0",
+            "video=vfb:",
+            "msm_rtb.filter=",
+        )
+        tokens = [
+            tok for tok in stock.cmdline.split()
+            if not any(tok.startswith(p) for p in drop_prefixes)
+        ]
+        cmdline = " ".join(tokens)
+        add_flags = [
+            "fx3.mod_strict_abi=1",
+            "fx3.ufs_no_pm=1",
+            f"fx3sel.permissive={sel_val}",
+            "fx3sel.lazy_label=1",
+            "fx3sel.hb_ms=250",
+            "androidboot.boot_devices=soc/1d84000.ufshc",
+            "fx3.odm_manifest_dsds=1",
+            "printk.devkmsg=on",
+            "log_buf_len=1M",
+            "panic=5",
+            "bootconfig",
+        ] + list(args.cmdline_extra)
+        for flag in add_flags:
+            if "=" in flag:
+                key = flag.split("=", 1)[0]
+                if f"{key}=" not in cmdline:
+                    cmdline = f"{cmdline} {flag}"
+            else:
+                if flag not in cmdline.split():
+                    cmdline = f"{cmdline} {flag}"
 
     packed = build_boot_v2(
         stock_blob,
@@ -647,6 +815,58 @@ def main() -> None:
         raise SystemExit(
             f"GATE FAIL: image size {len(packed)} exceeds 96 MiB cap ({BOOT_CAP_BYTES})"
         )
+
+    rb_cpio, _rb_footer = decompress_ramdisk(readback.ramdisk)
+    rb_entries = parse_cpio(rb_cpio)
+    bad_modes = check_cpio_modes(rb_entries)
+    if bad_modes:
+        raise ValueError(f"GATE FAIL: invalid CPIO modes detected: {bad_modes[:5]}")
+
+    bc_text_verified, _bc_len = verify_bootconfig_footer(bc_footer)
+    if args.bootconfig_profile == "unified":
+        if len(readback.ramdisk) % 4 != 0:
+            raise ValueError("GATE FAIL: unified ramdisk size is not 4-byte aligned")
+        if len(cmdline.encode("ascii")) > 511:
+            raise ValueError(f"GATE FAIL: unified cmdline exceeds 511 bytes ({len(cmdline)} B)")
+        if "hb_ms" in bc_text_verified or "hb_ms" in cmdline:
+            raise ValueError("GATE FAIL: unified bootconfig/cmdline must not contain hb_ms")
+
+    boot_ko_elfs: dict[str, dict] = {}
+    debug_offenders: list[str] = []
+    if args.strip_debug or args.vmlinux_symvers is not None:
+        mod_prefix_b = b"lib/modules/5.15/"
+        for ename, _efields, edata in rb_entries:
+            if not ename.endswith(b".ko"):
+                continue
+            info = parse_elf64_ko(edata)
+            if args.strip_debug and (info["debug_sections"] or not info["has_symtab"]):
+                debug_offenders.append(ename.decode("utf-8", errors="replace"))
+            if ename.startswith(mod_prefix_b):
+                rel_mod = ename[len(mod_prefix_b) :].decode("utf-8")
+                if "/" not in rel_mod:
+                    boot_ko_elfs[rel_mod] = info
+        if debug_offenders:
+            raise ValueError(f"GATE FAIL: .ko debug sections or missing symtab: {debug_offenders[:5]}")
+
+    abi_report = None
+    if args.vmlinux_symvers is not None:
+        vmlinux_crcs = load_vmlinux_symvers(args.vmlinux_symvers)
+        vendor_ko_elfs: dict[str, dict] = {}
+        if args.vendor_modules_dir is not None:
+            vendor_raw = load_vendor_module_dir(args.vendor_modules_dir)
+            vendor_ko_elfs = {k: parse_elf64_ko(v) for k, v in vendor_raw.items()}
+        abi_report = evaluate_abi_closure(
+            vmlinux_crcs,
+            boot_ko_elfs,
+            vendor_ko_elfs=vendor_ko_elfs,
+            allowed_mismatches=set(args.allow_crc_mismatch),
+        )
+        if not abi_report["ok"]:
+            raise ValueError(
+                "GATE FAIL: ABI CRC closure failed (missing={}, unexpected_crc={})".format(
+                    abi_report["missing"][:5], abi_report["unexpected_crc_mismatches"][:5]
+                )
+            )
 
     report = {
         "board": args.board,
@@ -711,6 +931,12 @@ def main() -> None:
         },
         "module_tree_roundtrip_matches": True,
         "enforcing": args.enforcing,
+        "strip_debug": args.strip_debug,
+        "pre_strip_ko_bytes": pre_strip_ko_bytes,
+        "post_strip_ko_bytes": post_strip_ko_bytes,
+        "bootconfig_profile": args.bootconfig_profile,
+        "ksu_lkm": args.ksu_lkm,
+        "abi_closure": abi_report,
         "cmdline": cmdline,
         "gates": {
             "target_identity_match": migration["target"] == args.board,
@@ -739,6 +965,9 @@ def main() -> None:
             "module_paths_unique": len({row["path"] for row in module_files}) == len(module_files),
             "bootconfig_present": bc_footer.endswith(b"#BOOTCONFIG\n") and "bootconfig" in cmdline.split(),
             "cmdline_under_512b": len(cmdline.encode("ascii")) <= 511,
+            "zero_bad_cpio_modes": len(bad_modes) == 0,
+            "zero_debug_sections": (len(debug_offenders) == 0) if args.strip_debug else None,
+            "abi_closure_ok": abi_report["ok"] if abi_report is not None else None,
             "boot_v2_roundtrip_matches": True,
             "kernel_sha256_matches_input": sha256_bytes(readback.kernel) == kernel_input_sha256,
         },
@@ -763,7 +992,13 @@ def main() -> None:
             report["kernel_sha256_matches_input"] = (
                 report["kernel_readback_sha256"] == kernel_input_sha256
             )
-            verify_module_ramdisk(disk_readback.ramdisk, bc_footer, module_files, module_contents)
+            verify_module_ramdisk(
+                disk_readback.ramdisk,
+                bc_footer,
+                module_files,
+                staged_contents,
+                allow_gz_pad=(args.bootconfig_profile == "unified"),
+            )
             report["gates"]["boot_v2_roundtrip_matches"] = True
             report["gates"]["module_tree_roundtrip_matches"] = True
             report["gates"]["kernel_sha256_matches_input"] = report["kernel_sha256_matches_input"]
