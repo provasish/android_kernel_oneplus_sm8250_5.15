@@ -363,7 +363,17 @@ static void usb_charger_init(struct usb_phy *usb_phy)
 
 static int usb_add_extcon(struct usb_phy *x)
 {
-	int ret;
+	static const struct {
+		unsigned int id;
+		const char *name;
+	} charger_cables[] = {
+		{ EXTCON_CHG_USB_SDP, "SDP" },
+		{ EXTCON_CHG_USB_CDP, "CDP" },
+		{ EXTCON_CHG_USB_DCP, "DCP" },
+		{ EXTCON_CHG_USB_ACA, "ACA" },
+	};
+	unsigned int nregistered = 0;
+	int ret, i;
 
 	if (of_property_read_bool(x->dev->of_node, "extcon")) {
 		x->edev = extcon_get_edev_by_phandle(x->dev, 0);
@@ -386,43 +396,35 @@ static int usb_add_extcon(struct usb_phy *x)
 				return ret;
 			}
 		} else {
-			x->type_nb.notifier_call = usb_phy_get_charger_type;
+			for (i = 0; i < ARRAY_SIZE(charger_cables); i++) {
+				ret = extcon_get_state(x->edev, charger_cables[i].id);
+				if (ret == -EINVAL)
+					continue;
+				if (ret < 0) {
+					dev_err(x->dev,
+						"query extcon USB %s support failed.\n",
+						charger_cables[i].name);
+					return ret;
+				}
 
-			ret = devm_extcon_register_notifier(x->dev, x->edev,
-							    EXTCON_CHG_USB_SDP,
-							    &x->type_nb);
-			if (ret) {
-				dev_err(x->dev,
-					"register extcon USB SDP failed.\n");
-				return ret;
+				x->type_nb.notifier_call = usb_phy_get_charger_type;
+
+				ret = devm_extcon_register_notifier(x->dev, x->edev,
+								    charger_cables[i].id,
+								    &x->type_nb);
+				if (ret) {
+					dev_err(x->dev,
+						"register extcon USB %s failed.\n",
+						charger_cables[i].name);
+					return ret;
+				}
+				nregistered++;
 			}
 
-			ret = devm_extcon_register_notifier(x->dev, x->edev,
-							    EXTCON_CHG_USB_CDP,
-							    &x->type_nb);
-			if (ret) {
-				dev_err(x->dev,
-					"register extcon USB CDP failed.\n");
-				return ret;
-			}
-
-			ret = devm_extcon_register_notifier(x->dev, x->edev,
-							    EXTCON_CHG_USB_DCP,
-							    &x->type_nb);
-			if (ret) {
-				dev_err(x->dev,
-					"register extcon USB DCP failed.\n");
-				return ret;
-			}
-
-			ret = devm_extcon_register_notifier(x->dev, x->edev,
-							    EXTCON_CHG_USB_ACA,
-							    &x->type_nb);
-			if (ret) {
-				dev_err(x->dev,
-					"register extcon USB ACA failed.\n");
-				return ret;
-			}
+			if (!nregistered)
+				dev_info(x->dev,
+					 "extcon device %s supports no USB charger cables; charger type tracking disabled\n",
+					 extcon_get_edev_name(x->edev));
 		}
 
 		if (x->id_nb.notifier_call) {
