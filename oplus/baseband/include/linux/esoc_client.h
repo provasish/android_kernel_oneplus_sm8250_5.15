@@ -7,6 +7,7 @@
 #ifndef __ESOC_CLIENT_H_
 #define __ESOC_CLIENT_H_
 
+#include <linux/atomic.h>
 #include <linux/device.h>
 #include <linux/esoc_ctrl.h>
 #include <linux/notifier.h>
@@ -38,56 +39,66 @@ struct esoc_desc {
 };
 
 #if IS_ENABLED(CONFIG_QCOM_ESOC_CLIENT)
+extern atomic_t esoc_mdm_crashed;
+
 /* Can return probe deferral */
 struct esoc_desc *devm_register_esoc_client(struct device *dev,
-							const char *name);
+					    const char *name);
 void devm_unregister_esoc_client(struct device *dev,
-						struct esoc_desc *esoc_desc);
+				 struct esoc_desc *esoc_desc);
 int esoc_register_client_notifier(struct notifier_block *nb);
 int esoc_register_client_hook(struct esoc_desc *desc,
-				struct esoc_client_hook *client_hook);
+			      struct esoc_client_hook *client_hook);
 int esoc_unregister_client_hook(struct esoc_desc *desc,
 				struct esoc_client_hook *client_hook);
-int fx3_esoc_register_client_hook(int esoc_id,
+int esoc_register_client_hook_by_id(int esoc_id,
 				    struct esoc_client_hook *client_hook);
-int fx3_esoc_unregister_client_hook(int esoc_id,
+int esoc_unregister_client_hook_by_id(int esoc_id,
 				      struct esoc_client_hook *client_hook);
+int esoc_report_silent_hang(int esoc_id, const char *reason);
 
 #else
-struct esoc_desc *devm_register_esoc_client(struct device *dev,
-							const char *name)
+static inline struct esoc_desc *devm_register_esoc_client(struct device *dev,
+							  const char *name)
 {
 	return NULL;
 }
 
-void devm_unregister_esoc_client(struct device *dev,
-						struct esoc_desc *esoc_desc)
+static inline void devm_unregister_esoc_client(struct device *dev,
+					       struct esoc_desc *esoc_desc)
 {
 }
 
-int esoc_register_client_notifier(struct notifier_block *nb)
-{
-	return -EPERM;
-}
-
-int esoc_register_client_hook(struct esoc_desc *desc,
-				struct esoc_client_hook *client_hook)
+static inline int esoc_register_client_notifier(struct notifier_block *nb)
 {
 	return -EPERM;
 }
 
-int esoc_unregister_client_hook(struct esoc_desc *desc,
-				struct esoc_client_hook *client_hook)
+static inline int esoc_register_client_hook(struct esoc_desc *desc,
+					    struct esoc_client_hook *client_hook)
 {
 	return -EPERM;
 }
-int fx3_esoc_register_client_hook(int esoc_id,
-				    struct esoc_client_hook *client_hook)
+
+static inline int esoc_unregister_client_hook(struct esoc_desc *desc,
+					      struct esoc_client_hook *client_hook)
 {
 	return -EPERM;
 }
-int fx3_esoc_unregister_client_hook(int esoc_id,
-				      struct esoc_client_hook *client_hook)
+
+static inline int esoc_register_client_hook_by_id(int esoc_id,
+						  struct esoc_client_hook *client_hook)
+{
+	return -EPERM;
+}
+
+static inline int esoc_unregister_client_hook_by_id(int esoc_id,
+						    struct esoc_client_hook *client_hook)
+{
+	return -EPERM;
+}
+
+static inline int esoc_report_silent_hang(int esoc_id, const char *reason)
 {
 	return -EPERM;
 }

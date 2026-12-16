@@ -66,17 +66,12 @@ static int sdx50m_toggle_soft_reset(struct mdm_ctrl *mdm, bool atomic)
 }
 
 /*
- * FX3: qpnp_pon_modem_pwr_off() performs the PMX55 SPMI warm reset that starts
- * the SDX55M PBL.  It is exported with EXPORT_SYMBOL (not _GPL) by
+ * qpnp_pon_modem_pwr_off() performs the PMX55 SPMI warm reset that starts
+ * the SDX55M PBL. It is exported with EXPORT_SYMBOL (not _GPL) by
  * /vendor/lib/modules/5.15/qpnp_power_on.ko, and this kernel's __symbol_get()
- * refuses non-GPL-only exports ("failing symbol_get of non-GPLONLY symbol"),
- * which is why the previous runtime lookup failed and the warm reset was
- * skipped.  Link against it directly instead; the provider's CRC
- * (0x1d143659) is pinned in qpnp-provider.Module.symvers and matches the
- * prototype in include/linux/input/qpnp-power-on.h.
+ * refuses non-GPL-only exports, so link against it directly instead.
  *
- * qcom_esoc.ko therefore depends on qpnp_power_on.ko.  Load order is handled
- * by modprobe/modules.dep; the module must be loaded after qpnp_power_on.ko.
+ * qcom_esoc.ko therefore depends on qpnp_power_on.ko.
  */
 void mdm_pon_release(void)
 {

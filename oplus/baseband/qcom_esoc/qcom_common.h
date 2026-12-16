@@ -3,7 +3,7 @@
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  *
- * FX3 A1 out-of-tree subset of msm-kernel drivers/remoteproc/qcom_common.h
+ * Out-of-tree subset of msm-kernel drivers/remoteproc/qcom_common.h
  * (msm-kernel 8b939bbf6d30).  Only the declarations consumed by the ESOC
  * sources are kept.  The sysmon prototypes are copied verbatim and are
  * declared unconditionally because the providers live in the already

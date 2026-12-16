@@ -16,9 +16,12 @@
 /* Default number of powerup trial requests per session */
 #define ESOC_DEF_PON_REQ	3
 #define ESOC_MAX_PON_TRIES	5
-/* FX3 bring-up: never panic by default on SDX boot failure */
+/* Never panic AP by default on SDX boot failure */
 #define BOOT_FAIL_ACTION_DEF	BOOT_FAIL_ACTION_NOP
 #define S3_RESET_DELAY_MS	1000
+#define ESOC_COLD_PON_TIMEOUT_MS	120000U
+#define ESOC_AUTO_PON_TIMEOUT_MS	10000U
+#define ESOC_SILENT_REASON_LEN		64
 
 enum esoc_pon_state {
 	PON_INIT,
@@ -55,14 +58,51 @@ struct mdm_drv {
 	struct work_struct ssr_work;
 	struct notifier_block esoc_restart;
 	struct mutex poff_lock;
+	spinlock_t ssr_lock;
+	bool ssr_in_progress;
+	bool ssr_failed_latched;
+	bool silent_hang_pending;
+	char silent_hang_reason[ESOC_SILENT_REASON_LEN];
+	unsigned long last_ssr_jiffies;
+	u32 ssr_attempts;
+	u32 ssr_successes;
 	atomic_t boot_fail_action;
 	atomic_t n_pon_tries;
 };
 #define to_mdm_drv(d) container_of(d, struct mdm_drv, cmd_eng)
 
-static bool fx3_skip_ssr_on_crash = true;
-module_param(fx3_skip_ssr_on_crash, bool, 0644);
+/*
+ * Controlled Warm-SSR policy:
+ *   ssr_max_retries=0 (default): preserve AP/ADB and crash evidence only.
+ *   ssr_max_retries>0: allow bounded Warm-SSR attempts separated by
+ *     ssr_cooldown_sec; a single failed recovery latches ssr_failed_latched=1
+ *     to prevent reboot/reload loops.
+ */
+static unsigned int esoc_ssr_max_retries;
+module_param_named(ssr_max_retries, esoc_ssr_max_retries, uint, 0644);
+MODULE_PARM_DESC(ssr_max_retries, "Max controlled Warm-SSR attempts per boot (default 0 = disabled)");
 
+static unsigned int esoc_ssr_cooldown_sec = 120;
+module_param_named(ssr_cooldown_sec, esoc_ssr_cooldown_sec, uint, 0644);
+MODULE_PARM_DESC(ssr_cooldown_sec, "Minimum seconds between Warm-SSR attempts (default 120)");
+
+static unsigned int esoc_ssr_pon_timeout_ms = 60000;
+module_param_named(ssr_pon_timeout_ms, esoc_ssr_pon_timeout_ms, uint, 0644);
+MODULE_PARM_DESC(ssr_pon_timeout_ms, "Bounded PON completion timeout during Warm-SSR in ms (default 60000)");
+
+static unsigned int esoc_ssr_attempts;
+module_param_named(ssr_attempts, esoc_ssr_attempts, uint, 0444);
+MODULE_PARM_DESC(ssr_attempts, "Total Warm-SSR attempts issued this boot");
+
+static unsigned int esoc_ssr_successes;
+module_param_named(ssr_successes, esoc_ssr_successes, uint, 0444);
+MODULE_PARM_DESC(ssr_successes, "Total Warm-SSR recoveries completed this boot");
+
+static unsigned int esoc_ssr_failed_latched;
+module_param_named(ssr_failed_latched, esoc_ssr_failed_latched, uint, 0444);
+MODULE_PARM_DESC(ssr_failed_latched, "1 if Warm-SSR latched after a failed recovery or exhausted budget");
+
+static int esoc_client_link_power_on(struct esoc_clink *esoc_clink, unsigned int flags);
 static void esoc_client_link_power_off(struct esoc_clink *esoc_clink, unsigned int flags);
 static void esoc_client_link_mdm_crash(struct esoc_clink *esoc_clink);
 
@@ -126,6 +166,7 @@ static int esoc_msm_restart_handler(struct notifier_block *nb, unsigned long act
 			mutex_unlock(&mdm_drv->poff_lock);
 			return NOTIFY_OK;
 		}
+		mdm_drv->mode = SHUTDOWN;
 		esoc_client_link_power_off(esoc_clink, ESOC_HOOK_MDM_DOWN);
 		esoc_mdm_log("Reboot notifier: Notifying esoc of cold reboot\n");
 		dev_dbg(&esoc_clink->dev, "Notifying esoc of cold reboot\n");
@@ -197,33 +238,159 @@ static void mdm_handle_clink_evt(enum esoc_evt evt, struct esoc_eng *eng)
 static void mdm_ssr_fn(struct work_struct *work)
 {
 	struct mdm_drv *mdm_drv = container_of(work, struct mdm_drv, ssr_work);
-	struct mdm_ctrl *mdm = get_esoc_clink_data(mdm_drv->esoc_clink);
+	struct esoc_clink *esoc_clink = mdm_drv->esoc_clink;
+	unsigned long flags;
+	unsigned int max_retries, cooldown_sec;
+	bool is_silent_hang;
+	char reason[ESOC_SILENT_REASON_LEN];
+	bool do_ssr = false;
 
 	/* Wait for pon to complete. Start SSR only if pon is success */
 	wait_for_completion(&mdm_drv->ssr_ready);
 	if (mdm_drv->pon_state != PON_SUCCESS) {
-		esoc_mdm_log("Got errfatal but ignoring as boot failed\n");
+		spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+		mdm_drv->silent_hang_pending = false;
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+		esoc_mdm_log("Got crash/hang but ignoring as boot failed\n");
 		return;
 	}
 
-	esoc_client_link_mdm_crash(mdm_drv->esoc_clink);
-	if (fx3_skip_ssr_on_crash) {
-		dev_err(&mdm_drv->esoc_clink->dev,
-			"fx3_esoc: modem crashed, skipping broken warm-SSR to preserve AP/ADB\n");
+	spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+	is_silent_hang = mdm_drv->silent_hang_pending;
+	strscpy(reason, mdm_drv->silent_hang_reason, sizeof(reason));
+	spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+
+	/* Block PCIe BAR0 MMIO immediately before any SSR or link action */
+	atomic_set(&esoc_mdm_crashed, 1);
+	smp_wmb();
+	esoc_client_link_mdm_crash(esoc_clink);
+
+	max_retries = READ_ONCE(esoc_ssr_max_retries);
+	cooldown_sec = READ_ONCE(esoc_ssr_cooldown_sec);
+
+	spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+	if (mdm_drv->ssr_in_progress) {
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+		dev_warn(&esoc_clink->dev,
+			 "qcom_esoc: SSR already in progress; coalescing duplicate event\n");
 		return;
 	}
-	mdm_wait_for_status_low(mdm, false);
-	esoc_mdm_log("Starting SSR work\n");
+	if (mdm_drv->ssr_failed_latched) {
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+		dev_err(&esoc_clink->dev,
+			"qcom_esoc: SSR in FAILED_LATCHED state; preserving AP/ADB evidence\n");
+		return;
+	}
+	if (max_retries == 0) {
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+		dev_err(&esoc_clink->dev,
+			"qcom_esoc: modem %s (%s); Warm-SSR disabled (ssr_max_retries=0), preserving AP/ADB\n",
+			is_silent_hang ? "silent hang" : "crashed",
+			is_silent_hang ? reason : "hw_crash");
+		return;
+	}
+	if (mdm_drv->ssr_attempts >= max_retries) {
+		mdm_drv->ssr_failed_latched = true;
+		esoc_ssr_failed_latched = 1;
+		if (esoc_clink->rproc)
+			esoc_clink->rproc->recovery_disabled = true;
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+		dev_err(&esoc_clink->dev,
+			"qcom_esoc: SSR budget exhausted (%u/%u); latching FAILED_LATCHED\n",
+			mdm_drv->ssr_attempts, max_retries);
+		return;
+	}
+	if (mdm_drv->ssr_attempts > 0 && cooldown_sec > 0 &&
+	    time_before(jiffies, mdm_drv->last_ssr_jiffies + cooldown_sec * HZ)) {
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+		dev_warn(&esoc_clink->dev,
+			 "qcom_esoc: SSR suppressed by %us cooldown; preserving AP/ADB\n",
+			 cooldown_sec);
+		return;
+	}
+
+	mdm_drv->ssr_in_progress = true;
+	mdm_drv->ssr_attempts++;
+	mdm_drv->last_ssr_jiffies = jiffies;
+	esoc_ssr_attempts = mdm_drv->ssr_attempts;
+	if (esoc_clink->rproc) {
+		esoc_clink->rproc->recovery_disabled = false;
+		do_ssr = true;
+	} else {
+		mdm_drv->ssr_in_progress = false;
+	}
+	spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+
+	if (!do_ssr)
+		return;
+
+	dev_warn(&esoc_clink->dev,
+		 "qcom_esoc: starting controlled Warm-SSR attempt %u/%u (cause=%s)\n",
+		 mdm_drv->ssr_attempts, max_retries,
+		 is_silent_hang ? reason : "hw_crash");
+	esoc_mdm_log("Starting controlled Warm-SSR attempt %u/%u (cause=%s)\n",
+		     mdm_drv->ssr_attempts, max_retries,
+		     is_silent_hang ? reason : "hw_crash");
 
 	/*
-	 * If restarting esoc fails, the SSR framework triggers a kernel panic
+	 * Do NOT call mdm_wait_for_status_low() here before MHI/RC2 are torn
+	 * down in mdm_rproc_shutdown(); issuing SPMI reset while PCIe/MHI is
+	 * still active risks an AP AXI bus hang.
 	 */
-	esoc_clink_request_ssr(mdm_drv->esoc_clink);
+	esoc_clink_request_ssr(esoc_clink);
 }
 
-static void esoc_client_link_power_on(struct esoc_clink *esoc_clink, unsigned int flags)
+int esoc_report_silent_hang(int esoc_id, const char *reason)
 {
-	int i;
+	struct esoc_clink *esoc_clink;
+	struct mdm_drv *mdm_drv;
+	unsigned long flags;
+	int ret = 0;
+
+	esoc_clink = get_esoc_clink(esoc_id);
+	if (IS_ERR_OR_NULL(esoc_clink))
+		return -ENODEV;
+
+	mdm_drv = esoc_get_drv_data(esoc_clink);
+	if (!mdm_drv) {
+		put_esoc_clink(esoc_clink);
+		return -ENODEV;
+	}
+
+	spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+	if (mdm_drv->ssr_failed_latched) {
+		ret = -EPERM;
+	} else if (mdm_drv->ssr_in_progress) {
+		ret = -EALREADY;
+	} else if (mdm_drv->mode != RUN) {
+		ret = -EBUSY;
+	} else {
+		mdm_drv->mode = CRASH;
+		mdm_drv->silent_hang_pending = true;
+		strscpy(mdm_drv->silent_hang_reason,
+			(reason && reason[0]) ? reason : "silent_hang",
+			sizeof(mdm_drv->silent_hang_reason));
+	}
+	spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+
+	if (!ret) {
+		esoc_mdm_log("Silent hang reported: %s; scheduling ssr_work\n",
+			     mdm_drv->silent_hang_reason);
+		dev_warn(&esoc_clink->dev,
+			 "qcom_esoc: silent hang reported (%s); scheduling SSR evaluation\n",
+			 mdm_drv->silent_hang_reason);
+		queue_work(mdm_drv->mdm_queue, &mdm_drv->ssr_work);
+	}
+
+	put_esoc_clink(esoc_clink);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(esoc_report_silent_hang);
+
+static int esoc_client_link_power_on(struct esoc_clink *esoc_clink, unsigned int flags)
+{
+	int i, ret = 0;
+	bool invoked = false;
 	struct esoc_client_hook *client_hook;
 
 	dev_dbg(&esoc_clink->dev, "Calling power_on hooks\n");
@@ -231,9 +398,26 @@ static void esoc_client_link_power_on(struct esoc_clink *esoc_clink, unsigned in
 
 	for (i = 0; i < ESOC_MAX_HOOKS; i++) {
 		client_hook = esoc_clink->client_hook[i];
-		if (client_hook && client_hook->esoc_link_power_on)
-			client_hook->esoc_link_power_on(client_hook->priv, flags);
+		if (client_hook && client_hook->esoc_link_power_on) {
+			invoked = true;
+			ret = client_hook->esoc_link_power_on(client_hook->priv, flags);
+			if (ret) {
+				dev_err(&esoc_clink->dev,
+					"qcom_esoc: power_on hook '%s' failed: %d\n",
+					client_hook->name ? client_hook->name : "unknown",
+					ret);
+				esoc_mdm_log("power_on hook failed: %d\n", ret);
+				return ret;
+			}
+		}
 	}
+
+	if (!invoked) {
+		atomic_set(&esoc_mdm_crashed, 0);
+		smp_wmb();
+	}
+
+	return 0;
 }
 
 static void esoc_client_link_power_off(struct esoc_clink *esoc_clink, unsigned int flags)
@@ -291,27 +475,59 @@ static int mdm_rproc_shutdown(struct rproc *rproc)
 
 	mutex_lock(&mdm_drv->poff_lock);
 	if (mdm_drv->mode == CRASH || mdm_drv->mode == PEER_CRASH) {
-		esoc_mdm_log("Shutdown in crash mode\n");
-		mdm_wait_for_status_low(mdm, false);
-		if (mdm_dbg_stall_cmd(ESOC_PREPARE_DEBUG)) {
-			/* We want to mask debug command.
-			 * In this case return success
-			 * to move to next stage
-			 */
-			goto unlock;
-		}
+		unsigned long flags;
+		bool is_silent_hang;
 
-		esoc_clink_queue_request(ESOC_REQ_CRASH_SHUTDOWN, esoc_clink);
+		spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+		is_silent_hang = mdm_drv->silent_hang_pending;
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+
+		esoc_mdm_log("Shutdown in crash mode (silent_hang=%d)\n", is_silent_hang);
+
+		/*
+		 * Always block BAR0 MMIO and tear down MHI / suspend PCIe RC2
+		 * BEFORE resetting or signaling the modem to prevent AXI hang.
+		 */
+		atomic_set(&esoc_mdm_crashed, 1);
+		smp_wmb();
 		esoc_client_link_power_off(esoc_clink, ESOC_HOOK_MDM_CRASH);
 
-		esoc_mdm_log("Executing the ESOC_PREPARE_DEBUG command\n");
-		ret = clink_ops->cmd_exe(ESOC_PREPARE_DEBUG, esoc_clink);
-		if (ret) {
-			esoc_mdm_log("ESOC_PREPARE_DEBUG command failed\n");
-			dev_err(&esoc_clink->dev, "failed to enter debug\n");
-			goto unlock;
+		if (is_silent_hang) {
+			/*
+			 * Controlled silent-hang recovery: do not fabricate a
+			 * hardware errfatal GPIO or double-queue shutdown
+			 * requests (ESOC_FORCE_PWR_OFF queues ESOC_REQ_SHUTDOWN
+			 * and triggers SPMI warm reset cleanly).
+			 */
+			esoc_mdm_log("Silent hang shutdown: executing ESOC_FORCE_PWR_OFF\n");
+			ret = clink_ops->cmd_exe(ESOC_FORCE_PWR_OFF, esoc_clink);
+			if (ret) {
+				dev_err(&esoc_clink->dev,
+					"qcom_esoc: silent hang force power off failed: %d\n",
+					ret);
+				goto unlock;
+			}
+			mdm_drv->mode = PWR_OFF;
+		} else {
+			esoc_clink_queue_request(ESOC_REQ_CRASH_SHUTDOWN, esoc_clink);
+			mdm_wait_for_status_low(mdm, false);
+			if (mdm_dbg_stall_cmd(ESOC_PREPARE_DEBUG)) {
+				/* We want to mask debug command.
+				 * In this case return success
+				 * to move to next stage
+				 */
+				goto unlock;
+			}
+
+			esoc_mdm_log("Executing the ESOC_PREPARE_DEBUG command\n");
+			ret = clink_ops->cmd_exe(ESOC_PREPARE_DEBUG, esoc_clink);
+			if (ret) {
+				esoc_mdm_log("ESOC_PREPARE_DEBUG command failed\n");
+				dev_err(&esoc_clink->dev, "failed to enter debug\n");
+				goto unlock;
+			}
+			mdm_drv->mode = IN_DEBUG;
 		}
-		mdm_drv->mode = IN_DEBUG;
 	} else {
 		esoc_mdm_log("Graceful shutdown mode\n");
 		if (mdm_drv->mode == PWR_OFF) {
@@ -319,7 +535,13 @@ static int mdm_rproc_shutdown(struct rproc *rproc)
 			goto unlock;
 		}
 		/*
-		 * FX3: always tear down MHI and suspend PCIe RC2 BEFORE resetting
+		 * Mark SHUTDOWN (<= CRASH) before tearing down MHI so any
+		 * errfatal edge emitted by SDX55M while PCIe/MHI goes down
+		 * does not queue a spurious SSR work item.
+		 */
+		mdm_drv->mode = SHUTDOWN;
+		/*
+		 * Always tear down MHI and suspend PCIe RC2 BEFORE resetting
 		 * or powering off SDX55M to prevent dead-link PCIe BAR0 MMIO hang.
 		 */
 		esoc_client_link_power_off(esoc_clink, ESOC_HOOK_MDM_DOWN);
@@ -421,16 +643,24 @@ static int mdm_handle_boot_fail(struct esoc_clink *esoc_clink, u8 *pon_trial)
 
 static int mdm_rproc_powerup(struct rproc *rproc)
 {
-	int ret;
+	int ret = 0;
 	struct esoc_clink *esoc_clink = container_of(rproc->dev.parent, struct esoc_clink, dev);
 	struct mdm_drv *mdm_drv = esoc_get_drv_data(esoc_clink);
 	const struct esoc_clink_ops * const clink_ops = esoc_clink->clink_ops;
-	int timeout = INT_MAX;
+	unsigned int timeout_ms = ESOC_COLD_PON_TIMEOUT_MS;
+	unsigned long flags;
+	bool in_ssr;
 	u8 pon_trial = 0;
 
-	esoc_mdm_log("Powerup request from SSR\n");
+	spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+	in_ssr = mdm_drv->ssr_in_progress;
+	spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+
+	esoc_mdm_log("Powerup request from SSR (in_ssr=%d)\n", in_ssr);
 
 	do {
+		unsigned int hook_flags = 0;
+
 		esoc_mdm_log("Boot trial: %d\n", pon_trial);
 		if (!esoc_clink->auto_boot &&
 			!esoc_req_eng_enabled(esoc_clink)) {
@@ -439,75 +669,131 @@ static int mdm_rproc_powerup(struct rproc *rproc)
 			/* killable: an opener of /dev/subsys_esoc0 can be killed */
 			if (wait_for_completion_killable(&mdm_drv->req_eng_wait)) {
 				esoc_mdm_log("Req eng wait killed\n");
-				return -EINTR;
+				ret = -EINTR;
+				goto out_finalize;
 			}
 		}
 		esoc_mdm_log("Req eng available\n");
+
+		/*
+		 * Reset completions and pon_state BEFORE issuing ESOC_PWR_ON so
+		 * Warm-SSR never consumes a stale PON_SUCCESS from the prior boot.
+		 */
+		mdm_drv->pon_state = PON_INIT;
+		reinit_completion(&mdm_drv->pon_done);
+		reinit_completion(&mdm_drv->ssr_ready);
+
 		if (mdm_drv->mode == PWR_OFF) {
 			esoc_mdm_log("In normal power-on mode\n");
-			if (mdm_dbg_stall_cmd(ESOC_PWR_ON))
-				return -EBUSY;
+			if (mdm_dbg_stall_cmd(ESOC_PWR_ON)) {
+				ret = -EBUSY;
+				goto out_finalize;
+			}
 			esoc_mdm_log("Executing the ESOC_PWR_ON command\n");
 			ret = clink_ops->cmd_exe(ESOC_PWR_ON, esoc_clink);
 			if (ret) {
 				esoc_mdm_log("ESOC_PWR_ON command failed\n");
 				dev_err(&esoc_clink->dev, "pwr on fail\n");
-				return ret;
+				goto out_finalize;
 			}
-			esoc_client_link_power_on(esoc_clink, 0);
+			hook_flags = in_ssr ? ESOC_HOOK_MDM_CRASH : 0;
+			ret = esoc_client_link_power_on(esoc_clink, hook_flags);
 		} else if (mdm_drv->mode == IN_DEBUG) {
 			esoc_mdm_log("In SSR power-on mode\n");
 			esoc_mdm_log("Executing the ESOC_EXIT_DEBUG command\n");
 			ret = clink_ops->cmd_exe(ESOC_EXIT_DEBUG, esoc_clink);
 			if (ret) {
-				esoc_mdm_log(
-				"ESOC_EXIT_DEBUG command failed\n");
+				esoc_mdm_log("ESOC_EXIT_DEBUG command failed\n");
 				dev_err(&esoc_clink->dev, "cannot exit debug mode\n");
-				return ret;
+				goto out_finalize;
 			}
 			mdm_drv->mode = PWR_OFF;
 			esoc_mdm_log("Executing the ESOC_PWR_ON command\n");
 			ret = clink_ops->cmd_exe(ESOC_PWR_ON, esoc_clink);
 			if (ret) {
 				dev_err(&esoc_clink->dev, "pwr on fail\n");
-				return ret;
+				goto out_finalize;
 			}
-			esoc_client_link_power_on(esoc_clink, ESOC_HOOK_MDM_CRASH);
+			hook_flags = ESOC_HOOK_MDM_CRASH;
+			ret = esoc_client_link_power_on(esoc_clink, hook_flags);
 		}
 
-		/*
-		 * In autoboot case, it is possible that we can forever wait for
-		 * boot completion, when esoc fails to boot. This is because
-		 * there is no helper application which can alert esoc driver
-		 * about boot failure. Prevent going to wait forever in such
-		 * case.
-		 */
+		if (ret) {
+			dev_err(&esoc_clink->dev,
+				"qcom_esoc: link power_on failed (%d); aborting boot trial %u\n",
+				ret, pon_trial);
+			ret = mdm_handle_boot_fail(esoc_clink, &pon_trial);
+			if (ret)
+				goto out_finalize;
+			continue;
+		}
+
 		if (esoc_clink->auto_boot)
-			timeout = 10 * HZ;
-		esoc_mdm_log("Modem turned-on. Waiting for pon_done notification..\n");
+			timeout_ms = ESOC_AUTO_PON_TIMEOUT_MS;
+		else if (in_ssr)
+			timeout_ms = READ_ONCE(esoc_ssr_pon_timeout_ms);
+		else
+			timeout_ms = ESOC_COLD_PON_TIMEOUT_MS;
+
+		esoc_mdm_log("Modem turned-on. Waiting (%ums) for pon_done notification..\n",
+			     timeout_ms);
 		ret = wait_for_completion_killable_timeout(&mdm_drv->pon_done,
-							   msecs_to_jiffies(timeout));
+							   msecs_to_jiffies(timeout_ms));
 		if (ret < 0) {
 			esoc_mdm_log("pon_done wait killed; cleaning up\n");
 			dev_err(&esoc_clink->dev, "powerup aborted by signal\n");
 			mdm_subsys_retry_powerup_cleanup(esoc_clink, 0);
-			return -EINTR;
+			ret = -EINTR;
+			goto out_finalize;
 		}
 		if (mdm_drv->pon_state == PON_FAIL || ret == 0) {
-			dev_err(&esoc_clink->dev, "booting failed\n");
-			esoc_mdm_log("booting failed\n");
+			dev_err(&esoc_clink->dev, "booting failed (pon_state=%d ret=%d)\n",
+				mdm_drv->pon_state, ret);
+			esoc_mdm_log("booting failed (pon_state=%d ret=%d)\n",
+				     mdm_drv->pon_state, ret);
 			ret = mdm_handle_boot_fail(esoc_clink, &pon_trial);
 			if (ret)
-				return ret;
+				goto out_finalize;
 		} else if (mdm_drv->pon_state == PON_RETRY) {
 			esoc_mdm_log("Boot failed. Doing cleanup and attempting to retry\n");
 			mdm_subsys_retry_powerup_cleanup(esoc_clink, 0);
 		} else if (mdm_drv->pon_state == PON_SUCCESS) {
+			ret = 0;
 			break;
 		}
 	} while (pon_trial <= atomic_read(&mdm_drv->n_pon_tries));
 
-	return 0;
+	if (mdm_drv->pon_state != PON_SUCCESS && ret == 0)
+		ret = -EIO;
+
+out_finalize:
+	if (in_ssr) {
+		spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
+		mdm_drv->ssr_in_progress = false;
+		mdm_drv->silent_hang_pending = false;
+		/* Re-arm gate so every future crash must re-pass budget/cooldown */
+		if (esoc_clink->rproc)
+			esoc_clink->rproc->recovery_disabled = true;
+		if (!ret && mdm_drv->pon_state == PON_SUCCESS) {
+			mdm_drv->ssr_successes++;
+			esoc_ssr_successes = mdm_drv->ssr_successes;
+		} else {
+			mdm_drv->ssr_failed_latched = true;
+			esoc_ssr_failed_latched = 1;
+		}
+		spin_unlock_irqrestore(&mdm_drv->ssr_lock, flags);
+
+		if (!ret && mdm_drv->pon_state == PON_SUCCESS)
+			dev_info(&esoc_clink->dev,
+				 "qcom_esoc: Warm-SSR completed cleanly (successes=%u/%u)\n",
+				 mdm_drv->ssr_successes, mdm_drv->ssr_attempts);
+		else
+			dev_err(&esoc_clink->dev,
+				"qcom_esoc: Warm-SSR failed (ret=%d); entered FAILED_LATCHED to preserve AP/ADB\n",
+				ret);
+	}
+
+	return ret;
 }
 
 static int mdm_rproc_elf_load_segments(struct rproc *rproc, const struct firmware *fw)
@@ -544,10 +830,11 @@ int esoc_ssr_probe(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 	if (!mdm_drv)
 		return -ENOMEM;
 	/*
-	 * FX3: initialise all state before the cmd engine (event callbacks)
+	 * Initialise all state before the cmd engine (event callbacks)
 	 * and the rproc (start/stop callbacks) become reachable.
 	 */
 	mutex_init(&mdm_drv->poff_lock);
+	spin_lock_init(&mdm_drv->ssr_lock);
 	init_completion(&mdm_drv->pon_done);
 	init_completion(&mdm_drv->ssr_ready);
 	init_completion(&mdm_drv->req_eng_wait);
