@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(src)/include -I$(src)/oplus_smb5
+
+obj-m += oplus_bq28z610_bms.o
+oplus_bq28z610_bms-y := oplus_gauge_bms/oplus_bq28z610_bms.o
+
+obj-m += qpnp-smb5-main.o
+qpnp-smb5-main-y := \
+	oplus_smb5/step-chg-jeita.o \
+	oplus_smb5/battery.o \
+	oplus_smb5/qpnp-smb5.o \
+	oplus_smb5/smb5-lib.o \
+	oplus_smb5/pmic-voter.o \
+	oplus_smb5/storm-watch.o \
+	oplus_smb5/schgm-flash.o \
+	oplus_smb5/battery-profile-loader.o \
+	oplus_smb5/smb5-iio.o \
+	oplus_smb5/smbx-get-chan.o
