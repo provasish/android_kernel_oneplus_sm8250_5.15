@@ -54,9 +54,16 @@ int oplus_panel_parse_bl_config(struct dsi_panel *panel)
 
 	rc = utils->read_u32(utils->data, "oplus,dsi-bl-normal-max-level", &val);
 	if (rc) {
-		LCD_INFO("[%s] oplus,dsi-bl-normal-max-level undefined, default to bl max\n",
-				panel->oplus_priv.vendor_name);
-		panel->bl_config.bl_normal_max_level = panel->bl_config.bl_max_level;
+		rc = utils->read_u32(utils->data, "qcom,mdss-dsi-bl-normal-max-level", &val);
+		if (rc) {
+			LCD_INFO("[%s] oplus/qcom bl-normal-max-level undefined, default to bl max\n",
+					panel->oplus_priv.vendor_name);
+			panel->bl_config.bl_normal_max_level = panel->bl_config.bl_max_level;
+		} else {
+			LCD_INFO("[%s] oplus bl-normal-max-level undefined, using qcom value %u\n",
+					panel->oplus_priv.vendor_name, val);
+			panel->bl_config.bl_normal_max_level = val;
+		}
 	} else {
 		panel->bl_config.bl_normal_max_level = val;
 	}
@@ -124,9 +131,20 @@ int oplus_panel_parse_bl_config(struct dsi_panel *panel)
 
 	rc = utils->read_u32(utils->data, "oplus,dsi-global-hbm-case-id", &val);
 	if (rc) {
-		LCD_INFO("[%s] oplus,dsi-global-hbm-case-id undefined, default to 0\n",
-				panel->oplus_priv.vendor_name);
-		val = GLOBAL_HBM_CASE_NONE;
+		if (panel->oplus_priv.vendor_name &&
+		    !strcmp(panel->oplus_priv.vendor_name, "S6E3HC3") &&
+		    panel->bl_config.bl_max_level == HBM_BASE_800NIT &&
+		    panel->bl_config.bl_normal_max_level <= PANEL_MAX_NOMAL_BRIGHTNESS) {
+			val = GLOBAL_HBM_CASE_4;
+			LCD_INFO("[%s] 4.19 S6E3HC3 panel detected (bl_max=%u, bl_norm=%u): enabling GLOBAL_HBM_CASE_4\n",
+					panel->oplus_priv.vendor_name,
+					panel->bl_config.bl_max_level,
+					panel->bl_config.bl_normal_max_level);
+		} else {
+			LCD_INFO("[%s] oplus,dsi-global-hbm-case-id undefined, default to 0\n",
+					panel->oplus_priv.vendor_name);
+			val = GLOBAL_HBM_CASE_NONE;
+		}
 	} else if (val >= GLOBAL_HBM_CASE_MAX) {
 		LCD_ERR("[%s] oplus,dsi-global-hbm-case-id is invalid:%d\n",
 				panel->oplus_priv.vendor_name, val);
@@ -258,22 +276,25 @@ int oplus_panel_global_hbm_mapping(struct dsi_panel *panel, u32 *backlight_level
 		break;
 	case GLOBAL_HBM_CASE_4:
 		global_hbm_switch_cmd = 0;
+		if (bl_lvl > HBM_BASE_800NIT)
+			bl_lvl = HBM_BASE_800NIT;
 		if (bl_lvl <= PANEL_MAX_NOMAL_BRIGHTNESS) {
-			if (oplus_global_hbm_flags) {
+			if (oplus_global_hbm_flags)
 				global_hbm_switch_cmd = DSI_CMD_HBM_EXIT_SWITCH;
-			}
-			bl_lvl = backlight_buf[bl_lvl];
+			bl_lvl = backlight_buf[min_t(u32, bl_lvl, ARRAY_SIZE(backlight_buf) - 1)];
 		} else if (bl_lvl > HBM_BASE_600NIT) {
-			if (!oplus_global_hbm_flags) {
+			if (!oplus_global_hbm_flags)
 				global_hbm_switch_cmd = DSI_CMD_HBM_ENTER_SWITCH;
-			}
 			global_hbm_dly = true;
-			bl_lvl = backlight_600_800nit_buf[bl_lvl - HBM_BASE_600NIT];
-		} else if (bl_lvl > PANEL_MAX_NOMAL_BRIGHTNESS) {
-			if (oplus_global_hbm_flags) {
+			bl_lvl = backlight_600_800nit_buf[
+				min_t(u32, bl_lvl - HBM_BASE_600NIT,
+				      ARRAY_SIZE(backlight_600_800nit_buf) - 1)];
+		} else {
+			if (oplus_global_hbm_flags)
 				global_hbm_switch_cmd = DSI_CMD_HBM_EXIT_SWITCH;
-			}
-			bl_lvl = backlight_500_600nit_buf[bl_lvl - PANEL_MAX_NOMAL_BRIGHTNESS];
+			bl_lvl = backlight_500_600nit_buf[
+				min_t(u32, bl_lvl - PANEL_MAX_NOMAL_BRIGHTNESS,
+				      ARRAY_SIZE(backlight_500_600nit_buf) - 1)];
 		}
 		break;
 	default:
