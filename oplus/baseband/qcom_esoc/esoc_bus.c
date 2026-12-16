@@ -11,8 +11,8 @@
 static DEFINE_IDA(esoc_ida);
 
 /*
- * FX3 bring-up safety: the msm ESOC panics the AP on MDM err-fatal and on
- * modem boot failure.  Default to never panic; only an explicit insmod
+ * SM8250 safety: stock msm ESOC panics the AP on MDM err-fatal and on
+ * modem boot failure. Default to never panic; only an explicit insmod
  * parameter (read-only afterwards) restores the stock behaviour.
  */
 bool esoc_allow_panic;
@@ -131,8 +131,8 @@ static void esoc_clink_release(struct device *dev)
 	struct esoc_clink *esoc_clink = to_esoc_clink(dev);
 
 	/*
-	 * FX3: every esoc_clink is devm_kzalloc()ed by the ext-mdm platform
-	 * driver, so it must not be kfree()d here (that double-freed on rmmod).
+	 * Every esoc_clink is devm_kzalloc()ed by the ext-mdm platform
+	 * driver, so it must not be kfree()d here (avoid double-free).
 	 * The id is released exactly once, here.
 	 */
 	ida_simple_remove(&esoc_ida, esoc_clink->id);
@@ -231,13 +231,14 @@ int esoc_clink_register_rproc(struct esoc_clink *esoc_clink)
 	}
 
 	/*
-	 * Keep remoteproc auto-recovery off: a crashed SDX stays in
-	 * RPROC_CRASHED until userspace shuts it down (no reboot loop).
+	 * Start with remoteproc auto-recovery off; mdm_ssr_fn() enables it
+	 * strictly per-attempt when ssr_max_retries budget and cooldown pass,
+	 * then immediately re-arms recovery_disabled after recovery finishes.
 	 */
 	esoc_clink->rproc->recovery_disabled = true;
 	esoc_clink->rproc->auto_boot = false;
 	/*
-	 * FX3: pass ssctl_instance=0 so sysmon_stop() does NOT send
+	 * Pass ssctl_instance=0 so sysmon_stop() does NOT send
 	 * SSCTL_SHUTDOWN_REQ to SDX55M before mdm_rproc_shutdown() tears down
 	 * MHI and suspends PCIe RC2 (otherwise SDX55M drops PCIe while MHI is
 	 * live, causing an AP AXI hard lock). Other subsystems (adsp/slpi/cdsp)
@@ -277,12 +278,21 @@ void esoc_clink_unregister_rproc(struct esoc_clink *esoc_clink)
 
 int esoc_clink_request_ssr(struct esoc_clink *esoc_clink)
 {
+	if (!esoc_clink || !esoc_clink->rproc)
+		return -ENODEV;
+
 	if (esoc_clink->rproc->recovery_disabled && esoc_allow_panic)
-		panic("Panicking, remoterpoc %s crashed\n", esoc_clink->rproc->name);
-	esoc_mdm_log("%s crashed; AP panic suppressed, reporting crash only\n",
-		     esoc_clink->rproc->name);
-	dev_err(&esoc_clink->dev, "%s crashed; AP panic suppressed (allow_panic=0)\n",
-		esoc_clink->rproc->name);
+		panic("Panicking, remoteproc %s crashed\n", esoc_clink->rproc->name);
+
+	esoc_mdm_log("%s crashed; reporting crash to remoteproc (recovery_disabled=%d allow_panic=%d)\n",
+		     esoc_clink->rproc->name,
+		     esoc_clink->rproc->recovery_disabled,
+		     esoc_allow_panic);
+	dev_warn(&esoc_clink->dev,
+		 "%s crashed; reporting crash to remoteproc (recovery_disabled=%d allow_panic=%d)\n",
+		 esoc_clink->rproc->name,
+		 esoc_clink->rproc->recovery_disabled,
+		 esoc_allow_panic);
 	rproc_report_crash(esoc_clink->rproc, RPROC_FATAL_ERROR);
 	return 0;
 }
@@ -464,7 +474,7 @@ int __init esoc_bus_init(void)
 		goto err_bus;
 	}
 	pr_debug("esoc bus registration done\n");
-	/* FX3: unwind on failure so a failed insmod leaves nothing behind */
+	/* Unwind on failure so a failed insmod leaves nothing behind */
 	ret = esoc_dev_init();
 	if (ret) {
 		pr_err("esoc userspace driver initialization failed\n");

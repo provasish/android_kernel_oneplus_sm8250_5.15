@@ -22,8 +22,8 @@ enum irq_mask {
 	IRQ_PBLRDY = 0x4,
 };
 
-atomic_t fx3_esoc_crashed = ATOMIC_INIT(0);
-EXPORT_SYMBOL_GPL(fx3_esoc_crashed);
+atomic_t esoc_mdm_crashed = ATOMIC_INIT(0);
+EXPORT_SYMBOL_GPL(esoc_mdm_crashed);
 
 
 static struct gpio_map {
@@ -87,7 +87,7 @@ static void mdm_enable_irqs(struct mdm_ctrl *mdm)
 	if (!mdm)
 		return;
 	esoc_mdm_log("Enabling the interrupts\n");
-	/* FX3: IRQ 0 means "not requested" (e.g. no PBLRDY on SDX55) */
+	/* IRQ 0 means "not requested" (e.g. no PBLRDY on SDX55M) */
 	if (mdm->irq_mask & IRQ_ERRFATAL) {
 		if (mdm->errfatal_irq > 0)
 			enable_irq(mdm->errfatal_irq);
@@ -136,7 +136,7 @@ static void mdm_deconfigure_ipc(struct mdm_ctrl *mdm)
 			gpio_free(MDM_GPIO(mdm, i));
 	}
 	/*
-	 * FX3: the workqueue is destroyed by the *_setup_hw() error path;
+	 * The workqueue is destroyed by the *_setup_hw() error path;
 	 * destroying it here too dereferenced a NULL mdm_queue there.
 	 */
 }
@@ -171,7 +171,11 @@ static int mdm_cmd_exe(enum esoc_cmd cmd, struct esoc_clink *esoc)
 
 	switch (cmd) {
 	case ESOC_PWR_ON:
-		atomic_set(&fx3_esoc_crashed, 0);
+		/*
+		 * Do NOT clear esoc_mdm_crashed here; the MHI PCI power_on
+		 * hook clears it only after RC2 resume and EP config/bridge
+		 * audit succeed, closing the BAR0 MMIO window during reset.
+		 */
 		if (esoc->auto_boot) {
 			/*
 			 * If esoc has already booted, we would have missed
@@ -351,28 +355,53 @@ static void mdm_get_restart_reason(struct work_struct *work)
 
 }
 
+#define MDM_STATUS_LOW_SLEEP_MS		20
+#define MDM_STATUS_LOW_MAX_WAIT_MS	2000
+
 void mdm_wait_for_status_low(struct mdm_ctrl *mdm, bool atomic)
 {
-	uint64_t timeout;
-	uint64_t now;
+	if (!atomic) {
+		unsigned long deadline =
+			jiffies + msecs_to_jiffies(MDM_STATUS_LOW_MAX_WAIT_MS);
 
-	esoc_mdm_log("Waiting for MDM2AP_STATUS to go LOW\n");
-	timeout = local_clock();
-	do_div(timeout, NSEC_PER_MSEC);
-	timeout += MDM_MODEM_TIMEOUT;
-	do {
-		if (gpio_get_value(MDM_GPIO(mdm, MDM2AP_STATUS)) == 0) {
-			esoc_mdm_log("MDM2AP_STATUS went LOW\n");
-			return;
+		esoc_mdm_log("Waiting (sleepable, <=%ums) for MDM2AP_STATUS to go LOW\n",
+			     MDM_STATUS_LOW_MAX_WAIT_MS);
+		while (time_before(jiffies, deadline)) {
+			if (gpio_get_value(MDM_GPIO(mdm, MDM2AP_STATUS)) == 0) {
+				esoc_mdm_log("MDM2AP_STATUS went LOW\n");
+				return;
+			}
+			msleep(MDM_STATUS_LOW_SLEEP_MS);
 		}
-		now = local_clock();
-		do_div(now, NSEC_PER_MSEC);
-	} while (!time_after64(now, timeout));
+		esoc_mdm_log("MDM2AP_STATUS didn't go LOW within %ums. Warm-resetting modem\n",
+			     MDM_STATUS_LOW_MAX_WAIT_MS);
+		dev_warn(mdm->dev, "MDM2AP status did not go low within %ums; issuing warm reset\n",
+			 MDM_STATUS_LOW_MAX_WAIT_MS);
+		mdm_toggle_soft_reset(mdm, false);
+		return;
+	}
 
-	esoc_mdm_log("MDM2AP_STATUS didn't go LOW. Warm-resetting modem\n");
-	dev_err(mdm->dev, "MDM2AP status did not go low\n");
+	{
+		uint64_t timeout;
+		uint64_t now;
 
-	mdm_toggle_soft_reset(mdm, atomic);
+		esoc_mdm_log("Waiting (atomic) for MDM2AP_STATUS to go LOW\n");
+		timeout = local_clock();
+		do_div(timeout, NSEC_PER_MSEC);
+		timeout += MDM_MODEM_TIMEOUT;
+		do {
+			if (gpio_get_value(MDM_GPIO(mdm, MDM2AP_STATUS)) == 0) {
+				esoc_mdm_log("MDM2AP_STATUS went LOW\n");
+				return;
+			}
+			now = local_clock();
+			do_div(now, NSEC_PER_MSEC);
+		} while (!time_after64(now, timeout));
+
+		esoc_mdm_log("MDM2AP_STATUS didn't go LOW. Warm-resetting modem\n");
+		dev_err(mdm->dev, "MDM2AP status did not go low\n");
+		mdm_toggle_soft_reset(mdm, true);
+	}
 }
 
 static void mdm_notify(enum esoc_notify notify, struct esoc_clink *esoc)
@@ -460,10 +489,10 @@ static irqreturn_t mdm_errfatal(int irq, void *dev_id)
 	dev = mdm->dev;
 	if (!mdm->ready)
 		goto mdm_pwroff_irq;
-	atomic_set(&fx3_esoc_crashed, 1);
+	atomic_set(&esoc_mdm_crashed, 1);
 	smp_wmb();
 	disable_irq_nosync(irq);
-	dev_err(dev, "fx3_esoc: MDM2AP_ERRFATAL -> fx3_esoc_crashed=1 (blocking PCIe BAR0 MMIO)\n");
+	dev_err(dev, "qcom_esoc: MDM2AP_ERRFATAL -> esoc_mdm_crashed=1 (blocking PCIe BAR0 MMIO)\n");
 	esoc = mdm->esoc;
 	esoc_mdm_log("MDM2AP_ERRFATAL IRQ received!\n");
 	dev_err(dev, "%s: mdm sent errfatal interrupt\n",
@@ -501,7 +530,7 @@ static irqreturn_t mdm_status_change(int irq, void *dev_id)
 	}
 	value = gpio_get_value(MDM_GPIO(mdm, MDM2AP_STATUS));
 	if (value == 0 && mdm->ready) {
-		atomic_set(&fx3_esoc_crashed, 1);
+		atomic_set(&esoc_mdm_crashed, 1);
 		smp_wmb();
 		esoc_mdm_log("Unexpected reset of external modem\n");
 		dev_err(dev, "unexpected reset external modem\n");
@@ -710,7 +739,7 @@ pblrdy_err:
 	return 0;
 fatal_err:
 	mdm_deconfigure_ipc(mdm);
-	/* FX3: ret may still hold 0 from of_property_read_u32() */
+	/* ret may still hold 0 from of_property_read_u32() */
 	return -EIO;
 
 }
@@ -1349,9 +1378,9 @@ static int mdm_remove(struct platform_device *pdev)
 	struct mdm_ctrl *mdm = platform_get_drvdata(pdev);
 
 	/*
-	 * FX3: the stock remove left both GPIO IRQs requested and the GPIOs
-	 * claimed, so an SDX status/err-fatal edge after rmmod jumped into
-	 * freed module text.  Tear down in reverse order of setup.
+	 * Stock remove left both GPIO IRQs requested and the GPIOs claimed,
+	 * so an SDX status/err-fatal edge after unload jumped into freed
+	 * module text. Tear down in reverse order of setup.
 	 */
 	esoc_clink_unregister(mdm->esoc);
 	mdm_free_irq(mdm);

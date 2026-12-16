@@ -190,7 +190,7 @@ int esoc_unregister_client_hook(struct esoc_desc *desc, struct esoc_client_hook 
 }
 EXPORT_SYMBOL(esoc_unregister_client_hook);
 
-int fx3_esoc_register_client_hook(int esoc_id,
+int esoc_register_client_hook_by_id(int esoc_id,
 				    struct esoc_client_hook *client_hook)
 {
 	struct esoc_clink *esoc_clink;
@@ -212,14 +212,14 @@ int fx3_esoc_register_client_hook(int esoc_id,
 
 	esoc_clink->client_hook[client_hook->prio] = client_hook;
 	dev_info(&esoc_clink->dev,
-		 "fx3_esoc: registered client hook '%s' (prio=%d)\n",
+		 "qcom_esoc: registered client hook '%s' (prio=%d)\n",
 		 client_hook->name ? client_hook->name : "unknown",
 		 client_hook->prio);
 	return 0;
 }
-EXPORT_SYMBOL(fx3_esoc_register_client_hook);
+EXPORT_SYMBOL(esoc_register_client_hook_by_id);
 
-int fx3_esoc_unregister_client_hook(int esoc_id,
+int esoc_unregister_client_hook_by_id(int esoc_id,
 				      struct esoc_client_hook *client_hook)
 {
 	struct esoc_clink *esoc_clink;
@@ -239,7 +239,7 @@ int fx3_esoc_unregister_client_hook(int esoc_id,
 
 	esoc_clink->client_hook[client_hook->prio] = NULL;
 	dev_info(&esoc_clink->dev,
-		 "fx3_esoc: unregistered client hook '%s' (prio=%d)\n",
+		 "qcom_esoc: unregistered client hook '%s' (prio=%d)\n",
 		 client_hook->name ? client_hook->name : "unknown",
 		 client_hook->prio);
 	/* Release both this lookup's ref and the register-time ref */
@@ -247,4 +247,4 @@ int fx3_esoc_unregister_client_hook(int esoc_id,
 	put_esoc_clink(esoc_clink);
 	return 0;
 }
-EXPORT_SYMBOL(fx3_esoc_unregister_client_hook);
+EXPORT_SYMBOL(esoc_unregister_client_hook_by_id);
