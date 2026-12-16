@@ -125,49 +125,49 @@ static const char * const iommu_ports[] = {
 static bool sdecustom = true;
 module_param(sdecustom, bool, 0400);
 
-static bool fx3_cold_takeover;
-module_param(fx3_cold_takeover, bool, 0400);
-MODULE_PARM_DESC(fx3_cold_takeover, "Quiesce the inherited Find X3 command route before KMS");
+static bool cold_takeover = true;
+module_param(cold_takeover, bool, 0400);
+MODULE_PARM_DESC(cold_takeover, "Quiesce the inherited bootloader command route before KMS");
 MODULE_PARM_DESC(sdecustom, "Enable customizations for sde clients");
 
-#include "fx3_disp_diag.h"
+#include "sde_disp_diag.h"
 
-atomic_t fx3_disp_enables = ATOMIC_INIT(0);
-atomic_t fx3_disp_disables = ATOMIC_INIT(0);
-atomic_t fx3_disp_set_power_cnt = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_power_mode = ATOMIC_INIT(-1);
-atomic_t fx3_disp_allow_bl = ATOMIC_INIT(0);
-atomic_t fx3_disp_unset_bl = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_bl_req = ATOMIC_INIT(-1);
-atomic_t fx3_disp_last_bl_wire = ATOMIC_INIT(-1);
-atomic_t fx3_disp_bl_inv = ATOMIC_INIT(-1);
-atomic_t fx3_disp_last_esd_0a = ATOMIC_INIT(-1);
-atomic_t fx3_disp_esd_cnt = ATOMIC_INIT(0);
-atomic_t fx3_disp_commits = ATOMIC_INIT(0);
-atomic_t fx3_disp_kickoffs = ATOMIC_INIT(0);
-atomic_t fx3_disp_wr_ptr_irqs = ATOMIC_INIT(0);
-atomic_t fx3_disp_rd_ptr_irqs = ATOMIC_INIT(0);
-atomic_t fx3_disp_pp_done_irqs = ATOMIC_INIT(0);
-atomic_t fx3_disp_ctl_done_irqs = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_crtc_active = ATOMIC_INIT(-1);
-atomic_t fx3_disp_last_plane_cnt = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_fb_id = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_fb_w = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_fb_h = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_fb_fmt = ATOMIC_INIT(0);
-atomic_t fx3_disp_last_lp_prop = ATOMIC_INIT(-1);
+atomic_t sde_disp_enables = ATOMIC_INIT(0);
+atomic_t sde_disp_disables = ATOMIC_INIT(0);
+atomic_t sde_disp_set_power_cnt = ATOMIC_INIT(0);
+atomic_t sde_disp_last_power_mode = ATOMIC_INIT(-1);
+atomic_t sde_disp_allow_bl = ATOMIC_INIT(0);
+atomic_t sde_disp_unset_bl = ATOMIC_INIT(0);
+atomic_t sde_disp_last_bl_req = ATOMIC_INIT(-1);
+atomic_t sde_disp_last_bl_wire = ATOMIC_INIT(-1);
+atomic_t sde_disp_bl_inv = ATOMIC_INIT(-1);
+atomic_t sde_disp_last_esd_0a = ATOMIC_INIT(-1);
+atomic_t sde_disp_esd_cnt = ATOMIC_INIT(0);
+atomic_t sde_disp_commits = ATOMIC_INIT(0);
+atomic_t sde_disp_kickoffs = ATOMIC_INIT(0);
+atomic_t sde_disp_wr_ptr_irqs = ATOMIC_INIT(0);
+atomic_t sde_disp_rd_ptr_irqs = ATOMIC_INIT(0);
+atomic_t sde_disp_pp_done_irqs = ATOMIC_INIT(0);
+atomic_t sde_disp_ctl_done_irqs = ATOMIC_INIT(0);
+atomic_t sde_disp_last_crtc_active = ATOMIC_INIT(-1);
+atomic_t sde_disp_last_plane_cnt = ATOMIC_INIT(0);
+atomic_t sde_disp_last_fb_id = ATOMIC_INIT(0);
+atomic_t sde_disp_last_fb_w = ATOMIC_INIT(0);
+atomic_t sde_disp_last_fb_h = ATOMIC_INIT(0);
+atomic_t sde_disp_last_fb_fmt = ATOMIC_INIT(0);
+atomic_t sde_disp_last_lp_prop = ATOMIC_INIT(-1);
 
-#define FX3_DISP_HEAD_MAX 1536
-#define FX3_DISP_TAIL_MAX 2048
+#define SDE_DISP_HEAD_MAX 1536
+#define SDE_DISP_TAIL_MAX 2048
 
-static DEFINE_SPINLOCK(fx3_disp_log_lock);
-static char fx3_disp_head[FX3_DISP_HEAD_MAX];
-static size_t fx3_disp_head_len;
-static char fx3_disp_tail[FX3_DISP_TAIL_MAX];
-static size_t fx3_disp_tail_len;
-static unsigned int fx3_disp_dropped;
+static DEFINE_SPINLOCK(sde_disp_log_lock);
+static char sde_disp_head[SDE_DISP_HEAD_MAX];
+static size_t sde_disp_head_len;
+static char sde_disp_tail[SDE_DISP_TAIL_MAX];
+static size_t sde_disp_tail_len;
+static unsigned int sde_disp_dropped;
 
-void fx3_disp_log(const char *fmt, ...)
+void sde_disp_log(const char *fmt, ...)
 {
 	char line[160];
 	va_list args;
@@ -187,105 +187,105 @@ void fx3_disp_log(const char *fmt, ...)
 		n = sizeof(line) - 1;
 	}
 
-	spin_lock_irqsave(&fx3_disp_log_lock, flags);
-	if (fx3_disp_head_len + n <= FX3_DISP_HEAD_MAX) {
-		memcpy(fx3_disp_head + fx3_disp_head_len, line, n);
-		fx3_disp_head_len += n;
+	spin_lock_irqsave(&sde_disp_log_lock, flags);
+	if (sde_disp_head_len + n <= SDE_DISP_HEAD_MAX) {
+		memcpy(sde_disp_head + sde_disp_head_len, line, n);
+		sde_disp_head_len += n;
 	} else {
-		if (n >= FX3_DISP_TAIL_MAX) {
-			memcpy(fx3_disp_tail, line, FX3_DISP_TAIL_MAX - 1);
-			fx3_disp_tail_len = FX3_DISP_TAIL_MAX - 1;
-			fx3_disp_dropped++;
+		if (n >= SDE_DISP_TAIL_MAX) {
+			memcpy(sde_disp_tail, line, SDE_DISP_TAIL_MAX - 1);
+			sde_disp_tail_len = SDE_DISP_TAIL_MAX - 1;
+			sde_disp_dropped++;
 		} else {
-			if (fx3_disp_tail_len + n > FX3_DISP_TAIL_MAX) {
-				size_t cut = fx3_disp_tail_len + n - FX3_DISP_TAIL_MAX;
-				char *nl = memchr(fx3_disp_tail + cut, '\n',
-						  fx3_disp_tail_len - cut);
+			if (sde_disp_tail_len + n > SDE_DISP_TAIL_MAX) {
+				size_t cut = sde_disp_tail_len + n - SDE_DISP_TAIL_MAX;
+				char *nl = memchr(sde_disp_tail + cut, '\n',
+						  sde_disp_tail_len - cut);
 
 				if (nl)
-					cut = (size_t)(nl - fx3_disp_tail) + 1;
+					cut = (size_t)(nl - sde_disp_tail) + 1;
 				else
-					cut = fx3_disp_tail_len;
-				memmove(fx3_disp_tail, fx3_disp_tail + cut,
-					fx3_disp_tail_len - cut);
-				fx3_disp_tail_len -= cut;
-				fx3_disp_dropped++;
+					cut = sde_disp_tail_len;
+				memmove(sde_disp_tail, sde_disp_tail + cut,
+					sde_disp_tail_len - cut);
+				sde_disp_tail_len -= cut;
+				sde_disp_dropped++;
 			}
-			memcpy(fx3_disp_tail + fx3_disp_tail_len, line, n);
-			fx3_disp_tail_len += n;
+			memcpy(sde_disp_tail + sde_disp_tail_len, line, n);
+			sde_disp_tail_len += n;
 		}
 	}
-	spin_unlock_irqrestore(&fx3_disp_log_lock, flags);
+	spin_unlock_irqrestore(&sde_disp_log_lock, flags);
 }
 
-static int fx3_disp_state_get(char *buf, const struct kernel_param *kp)
+static int sde_disp_state_get(char *buf, const struct kernel_param *kp)
 {
 	return scnprintf(buf, PAGE_SIZE,
 		"en=%d dis=%d set_pwr=%d pwr_mode=%d lp_prop=%d allow_bl=%d unset_bl=%d "
 		"bl_inv=%d bl_req=%d bl_wire=0x%04x esd_0a=0x%02x esd_cnt=%d "
 		"commits=%d kickoffs=%d wr_ptr=%d rd_ptr=%d pp_done=%d ctl_done=%d "
 		"crtc_act=%d planes=%d fb=%d:%dx%d fmt=0x%08x dropped=%u\n",
-		atomic_read(&fx3_disp_enables),
-		atomic_read(&fx3_disp_disables),
-		atomic_read(&fx3_disp_set_power_cnt),
-		atomic_read(&fx3_disp_last_power_mode),
-		atomic_read(&fx3_disp_last_lp_prop),
-		atomic_read(&fx3_disp_allow_bl),
-		atomic_read(&fx3_disp_unset_bl),
-		atomic_read(&fx3_disp_bl_inv),
-		atomic_read(&fx3_disp_last_bl_req),
-		atomic_read(&fx3_disp_last_bl_wire) & 0xffff,
-		atomic_read(&fx3_disp_last_esd_0a) & 0xff,
-		atomic_read(&fx3_disp_esd_cnt),
-		atomic_read(&fx3_disp_commits),
-		atomic_read(&fx3_disp_kickoffs),
-		atomic_read(&fx3_disp_wr_ptr_irqs),
-		atomic_read(&fx3_disp_rd_ptr_irqs),
-		atomic_read(&fx3_disp_pp_done_irqs),
-		atomic_read(&fx3_disp_ctl_done_irqs),
-		atomic_read(&fx3_disp_last_crtc_active),
-		atomic_read(&fx3_disp_last_plane_cnt),
-		atomic_read(&fx3_disp_last_fb_id),
-		atomic_read(&fx3_disp_last_fb_w),
-		atomic_read(&fx3_disp_last_fb_h),
-		(u32)atomic_read(&fx3_disp_last_fb_fmt),
-		fx3_disp_dropped);
+		atomic_read(&sde_disp_enables),
+		atomic_read(&sde_disp_disables),
+		atomic_read(&sde_disp_set_power_cnt),
+		atomic_read(&sde_disp_last_power_mode),
+		atomic_read(&sde_disp_last_lp_prop),
+		atomic_read(&sde_disp_allow_bl),
+		atomic_read(&sde_disp_unset_bl),
+		atomic_read(&sde_disp_bl_inv),
+		atomic_read(&sde_disp_last_bl_req),
+		atomic_read(&sde_disp_last_bl_wire) & 0xffff,
+		atomic_read(&sde_disp_last_esd_0a) & 0xff,
+		atomic_read(&sde_disp_esd_cnt),
+		atomic_read(&sde_disp_commits),
+		atomic_read(&sde_disp_kickoffs),
+		atomic_read(&sde_disp_wr_ptr_irqs),
+		atomic_read(&sde_disp_rd_ptr_irqs),
+		atomic_read(&sde_disp_pp_done_irqs),
+		atomic_read(&sde_disp_ctl_done_irqs),
+		atomic_read(&sde_disp_last_crtc_active),
+		atomic_read(&sde_disp_last_plane_cnt),
+		atomic_read(&sde_disp_last_fb_id),
+		atomic_read(&sde_disp_last_fb_w),
+		atomic_read(&sde_disp_last_fb_h),
+		(u32)atomic_read(&sde_disp_last_fb_fmt),
+		sde_disp_dropped);
 }
 
-static int fx3_disp_trace_get(char *buf, const struct kernel_param *kp)
+static int sde_disp_trace_get(char *buf, const struct kernel_param *kp)
 {
 	unsigned long flags;
 	size_t off = 0;
 
-	spin_lock_irqsave(&fx3_disp_log_lock, flags);
-	if (fx3_disp_head_len) {
-		size_t n = min(fx3_disp_head_len, (size_t)(PAGE_SIZE - 64));
+	spin_lock_irqsave(&sde_disp_log_lock, flags);
+	if (sde_disp_head_len) {
+		size_t n = min(sde_disp_head_len, (size_t)(PAGE_SIZE - 64));
 
-		memcpy(buf + off, fx3_disp_head, n);
+		memcpy(buf + off, sde_disp_head, n);
 		off += n;
 	}
-	if (fx3_disp_dropped)
+	if (sde_disp_dropped)
 		off += scnprintf(buf + off, PAGE_SIZE - off,
-				 "... dropped=%u ...\n", fx3_disp_dropped);
-	if (fx3_disp_tail_len && off + 1 < PAGE_SIZE) {
-		size_t n = min(fx3_disp_tail_len, (size_t)(PAGE_SIZE - off - 1));
+				 "... dropped=%u ...\n", sde_disp_dropped);
+	if (sde_disp_tail_len && off + 1 < PAGE_SIZE) {
+		size_t n = min(sde_disp_tail_len, (size_t)(PAGE_SIZE - off - 1));
 
-		memcpy(buf + off, fx3_disp_tail, n);
+		memcpy(buf + off, sde_disp_tail, n);
 		off += n;
 	}
 	buf[off] = '\0';
-	spin_unlock_irqrestore(&fx3_disp_log_lock, flags);
+	spin_unlock_irqrestore(&sde_disp_log_lock, flags);
 	return (int)off;
 }
 
-static const struct kernel_param_ops fx3_disp_state_ops = {
-	.get = fx3_disp_state_get,
+static const struct kernel_param_ops sde_disp_state_ops = {
+	.get = sde_disp_state_get,
 };
-static const struct kernel_param_ops fx3_disp_trace_ops = {
-	.get = fx3_disp_trace_get,
+static const struct kernel_param_ops sde_disp_trace_ops = {
+	.get = sde_disp_trace_get,
 };
-module_param_cb(fx3_disp_state, &fx3_disp_state_ops, NULL, 0444);
-module_param_cb(fx3_disp_trace, &fx3_disp_trace_ops, NULL, 0444);
+module_param_cb(sde_disp_state, &sde_disp_state_ops, NULL, 0444);
+module_param_cb(sde_disp_trace, &sde_disp_trace_ops, NULL, 0444);
 
 static int sde_kms_hw_init(struct msm_kms *kms);
 static int _sde_kms_mmu_destroy(struct sde_kms *sde_kms);
@@ -1536,17 +1536,17 @@ static void sde_kms_commit(struct msm_kms *kms,
 		return;
 	}
 
-	if (fx3_cold_takeover && sde_kms->dsi_display_count == 1 &&
+	if (cold_takeover && sde_kms->dsi_display_count == 1 &&
 	    sde_kms->dsi_displays[0] &&
-	    ((struct dsi_display *)sde_kms->dsi_displays[0])->fx3_cold_takeover &&
-	    !((struct dsi_display *)sde_kms->dsi_displays[0])->fx3_cold_ready) {
-		SDE_ERROR("FX3SEL E5AO kickoff_blocked cold DSI prepare/enable failed\n");
+	    ((struct dsi_display *)sde_kms->dsi_displays[0])->cold_takeover &&
+	    !((struct dsi_display *)sde_kms->dsi_displays[0])->cold_takeover_ready) {
+		SDE_ERROR("sm8250_disp: E5AO kickoff_blocked cold DSI prepare/enable failed\n");
 		return;
 	}
 
 	SDE_ATRACE_BEGIN("sde_kms_commit");
 	for_each_old_crtc_in_state(old_state, crtc, old_crtc_state, i) {
-		int cnum = atomic_inc_return(&fx3_disp_commits);
+		int cnum = atomic_inc_return(&sde_disp_commits);
 		int pcnt = 0;
 		u32 fb_id = 0, fb_w = 0, fb_h = 0, fb_fmt = 0;
 		int lp_prop = -1;
@@ -1574,18 +1574,18 @@ static void sde_kms_commit(struct msm_kms *kms,
 				lp_prop = sde_connector_get_property(conn->state,
 								     CONNECTOR_PROP_LP);
 		}
-		prev_act = atomic_xchg(&fx3_disp_last_crtc_active,
+		prev_act = atomic_xchg(&sde_disp_last_crtc_active,
 				       crtc->state->active ? 1 : 0);
-		prev_pcnt = atomic_xchg(&fx3_disp_last_plane_cnt, pcnt);
-		prev_fb = atomic_xchg(&fx3_disp_last_fb_id, (int)fb_id);
-		atomic_set(&fx3_disp_last_fb_w, (int)fb_w);
-		atomic_set(&fx3_disp_last_fb_h, (int)fb_h);
-		atomic_set(&fx3_disp_last_fb_fmt, (int)fb_fmt);
-		prev_lp = atomic_xchg(&fx3_disp_last_lp_prop, lp_prop);
+		prev_pcnt = atomic_xchg(&sde_disp_last_plane_cnt, pcnt);
+		prev_fb = atomic_xchg(&sde_disp_last_fb_id, (int)fb_id);
+		atomic_set(&sde_disp_last_fb_w, (int)fb_w);
+		atomic_set(&sde_disp_last_fb_h, (int)fb_h);
+		atomic_set(&sde_disp_last_fb_fmt, (int)fb_fmt);
+		prev_lp = atomic_xchg(&sde_disp_last_lp_prop, lp_prop);
 		if (cnum <= 5 || prev_act != (crtc->state->active ? 1 : 0) ||
 		    prev_pcnt != pcnt || prev_lp != lp_prop ||
 		    (prev_fb == 0 && fb_id != 0)) {
-			fx3_disp_log("commit#%d act=%d lp=%d planes=%d fb=%u:%ux%u fmt=0x%08x",
+			sde_disp_log("commit#%d act=%d lp=%d planes=%d fb=%u:%ux%u fmt=0x%08x",
 				     cnum, crtc->state->active ? 1 : 0, lp_prop,
 				     pcnt, fb_id, fb_w, fb_h, fb_fmt);
 		}
@@ -1649,7 +1649,7 @@ static void _sde_kms_release_splash_resource(struct sde_kms *sde_kms,
 		sde_encoder_update_caps_for_cont_splash(splash_display->encoder,
 				splash_display, false);
 		_sde_kms_free_splash_display_data(sde_kms, splash_display);
-		pr_info("FX3_SPLASH: splash resource released\n");
+		pr_info("sm8250_splash: splash resource released\n");
 	}
 
 	/* remove the votes if all displays are done with splash */
@@ -3906,7 +3906,7 @@ static struct drm_display_mode *_sde_kms_get_splash_mode(
 	return cur_mode;
 }
 
-static int sde_kms_fx3_cold_takeover(struct sde_kms *sde_kms)
+static int sde_kms_cold_takeover(struct sde_kms *sde_kms)
 {
 	struct sde_splash_display *boot = &sde_kms->splash_data.splash_display[0];
 	struct dsi_display *display;
@@ -3931,14 +3931,14 @@ static int sde_kms_fx3_cold_takeover(struct sde_kms *sde_kms)
 
 	rc = sde_rm_quiesce_boot_cmd(&sde_kms->rm, boot);
 	if (!rc)
-		rc = dsi_display_fx3_drop_boot_link(display);
+		rc = dsi_display_drop_boot_link(display);
 	if (!rc)
 		rc = dsi_display_cont_splash_res_disable(display);
 	if (!rc) {
 		/* The domain retains the borrowed identity map and reservation. */
 		_sde_kms_free_splash_display_data(sde_kms, boot);
-		display->fx3_cold_takeover = true;
-		DRM_INFO("FX3SEL E5AO cold_takeover_ready\n");
+		display->cold_takeover = true;
+		DRM_INFO("sm8250_disp: E5AO cold_takeover_ready\n");
 	}
 
 	pm_runtime_put_sync(sde_kms->dev->dev);
@@ -3975,12 +3975,12 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 		return -EINVAL;
 	}
 
-	if (fx3_cold_takeover && !state && !sde_in_trusted_vm(sde_kms)) {
+	if (cold_takeover && !state && !sde_in_trusted_vm(sde_kms)) {
 		splash_display = &sde_kms->splash_data.splash_display[0];
 		if (sde_kms->dsi_display_count == 1 &&
 		    sde_kms->splash_data.num_splash_displays == 1 &&
 		    splash_display->cont_splash_enabled && splash_display->splash) {
-			pr_info("FX3_SPLASH: adopt active splash ctl=%u lm=%u dsc=%u base=0x%lx size=0x%x\n",
+			pr_info("sm8250_splash: adopt active splash ctl=%u lm=%u dsc=%u base=0x%lx size=0x%x\n",
 				splash_display->ctl_cnt ? splash_display->ctl_ids[0] : 0,
 				splash_display->lm_cnt, splash_display->dsc_cnt,
 				(unsigned long)splash_display->splash->splash_buf_base,
@@ -3989,9 +3989,9 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 			for (i = 0; i < sde_kms->dsi_display_count; i++) {
 				dsi_display = (struct dsi_display *)sde_kms->dsi_displays[i];
 				if (dsi_display)
-					dsi_display->fx3_cold_takeover = true;
+					dsi_display->cold_takeover = true;
 			}
-			pr_info("FX3_SPLASH: fallback cold enable displays=%d regions=%d active=%d\n",
+			pr_info("sm8250_splash: fallback cold enable displays=%d regions=%d active=%d\n",
 				sde_kms->splash_data.num_splash_displays,
 				sde_kms->splash_data.num_splash_regions,
 				splash_display->cont_splash_enabled ? 1 : 0);
@@ -4132,8 +4132,8 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 		if (sde_conn && sde_conn->ops.cont_splash_config) {
 			rc = sde_conn->ops.cont_splash_config(sde_conn->display);
 			if (rc) {
-				if (fx3_cold_takeover && !state && !sde_in_trusted_vm(sde_kms)) {
-					pr_info("FX3_SPLASH: cont_splash_config failed rc=%d, fallback cold enable\n",
+				if (cold_takeover && !state && !sde_in_trusted_vm(sde_kms)) {
+					pr_info("sm8250_splash: cont_splash_config failed rc=%d, fallback cold enable\n",
 						rc);
 					sde_encoder_update_caps_for_cont_splash(encoder,
 						splash_display, false);
@@ -4143,9 +4143,9 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 					crtc->state->connector_mask = 0;
 					crtc->state->encoder_mask = 0;
 					connector->state->crtc = NULL;
-					rc = sde_kms_fx3_cold_takeover(sde_kms);
+					rc = sde_kms_cold_takeover(sde_kms);
 					if (rc)
-						SDE_ERROR("FX3SEL E5AO cold_takeover_abort rc=%d\n", rc);
+						SDE_ERROR("sm8250_disp: E5AO cold_takeover_abort rc=%d\n", rc);
 				}
 				return rc;
 			}
@@ -5412,7 +5412,7 @@ static int _sde_kms_hw_init_blocks(struct sde_kms *sde_kms,
 			if (display->splash && display->splash->domain_owned &&
 			    (ret || !display->cont_splash_enabled || !display->lm_cnt)) {
 				rc = ret ?: -ENODEV;
-				SDE_ERROR("FX3SEL E5T primary splash route missing rc=%d\n",
+				SDE_ERROR("sm8250_disp: E5T primary splash route missing rc=%d\n",
 						rc);
 				goto power_error;
 			}

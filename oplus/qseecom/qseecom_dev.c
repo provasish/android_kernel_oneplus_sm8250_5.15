@@ -37,7 +37,7 @@
 #include <linux/qseecom.h>
 #include <soc/qcom/qseecomi.h>
 #include <soc/qcom/secure_buffer.h>
-#include <soc/qcom/fx3_vendor_scm.h>
+#include <soc/qcom/sm8250_vendor_scm.h>
 #include "qseecom_mem.h"
 
 #define QSEECOM_DEV			"qseecom"
@@ -1823,7 +1823,7 @@ err:
 
 /*
  * The default bridge pool belongs to qcom-scm.ko.  It exists only once that
- * module's shared_memory_bridge driver has probed (fx3_shmbridge_nodt=1 on a
+ * module's shared_memory_bridge driver has probed (no-DT SHM Bridge enabled on a
  * DTB without a bridge node); without it every TZ buffer allocation fails.
  */
 static int qseecom_bridge_pool_ready(void)

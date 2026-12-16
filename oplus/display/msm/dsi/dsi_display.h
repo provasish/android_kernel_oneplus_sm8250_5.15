@@ -211,8 +211,8 @@ struct dsi_display {
 	const char *display_type;
 	struct list_head list;
 	bool is_cont_splash_enabled;
-	bool fx3_cold_takeover;
-	bool fx3_cold_ready;
+	bool cold_takeover;
+	bool cold_takeover_ready;
 	bool sw_te_using_wd;
 	struct mutex display_lock;
 	int disp_te_gpio;
@@ -820,7 +820,7 @@ int dsi_display_cmd_engine_disable(struct dsi_display *display);
  * Returns:     Zero on success
  */
 int dsi_display_cont_splash_res_disable(void *display);
-int dsi_display_fx3_drop_boot_link(struct dsi_display *display);
+int dsi_display_drop_boot_link(struct dsi_display *display);
 
 /*
  * dsi_display_get_panel_vfp - get panel vsync

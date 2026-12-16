@@ -181,7 +181,7 @@ static void q6_apr_dispatch(struct device *adev_dev,
 int q6_apr_compat_handle_probe(struct device *dev, u16 svc_id, u16 domain_id)
 {
 	if (svc_id >= APR_SVC_MAX) {
-		dev_info(dev, "FX3E5D9 child_bind svc_id=%u domain_id=%u rc=%d\n",
+		dev_info(dev, "q6_apr: child_bind svc_id=%u domain_id=%u rc=%d\n",
 			 svc_id, domain_id, -EINVAL);
 		return -EINVAL;
 	}
@@ -190,7 +190,7 @@ int q6_apr_compat_handle_probe(struct device *dev, u16 svc_id, u16 domain_id)
 	mutex_lock(&q6_apr_lock);
 	q6_apr_devices[svc_id] = dev;
 	mutex_unlock(&q6_apr_lock);
-	dev_info(dev, "FX3E5D9 child_bind svc_id=%u domain_id=%u rc=0\n",
+	dev_info(dev, "q6_apr: child_bind svc_id=%u domain_id=%u rc=0\n",
 		 svc_id, domain_id);
 	return 0;
 }
@@ -379,16 +379,16 @@ static void q6_audio_apr_populate_work(struct work_struct *work)
 		return;
 	}
 	dev_info(&pop->pdev->dev,
-		 "FX3E5D9 populate_enter adsp_up=%u\n", adsp_up ? 1 : 0);
-	pr_info("FX3E5D9 populate_of_entry node=%pOF\n", pop->pdev->dev.of_node);
+		 "q6_apr: populate_enter adsp_up=%u\n", adsp_up ? 1 : 0);
+	pr_info("q6_apr: populate_of_entry node=%pOF\n", pop->pdev->dev.of_node);
 	rc = of_platform_populate(pop->pdev->dev.of_node, NULL, NULL, &pop->pdev->dev);
 	/* Record the real populate result immediately; the readiness query
 	 * below can itself stall and must not delay/lose this line. */
 	dev_info(&pop->pdev->dev,
-		 "FX3E5D9 populate_return rc=%d\n", rc);
+		 "q6_apr: populate_return rc=%d\n", rc);
 	adsp_up = q6core_is_adsp_ready();
 	dev_info(&pop->pdev->dev,
-		 "FX3E5D9 populate_adsp_up adsp_up=%u populated=%u\n",
+		 "q6_apr: populate_adsp_up adsp_up=%u populated=%u\n",
 		 adsp_up ? 1 : 0, rc ? 0 : 1);
 	if (!rc)
 		pop->populated = true;
@@ -405,7 +405,7 @@ static int q6_audio_apr_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&pop->work, q6_audio_apr_populate_work);
 	platform_set_drvdata(pdev, pop);
 	dev_info(&pdev->dev,
-		 "FX3_NATIVE_AUDIO qcom,msm-audio-apr populator probe; native async wait for ADSP\n");
+		 "q6_apr: qcom,msm-audio-apr populator probe; native async wait for ADSP\n");
 	schedule_delayed_work(&pop->work, 0);
 	return 0;
 }

@@ -7855,12 +7855,12 @@ static const struct of_device_id kona_asoc_machine_of_match[]  = {
 	{},
 };
 
-static bool fx3_skip_missing_codecs = true;
-module_param(fx3_skip_missing_codecs, bool, 0644);
-MODULE_PARM_DESC(fx3_skip_missing_codecs,
+static bool skip_missing_codecs = true;
+module_param(skip_missing_codecs, bool, 0644);
+MODULE_PARM_DESC(skip_missing_codecs,
 	"Skip optional ext_disp/wcn_bt DAI links whose codec components are absent (default true)");
 
-static bool fx3_ext_disp_codec_present(struct device *dev)
+static bool kona_ext_disp_codec_present(struct device *dev)
 {
 	struct device_node *np;
 	struct platform_device *pdev;
@@ -7886,12 +7886,12 @@ static bool fx3_ext_disp_codec_present(struct device *dev)
 	return found;
 }
 
-static bool fx3_btfmslim_present(void)
+static bool kona_btfmslim_present(void)
 {
 	return snd_soc_lookup_component(NULL, "btfmslim_slave") != NULL;
 }
 
-static bool fx3_mi2s_direction_enabled(struct device *dev,
+static bool kona_mi2s_direction_enabled(struct device *dev,
 				       const char *cpu_dai_name,
 				       bool capture)
 {
@@ -7916,7 +7916,7 @@ static bool fx3_mi2s_direction_enabled(struct device *dev,
 	return !(rc == 0 && lines == 0);
 }
 
-static void fx3_log_missing_components(struct snd_soc_card *card)
+static void kona_log_missing_components(struct snd_soc_card *card)
 {
 	struct snd_soc_dai_link *link;
 	struct snd_soc_dai_link_component *dlc;
@@ -7931,7 +7931,7 @@ static void fx3_log_missing_components(struct snd_soc_card *card)
 				pdev = of_find_device_by_node(dlc->of_node);
 				if (!pdev || !snd_soc_lookup_component(&pdev->dev, NULL)) {
 					dev_info(card->dev,
-						 "FX3V211 phase_kona_defer_missing kind=codec link=%s node=%s pdev=%d\n",
+						 "kona_asoc: phase_kona_defer_missing kind=codec link=%s node=%s pdev=%d\n",
 						 link->name, dlc->of_node->name, !!pdev);
 					logged++;
 				}
@@ -7940,7 +7940,7 @@ static void fx3_log_missing_components(struct snd_soc_card *card)
 			} else if (dlc->name && strcmp(dlc->name, "snd-soc-dummy") &&
 				   !snd_soc_lookup_component(NULL, dlc->name)) {
 				dev_info(card->dev,
-					 "FX3V211 phase_kona_defer_missing kind=codec link=%s name=%s\n",
+					 "kona_asoc: phase_kona_defer_missing kind=codec link=%s name=%s\n",
 					 link->name, dlc->name);
 				logged++;
 			}
@@ -7954,7 +7954,7 @@ static void fx3_log_missing_components(struct snd_soc_card *card)
 		pdev = of_find_device_by_node(np);
 		if (!pdev || !snd_soc_lookup_component(&pdev->dev, NULL)) {
 			dev_info(card->dev,
-				 "FX3V211 phase_kona_defer_missing kind=aux idx=%d node=%s pdev=%d\n",
+				 "kona_asoc: phase_kona_defer_missing kind=aux idx=%d node=%s pdev=%d\n",
 				 i, np->name, !!pdev);
 			logged++;
 		}
@@ -8105,10 +8105,10 @@ static int populate_snd_card_dailinks(struct snd_soc_card *card,
 		rc = of_property_read_u32(dev->of_node,
 					   "qcom,ext-disp-audio-rx", &val);
 		if (!rc && val) {
-			if (fx3_skip_missing_codecs &&
-			    !fx3_ext_disp_codec_present(dev)) {
+			if (skip_missing_codecs &&
+			    !kona_ext_disp_codec_present(dev)) {
 				dev_info(dev,
-					 "FX3V211 phase_kona_skip_link link=ext_disp reason=no-component\n");
+					 "kona_asoc: phase_kona_skip_link link=ext_disp reason=no-component\n");
 				msleep(50);
 			} else {
 				dev_dbg(dev, "%s(): ext disp audio support present\n",
@@ -8122,9 +8122,9 @@ static int populate_snd_card_dailinks(struct snd_soc_card *card,
 
 		rc = of_property_read_u32(dev->of_node, "qcom,wcn-bt", &val);
 		if (!rc && val) {
-			if (fx3_skip_missing_codecs && !fx3_btfmslim_present()) {
+			if (skip_missing_codecs && !kona_btfmslim_present()) {
 				dev_info(dev,
-					 "FX3V211 phase_kona_skip_link link=wcn_bt reason=no-btfmslim\n");
+					 "kona_asoc: phase_kona_skip_link link=wcn_bt reason=no-btfmslim\n");
 				msleep(50);
 			} else {
 				dev_dbg(dev, "%s(): WCN BT support present\n",
@@ -8167,9 +8167,9 @@ static int populate_snd_card_dailinks(struct snd_soc_card *card,
 				__func__);
 		} else {
 			if (wcn_btfm_intf) {
-				if (fx3_skip_missing_codecs && !fx3_btfmslim_present()) {
+				if (skip_missing_codecs && !kona_btfmslim_present()) {
 					dev_info(dev,
-						 "FX3V211 phase_kona_skip_link link=wcn_btfm reason=no-btfmslim\n");
+						 "kona_asoc: phase_kona_skip_link link=wcn_btfm reason=no-btfmslim\n");
 					msleep(50);
 				} else {
 					memcpy(dailink + total_links,
@@ -8208,7 +8208,7 @@ static int populate_snd_card_dailinks(struct snd_soc_card *card,
 	}
 #endif
 
-	if (mi2s_start >= 0 && fx3_skip_missing_codecs) {
+	if (mi2s_start >= 0 && skip_missing_codecs) {
 		int mi2s_end = mi2s_start + ARRAY_SIZE(msm_mi2s_be_dai_links);
 		int r, w = 0;
 
@@ -8216,11 +8216,11 @@ static int populate_snd_card_dailinks(struct snd_soc_card *card,
 			if (r >= mi2s_start && r < mi2s_end &&
 			    dailink[r].num_cpus == 1 &&
 			    dailink[r].cpus[0].dai_name &&
-			    !fx3_mi2s_direction_enabled(dev,
+			    !kona_mi2s_direction_enabled(dev,
 							dailink[r].cpus[0].dai_name,
 							!!dailink[r].dpcm_capture)) {
 				dev_info(dev,
-					 "FX3V211 phase_kona_skip_mi2s link=%s cpu=%s dir=%s lines=0\n",
+					 "kona_asoc: phase_kona_skip_mi2s link=%s cpu=%s dir=%s lines=0\n",
 					 dailink[r].name,
 					 dailink[r].cpus[0].dai_name,
 					 dailink[r].dpcm_capture ? "tx" : "rx");
@@ -8474,7 +8474,7 @@ static int kona_filter_wsa_routes(struct snd_soc_card *card)
 			routes[count].sink = route->source;
 			mic_bias_fixed++;
 			dev_info(card->dev,
-				 "FX3V220 phase_kona_dapm_route_fix index=%d old_source=%s old_sink=%s source=%s sink=%s action=reverse_supply_rewire rc=0\n",
+				 "kona_asoc: phase_kona_dapm_route_fix index=%d old_source=%s old_sink=%s source=%s sink=%s action=reverse_supply_rewire rc=0\n",
 				 i, route->source, route->sink,
 				 routes[count].source, routes[count].sink);
 		}
@@ -8485,13 +8485,13 @@ static int kona_filter_wsa_routes(struct snd_soc_card *card)
 		if (!route->control && kona_is_mic_endpoint(route->source) &&
 		    kona_is_mic_bias_supply(route->sink)) {
 			dev_info(card->dev,
-				 "FX3V220 phase_kona_dapm_route_reject rc=-22 check=snd_soc_dapm_add_path_supply_direction source=%s sink=%s\n",
+				 "kona_asoc: phase_kona_dapm_route_reject rc=-22 check=snd_soc_dapm_add_path_supply_direction source=%s sink=%s\n",
 				 route->source, route->sink);
 			return -EINVAL;
 		}
 	}
 	dev_info(card->dev,
-		 "FX3V220 phase_kona_dapm_route_validate rc=0 check=snd_soc_dapm_add_path_supply_direction fixed=%d wsa_skipped=%d\n",
+		 "kona_asoc: phase_kona_dapm_route_validate rc=0 check=snd_soc_dapm_add_path_supply_direction fixed=%d wsa_skipped=%d\n",
 		 mic_bias_fixed, wsa_skipped);
 	card->of_dapm_routes = routes;
 	card->num_of_dapm_routes = count;
@@ -8973,13 +8973,13 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	uint index = 0;
 	struct clk *lpass_audio_hw_vote = NULL;
 
-	dev_info(&pdev->dev, "FX3V211 phase_kona_probe_enter dev=%s\n",
+	dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_enter dev=%s\n",
 		 dev_name(&pdev->dev));
 	msleep(50);
 
 	if (!pdev->dev.of_node) {
 		dev_err(&pdev->dev, "%s: No platform supplied from device tree\n", __func__);
-		dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=of_node rc=-22\n",
+		dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=of_node rc=-22\n",
 			 __LINE__);
 		msleep(50);
 		return -EINVAL;
@@ -8999,11 +8999,11 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	ret = populate_snd_card_dailinks(card, &pdev->dev);
-	dev_info(&pdev->dev, "FX3V211 phase_kona_dailinks_done rc=%d links=%d\n",
+	dev_info(&pdev->dev, "kona_asoc: phase_kona_dailinks_done rc=%d links=%d\n",
 		 ret, card->num_links);
 	msleep(50);
 	if (ret) {
-		dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=dailinks rc=%d\n",
+		dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=dailinks rc=%d\n",
 			 __LINE__, ret);
 		msleep(50);
 		return ret;
@@ -9017,7 +9017,7 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	atomic_set(&pdata->ssr->changed, 0);
 	ret = devm_add_action_or_reset(&pdev->dev, kona_state_put, pdata->ssr);
 	if (ret) {
-		dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=ssr_action rc=%d\n",
+		dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=ssr_action rc=%d\n",
 			 __LINE__, ret);
 		msleep(50);
 		return ret;
@@ -9036,7 +9036,7 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(&pdev->dev, "%s: parse card name failed, err:%d\n",
 			__func__, ret);
-		dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=card_name rc=%d\n",
+		dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=card_name rc=%d\n",
 			 __LINE__, ret);
 		msleep(50);
 		goto err;
@@ -9046,7 +9046,7 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(&pdev->dev, "%s: parse audio routing failed, err:%d\n",
 			__func__, ret);
-		dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=routing rc=%d\n",
+		dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=routing rc=%d\n",
 			 __LINE__, ret);
 		msleep(50);
 		goto err;
@@ -9054,7 +9054,7 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 
 	ret = msm_populate_dai_link_component_of_node(card);
 	if (ret) {
-		dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=dai_of_node rc=%d\n",
+		dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=dai_of_node rc=%d\n",
 			 __LINE__, ret);
 		msleep(50);
 		goto err;
@@ -9075,40 +9075,40 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	ret = msm_init_aux_dev(pdev, card);
 	if (ret) {
 		if (ret == -EPROBE_DEFER)
-			dev_info(&pdev->dev, "FX3V211 phase_kona_register_card_defer step=aux_dev rc=%d\n",
+			dev_info(&pdev->dev, "kona_asoc: phase_kona_register_card_defer step=aux_dev rc=%d\n",
 				 ret);
 		else
-			dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=aux_dev rc=%d\n",
+			dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=aux_dev rc=%d\n",
 				 __LINE__, ret);
 		msleep(50);
 		goto err;
 	}
 
-	dev_info(&pdev->dev, "FX3V211 phase_kona_of_parse_done card=%s links=%d aux=%d\n",
+	dev_info(&pdev->dev, "kona_asoc: phase_kona_of_parse_done card=%s links=%d aux=%d\n",
 		 card->name ? card->name : "none", card->num_links, card->num_aux_devs);
 	msleep(50);
 
 	ret = snd_soc_register_card(card);
 	dev_info(&pdev->dev,
-		 "FX3V220 phase_kona_register_card_return rc=%d check=snd_soc_bind_card route_preflight=snd_soc_dapm_add_path_supply_direction\n",
+		 "kona_asoc: phase_kona_register_card_return rc=%d check=snd_soc_bind_card route_preflight=snd_soc_dapm_add_path_supply_direction\n",
 		 ret);
 	if (ret == -EINVAL)
 		dev_info(&pdev->dev,
-			 "FX3V220 phase_kona_register_card_einval rc=-22 check=snd_soc_bind_card route_preflight=passed inspect=first_ASoC_error\n");
+			 "kona_asoc: phase_kona_register_card_einval rc=-22 check=snd_soc_bind_card route_preflight=passed inspect=first_ASoC_error\n");
 	if (ret) {
 		if (ret == -EPROBE_DEFER) {
-			fx3_log_missing_components(card);
-			dev_info(&pdev->dev, "FX3V211 phase_kona_register_card_defer step=register_card rc=%d links=%d aux=%d\n",
+			kona_log_missing_components(card);
+			dev_info(&pdev->dev, "kona_asoc: phase_kona_register_card_defer step=register_card rc=%d links=%d aux=%d\n",
 				 ret, card->num_links, card->num_aux_devs);
 		} else {
-			dev_info(&pdev->dev, "FX3V211 phase_kona_probe_error line=%d step=register_card rc=%d\n",
+			dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_error line=%d step=register_card rc=%d\n",
 				 __LINE__, ret);
 		}
 		msleep(50);
 		dev_err_probe(&pdev->dev, ret, "Sound card registration failed\n");
 		goto err;
 	}
-	dev_info(&pdev->dev, "FX3V211 phase_kona_register_card_ok card=%s links=%d aux=%d\n",
+	dev_info(&pdev->dev, "kona_asoc: phase_kona_register_card_ok card=%s links=%d aux=%d\n",
 		 card->name ? card->name : "none", card->num_links, card->num_aux_devs);
 	msleep(50);
 	dev_info(&pdev->dev, "%s: Sound card %s registered\n",
@@ -9253,7 +9253,7 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	pr_warning("%s, %d, Successfully!\n", __func__, __LINE__);
 #endif /* OPLUS_BUG_DEBUG */
 
-	dev_info(&pdev->dev, "FX3V211 phase_kona_probe_ok card=%s ssr_rc=%d\n",
+	dev_info(&pdev->dev, "kona_asoc: phase_kona_probe_ok card=%s ssr_rc=%d\n",
 		 card->name ? card->name : "none", ret);
 	msleep(50);
 

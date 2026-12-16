@@ -24,7 +24,7 @@
 #include "dsi_drm.h"
 #include "dsi_clk.h"
 #include "dsi_pwr.h"
-#include "fx3_disp_diag.h"
+#include "sde_disp_diag.h"
 #include "sde_dbg.h"
 #include "dsi_parser.h"
 
@@ -1027,9 +1027,9 @@ static int dsi_display_read_status(struct dsi_display_ctrl *ctrl,
 				memcpy(config->return_buf + start,
 					config->status_buf, lenp[i]);
 				start += lenp[i];
-				if (display->fx3_cold_takeover && cmds[i].msg.tx_len &&
+				if (display->cold_takeover && cmds[i].msg.tx_len &&
 				    ((const u8 *)cmds[i].msg.tx_buf)[0] == MIPI_DCS_GET_POWER_MODE)
-					pr_info_once("FX3SEL E5AO cold_esd_read cmd=0x0a value=0x%02x\n",
+					pr_info_once("sm8250_disp: E5AO cold_esd_read cmd=0x0a value=0x%02x\n",
 						     config->status_buf[0]);
 			}
 
@@ -1678,9 +1678,9 @@ int dsi_display_set_power(struct drm_connector *connector,
 	}
 
 	SDE_EVT32(display->panel->power_mode, power_mode, rc);
-	atomic_inc(&fx3_disp_set_power_cnt);
-	atomic_set(&fx3_disp_last_power_mode, power_mode);
-	fx3_disp_log("set_pwr %d->%d rc=%d",
+	atomic_inc(&sde_disp_set_power_cnt);
+	atomic_set(&sde_disp_last_power_mode, power_mode);
+	sde_disp_log("set_pwr %d->%d rc=%d",
 		     display->panel->power_mode, power_mode, rc);
 	DSI_DEBUG("Power mode transition from %d to %d %s",
 			display->panel->power_mode, power_mode,
@@ -5510,10 +5510,10 @@ static bool dsi_display_validate_mode_seamless(struct dsi_display *display,
 }
 
 /* Private to dsi_display.c. The public DSI mode flags occupy bits 0-8. */
-#define FX3_DSI_MODE_FLAG_RES_SWITCH BIT(9)
-#define FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH BIT(10)
-#define FX3_DSI_MODE_FLAG_SEAMLESS_CHECKED BIT(11)
-#define FX3_DSI_MODE_FLAG_SEAMLESS_SENT BIT(12)
+#define OPLUS_DSI_MODE_FLAG_RES_SWITCH BIT(9)
+#define OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH BIT(10)
+#define OPLUS_DSI_MODE_FLAG_SEAMLESS_CHECKED BIT(11)
+#define OPLUS_DSI_MODE_FLAG_SEAMLESS_SENT BIT(12)
 
 static void dsi_display_validate_dms_fps(struct dsi_display_mode *cur_mode,
 		struct dsi_display_mode *to_mode)
@@ -5809,7 +5809,7 @@ int dsi_display_cont_splash_res_disable(void *dsi_display)
  * The MDP source has been stopped. Pair a rate-preserving inherited link
  * vote before the ordinary cold prepare path is allowed to reset the PHY.
  */
-int dsi_display_fx3_drop_boot_link(struct dsi_display *display)
+int dsi_display_drop_boot_link(struct dsi_display *display)
 {
 	struct msm_dsi_phy *phy = display->ctrl[0].phy;
 	int rc, off_rc, pll_on;
@@ -5831,7 +5831,7 @@ int dsi_display_fx3_drop_boot_link(struct dsi_display *display)
 	rc = dsi_display_clk_ctrl(display->dsi_clk_handle, DSI_LINK_CLK, DSI_CLK_ON);
 	if (!rc) {
 		dev_info(&display->pdev->dev,
-			 "FX3SEL E5AO boot_pll_on=%d phy_ver=%d\n",
+			 "sm8250_disp: E5AO boot_pll_on=%d phy_ver=%d\n",
 			 dsi_phy_hw_v4_0_is_pll_on(&phy->hw), phy->hw.version);
 		rc = dsi_display_soft_reset(display);
 		off_rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
@@ -5841,7 +5841,7 @@ int dsi_display_fx3_drop_boot_link(struct dsi_display *display)
 
 		pll_on = dsi_phy_hw_v4_0_is_pll_on(&phy->hw);
 		dev_info(&display->pdev->dev,
-			 "FX3SEL E5AO boot_link_dropped rc=%d pll_on=%d\n",
+			 "sm8250_disp: E5AO boot_link_dropped rc=%d pll_on=%d\n",
 			 rc, pll_on);
 		if (!rc && pll_on)
 			rc = -EBUSY;
@@ -5874,10 +5874,10 @@ int dsi_display_cont_splash_config(void *dsi_display)
 		return -EINVAL;
 	}
 
-	dev_info(&display->pdev->dev, "FX3SEL E5T splash_gdsc_before\n");
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T splash_gdsc_before\n");
 	msleep(80);
 	rc = pm_runtime_resume_and_get(display->drm_dev->dev);
-	dev_info(&display->pdev->dev, "FX3SEL E5T splash_gdsc_after rc=%d\n", rc);
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T splash_gdsc_after rc=%d\n", rc);
 	if (rc < 0) {
 		DSI_ERR("failed to enable power resource %d\n", rc);
 		SDE_EVT32(rc, SDE_EVTLOG_ERROR);
@@ -5894,19 +5894,19 @@ int dsi_display_cont_splash_config(void *dsi_display)
 	SDE_EVT32(SDE_EVTLOG_FUNC_ENTRY, display->is_cont_splash_enabled);
 
 	/* Set up ctrl isr before enabling core clk */
-	dev_info(&display->pdev->dev, "FX3SEL E5T splash_irq_before\n");
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T splash_irq_before\n");
 	msleep(80);
 	dsi_display_ctrl_isr_configure(display, true);
-	dev_info(&display->pdev->dev, "FX3SEL E5T splash_irq_returned\n");
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T splash_irq_returned\n");
 
 	/* Vote for Core clk and link clk. Votes on ctrl and phy
 	 * regulator are inplicit from  pre clk on callback
 	 */
-	dev_info(&display->pdev->dev, "FX3SEL E5T splash_clocks_before\n");
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T splash_clocks_before\n");
 	msleep(80);
 	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
 			DSI_ALL_CLKS, DSI_CLK_ON);
-	dev_info(&display->pdev->dev, "FX3SEL E5T splash_clocks_after rc=%d\n", rc);
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T splash_clocks_after rc=%d\n", rc);
 	if (rc) {
 		DSI_ERR("[%s] failed to enable DSI link clocks, rc=%d\n",
 		       display->name, rc);
@@ -5919,10 +5919,10 @@ int dsi_display_cont_splash_config(void *dsi_display)
 	mutex_unlock(&display->display_lock);
 
 	/* Set the current brightness level */
-	dev_info(&display->pdev->dev, "FX3SEL E5T brightness_handoff_before\n");
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T brightness_handoff_before\n");
 	msleep(80);
 	dsi_panel_bl_handoff(display->panel);
-	dev_info(&display->pdev->dev, "FX3SEL E5T brightness_handoff_after\n");
+	dev_info(&display->pdev->dev, "sm8250_disp: E5T brightness_handoff_after\n");
 
 	return rc;
 
@@ -6322,10 +6322,10 @@ static int dsi_display_bind(struct device *dev,
 		goto error_ctrl_deinit;
 	}
 
-	dev_info(dev, "FX3SEL E5T panel_bind_before %s\n", display->name);
+	dev_info(dev, "sm8250_disp: E5T panel_bind_before %s\n", display->name);
 	msleep(80);
 	rc = dsi_panel_drv_init(display->panel, &display->host);
-	dev_info(dev, "FX3SEL E5T panel_bind_after rc=%d\n", rc);
+	dev_info(dev, "sm8250_disp: E5T panel_bind_after rc=%d\n", rc);
 	if (rc) {
 		if (rc != -EPROBE_DEFER)
 			DSI_ERR("[%s] failed to initialize panel driver, rc=%d\n",
@@ -6487,12 +6487,12 @@ static int dsi_display_init(struct dsi_display *display)
 	 * dsi probe is complete.
 	 */
 	if (display->panel) {
-		dev_info(&pdev->dev, "FX3SEL E5T panel_vote_before %s\n",
+		dev_info(&pdev->dev, "sm8250_disp: E5T panel_vote_before %s\n",
 				display->panel->name);
 		msleep(80);
 		rc = dsi_pwr_enable_regulator(&display->panel->power_info,
 								true);
-		dev_info(&pdev->dev, "FX3SEL E5T panel_vote_after rc=%d\n", rc);
+		dev_info(&pdev->dev, "sm8250_disp: E5T panel_vote_after rc=%d\n", rc);
 		if (rc) {
 			DSI_ERR("[%s] failed to enable vregs, rc=%d\n",
 					display->panel->name, rc);
@@ -8551,13 +8551,13 @@ int dsi_display_set_mode(struct dsi_display *display,
 			timing.h_active, timing.v_active, timing.refresh_rate,
 			adj_mode.priv_info->clk_rate_hz);
 
-	adj_mode.dsi_mode_flags &= ~FX3_DSI_MODE_FLAG_RES_SWITCH;
+	adj_mode.dsi_mode_flags &= ~OPLUS_DSI_MODE_FLAG_RES_SWITCH;
 	if ((adj_mode.dsi_mode_flags & DSI_MODE_FLAG_DMS) &&
 	    display->panel->panel_mode == DSI_OP_CMD_MODE &&
 	    display->panel->name && strstr(display->panel->name, "S6E3HC3") &&
 	    display->panel->cur_mode->timing.h_active &&
 	    display->panel->cur_mode->timing.h_active != adj_mode.timing.h_active)
-		adj_mode.dsi_mode_flags |= FX3_DSI_MODE_FLAG_RES_SWITCH;
+		adj_mode.dsi_mode_flags |= OPLUS_DSI_MODE_FLAG_RES_SWITCH;
 	/* Preserve pair state if mode_set is repeated for the same target. */
 	if ((adj_mode.dsi_mode_flags & DSI_MODE_FLAG_DMS) &&
 	    display->panel->panel_mode == DSI_OP_CMD_MODE &&
@@ -8571,16 +8571,16 @@ int dsi_display_set_mode(struct dsi_display *display,
 		    old->timing.v_active == adj_mode.timing.v_active &&
 		    old->timing.refresh_rate == adj_mode.timing.refresh_rate)
 			pair_state = old->dsi_mode_flags &
-				(FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH |
-				 FX3_DSI_MODE_FLAG_SEAMLESS_CHECKED |
-				 FX3_DSI_MODE_FLAG_SEAMLESS_SENT);
+				(OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH |
+				 OPLUS_DSI_MODE_FLAG_SEAMLESS_CHECKED |
+				 OPLUS_DSI_MODE_FLAG_SEAMLESS_SENT);
 		else if ((old->timing.refresh_rate == 60 && adj_mode.timing.refresh_rate == 120) ||
 			 (old->timing.refresh_rate == 120 && adj_mode.timing.refresh_rate == 60))
-			pair_state = FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH;
+			pair_state = OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH;
 		adj_mode.dsi_mode_flags |= pair_state;
 	} else {
-		adj_mode.dsi_mode_flags &= ~(FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH |
-			FX3_DSI_MODE_FLAG_SEAMLESS_CHECKED | FX3_DSI_MODE_FLAG_SEAMLESS_SENT);
+		adj_mode.dsi_mode_flags &= ~(OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH |
+			OPLUS_DSI_MODE_FLAG_SEAMLESS_CHECKED | OPLUS_DSI_MODE_FLAG_SEAMLESS_SENT);
 	}
 
 	memcpy(display->panel->cur_mode, &adj_mode, sizeof(adj_mode));
@@ -8666,12 +8666,12 @@ static int dsi_display_pre_switch(struct dsi_display *display)
 		goto error;
 	}
 
-	if (mode && (mode->dsi_mode_flags & FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH)) {
+	if (mode && (mode->dsi_mode_flags & OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH)) {
 		int tx_rc, idle_rc = 0, idx;
 		struct drm_encoder *encoder = display->bridge ?
 			display->bridge->base.encoder : NULL;
 
-		if (!(mode->dsi_mode_flags & FX3_DSI_MODE_FLAG_SEAMLESS_CHECKED)) {
+		if (!(mode->dsi_mode_flags & OPLUS_DSI_MODE_FLAG_SEAMLESS_CHECKED)) {
 			tx_rc = sde_encoder_wait_for_event(encoder, MSM_ENC_TX_COMPLETE);
 			if (!display->ctrl_count || !display->ctrl[0].ctrl)
 				idle_rc = -ENODEV;
@@ -8683,15 +8683,15 @@ static int dsi_display_pre_switch(struct dsi_display *display)
 					if (wait_rc && !idle_rc)
 						idle_rc = wait_rc;
 				}
-			DSI_INFO("FX3 S6E3HC3 seamless switch %u->%u Hz TX_COMPLETE rc=%d DSI_IDLE rc=%d\n",
+			DSI_INFO("SM8250 S6E3HC3 seamless switch %u->%u Hz TX_COMPLETE rc=%d DSI_IDLE rc=%d\n",
 				 mode->timing.refresh_rate == 60 ? 120 : 60,
 				 mode->timing.refresh_rate, tx_rc, idle_rc);
 			if (tx_rc || idle_rc) {
-				DSI_ERR("FX3 S6E3HC3 seamless switch precheck failed; request full disable/enable recovery\n");
+				DSI_ERR("SM8250 S6E3HC3 seamless switch precheck failed; request full disable/enable recovery\n");
 				rc = -EUCLEAN;
 				goto error_ctrl_clk_off;
 			}
-			mode->dsi_mode_flags |= FX3_DSI_MODE_FLAG_SEAMLESS_CHECKED;
+			mode->dsi_mode_flags |= OPLUS_DSI_MODE_FLAG_SEAMLESS_CHECKED;
 		}
 	}
 
@@ -9526,7 +9526,7 @@ int dsi_display_enable(struct dsi_display *display)
 		}
 
 		display->panel->panel_initialized = true;
-		pr_info("FX3_SPLASH: seamless handoff adopted\n");
+		pr_info("sm8250_splash: seamless handoff adopted\n");
 		DSI_DEBUG("cont splash enabled, display enable not required\n");
 		dsi_display_panel_id_notification(display);
 #ifdef OPLUS_FEATURE_DISPLAY
@@ -9544,17 +9544,17 @@ int dsi_display_enable(struct dsi_display *display)
 
 	mode = display->panel->cur_mode;
 
-	if ((mode->dsi_mode_flags & FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH) &&
-	    (mode->dsi_mode_flags & FX3_DSI_MODE_FLAG_SEAMLESS_SENT)) {
-		DSI_INFO("FX3 S6E3HC3 seamless switch already sent for %u Hz; skip duplicate\n",
+	if ((mode->dsi_mode_flags & OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH) &&
+	    (mode->dsi_mode_flags & OPLUS_DSI_MODE_FLAG_SEAMLESS_SENT)) {
+		DSI_INFO("SM8250 S6E3HC3 seamless switch already sent for %u Hz; skip duplicate\n",
 			 mode->timing.refresh_rate);
 		goto error;
 	}
 
-	if (mode->dsi_mode_flags & FX3_DSI_MODE_FLAG_RES_SWITCH) {
-		mode->dsi_mode_flags &= ~FX3_DSI_MODE_FLAG_RES_SWITCH;
+	if (mode->dsi_mode_flags & OPLUS_DSI_MODE_FLAG_RES_SWITCH) {
+		mode->dsi_mode_flags &= ~OPLUS_DSI_MODE_FLAG_RES_SWITCH;
 		/* Settle the link before the first panel command at the new size. */
-		DSI_INFO("FX3 S6E3HC3 resolution switch to %ux%u: wait 8 ms\n",
+		DSI_INFO("SM8250 S6E3HC3 resolution switch to %ux%u: wait 8 ms\n",
 			 mode->timing.h_active, mode->timing.v_active);
 		usleep_range(8000, 8100);
 	}
@@ -9637,8 +9637,8 @@ int dsi_display_enable(struct dsi_display *display)
 #ifdef OPLUS_FEATURE_DISPLAY
 		display->panel->ts_timestamp = ktime_get();
 #endif /* OPLUS_FEATURE_DISPLAY */
-		if (mode->dsi_mode_flags & FX3_DSI_MODE_FLAG_SEAMLESS_SWITCH)
-			mode->dsi_mode_flags |= FX3_DSI_MODE_FLAG_SEAMLESS_SENT;
+		if (mode->dsi_mode_flags & OPLUS_DSI_MODE_FLAG_SEAMLESS_SWITCH)
+			mode->dsi_mode_flags |= OPLUS_DSI_MODE_FLAG_SEAMLESS_SENT;
 		rc = dsi_panel_switch(display->panel);
 		if (rc)
 			DSI_ERR("[%s] failed to switch DSI panel mode, rc=%d\n",
@@ -9670,10 +9670,10 @@ int dsi_display_enable(struct dsi_display *display)
 	}
 
 	/*
-	 * This FX3 panel keeps DISPLAY_ON in the OPLUS-only post-on-backlight
+	 * This SM8250 panel keeps DISPLAY_ON in the OPLUS-only post-on-backlight
 	 * set. Send it after PPS during full command-mode enable.
 	 */
-	if ((display->fx3_cold_takeover ||
+	if ((display->cold_takeover ||
 	     (display->panel->name && strstr(display->panel->name, "S6E3HC3"))) &&
 	    !display->poms_pending &&
 	    display->config.panel_mode == DSI_OP_CMD_MODE) {
@@ -9700,8 +9700,8 @@ int dsi_display_enable(struct dsi_display *display)
 			(void)dsi_display_cmd_engine_disable(display);
 			goto error;
 		}
-		pr_info("FX3_SPLASH: post_on dcs=0x29 lp=1 cold=%d\n",
-			display->fx3_cold_takeover ? 1 : 0);
+		pr_info("sm8250_splash: post_on dcs=0x29 lp=1 cold=%d\n",
+			display->cold_takeover ? 1 : 0);
 	}
 
 	goto error;

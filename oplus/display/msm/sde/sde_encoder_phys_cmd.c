@@ -10,7 +10,7 @@
 #include "sde_core_irq.h"
 #include "sde_formats.h"
 #include "sde_trace.h"
-#include "fx3_disp_diag.h"
+#include "sde_disp_diag.h"
 #if defined(CONFIG_PXLW_IRIS)
 #include "dsi_iris_api.h"
 #endif
@@ -301,7 +301,7 @@ static void sde_encoder_phys_cmd_ctl_done_irq(void *arg, int irq_idx)
 	if (!phys_enc)
 		return;
 
-	atomic_inc(&fx3_disp_ctl_done_irqs);
+	atomic_inc(&sde_disp_ctl_done_irqs);
 	SDE_ATRACE_BEGIN("ctl_done_irq");
 
 	_sde_encoder_phys_signal_frame_done(phys_enc);
@@ -316,7 +316,7 @@ static void sde_encoder_phys_cmd_pp_tx_done_irq(void *arg, int irq_idx)
 	if (!phys_enc || !phys_enc->hw_pp)
 		return;
 
-	atomic_inc(&fx3_disp_pp_done_irqs);
+	atomic_inc(&sde_disp_pp_done_irqs);
 	SDE_ATRACE_BEGIN("pp_done_irq");
 
 	_sde_encoder_phys_signal_frame_done(phys_enc);
@@ -367,7 +367,7 @@ static void sde_encoder_phys_cmd_te_rd_ptr_irq(void *arg, int irq_idx)
 	if (!phys_enc || !phys_enc->hw_pp || !phys_enc->hw_intf || !phys_enc->hw_ctl)
 		return;
 
-	atomic_inc(&fx3_disp_rd_ptr_irqs);
+	atomic_inc(&sde_disp_rd_ptr_irqs);
 
 #if defined(CONFIG_PXLW_IRIS) || defined(CONFIG_PXLW_SOFT_IRIS)
 	if (iris_is_chip_supported() || iris_is_softiris_supported()) {
@@ -454,7 +454,7 @@ static void sde_encoder_phys_cmd_wr_ptr_irq(void *arg, int irq_idx)
 	if (!phys_enc || !phys_enc->hw_ctl)
 		return;
 
-	atomic_inc(&fx3_disp_wr_ptr_irqs);
+	atomic_inc(&sde_disp_wr_ptr_irqs);
 	SDE_ATRACE_BEGIN("wr_ptr_irq");
 	ctl = phys_enc->hw_ctl;
 	qsync_mode = sde_connector_get_qsync_mode(phys_enc->connector);
@@ -1235,14 +1235,14 @@ static void sde_encoder_phys_cmd_tearcheck_config(
 	if (phys_enc->has_intf_te) {
 		if (!phys_enc->hw_intf->ops.setup_tearcheck ||
 			!phys_enc->hw_intf->ops.enable_tearcheck) {
-			SDE_ERROR("FX3SEL E5AO missing tearcheck ops has_intf_te=%d\n",
+			SDE_ERROR("sm8250_disp: E5AO missing tearcheck ops has_intf_te=%d\n",
 				  phys_enc->has_intf_te);
 			return;
 		}
 	} else {
 		if (!phys_enc->hw_pp->ops.setup_tearcheck ||
 			!phys_enc->hw_pp->ops.enable_tearcheck) {
-			SDE_ERROR("FX3SEL E5AO missing tearcheck ops has_intf_te=%d\n",
+			SDE_ERROR("sm8250_disp: E5AO missing tearcheck ops has_intf_te=%d\n",
 				  phys_enc->has_intf_te);
 			return;
 		}
@@ -1623,7 +1623,7 @@ static int sde_encoder_phys_cmd_prepare_for_kickoff(
 		SDE_ERROR("invalid encoder\n");
 		return -EINVAL;
 	}
-	atomic_inc(&fx3_disp_kickoffs);
+	atomic_inc(&sde_disp_kickoffs);
 	SDE_DEBUG_CMDENC(cmd_enc, "pp %d\n", phys_enc->hw_pp->idx - PINGPONG_0);
 
 	phys_enc->frame_trigger_mode = params->frame_trigger_mode;
