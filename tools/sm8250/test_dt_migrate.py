@@ -73,5 +73,43 @@ class PsciCpuidleMigrationTests(unittest.TestCase):
             dt_migrate.inject_psci_cpuidle(root, alloc, apss_off_param=0x1_0000_0000)
 
 
+
+class S6e3hc3GlobalHbmMigrationTests(unittest.TestCase):
+    def test_injects_s6e3hc3_and_skips_amb655x(self) -> None:
+        base_dts = (
+            '/dts-v1/;\n/ {\n'
+            '\tsoc {\n\t\tqcom,mdss_mdp@ae00000 {\n\t\t};\n\t};\n'
+            '\t__symbols__ {\n\t\tmdss_mdp = "/soc/qcom,mdss_mdp@ae00000";\n\t};\n'
+            '};\n'
+        )
+        sep = chr(92) + "0"
+        dtbo_dts = (
+            '/dts-v1/;\n/ {\n'
+            '\tfragment@38 {\n\t\ttarget = <0xffffffff>;\n\t\t__overlay__ {\n'
+            '\t\t\tqcom,mdss_dsi_oplus20061_s6e3hc3 {\n'
+            '\t\t\t\toplus,mdss-dsi-vendor-name = "S6E3HC3";\n'
+            '\t\t\t\tqcom,mdss-dsi-bl-normal-max-level = <0x7ff>;\n'
+            '\t\t\t\tqcom,mdss-dsi-bl-max-level = <0xfff>;\n'
+            '\t\t\t};\n\t\t};\n\t};\n'
+            '\tfragment@39 {\n\t\ttarget = <0xffffffff>;\n\t\t__overlay__ {\n'
+            '\t\t\tqcom,mdss_dsi_oplus20828_amb655x {\n'
+            '\t\t\t\toplus,mdss-dsi-vendor-name = "AMB655X";\n'
+            '\t\t\t\tqcom,mdss-dsi-bl-normal-max-level = <0x7ff>;\n'
+            '\t\t\t\tqcom,mdss-dsi-bl-max-level = <0x7ff>;\n'
+            '\t\t\t};\n\t\t};\n\t};\n'
+            f'\t__fixups__ {{\n\t\tmdss_mdp = "/fragment@38:target:0{sep}/fragment@39:target:0";\n\t}};\n'
+            '};\n'
+        )
+        root = dt_migrate.parse_dts(base_dts)
+        dtbo = dt_migrate.parse_dts(dtbo_dts)
+        injected = dt_migrate.inject_s6e3hc3_global_hbm(root, dtbo)
+        self.assertEqual(len(injected), 1)
+        self.assertEqual(injected[0]["global_hbm_case_id"], 4)
+        self.assertEqual(injected[0]["bl_normal_max"], 0x7FF)
+        stub = root.get("/soc/qcom,mdss_mdp@ae00000/qcom,mdss_dsi_oplus20061_s6e3hc3")
+        self.assertEqual(stub.props["oplus,dsi-global-hbm-case-id"], "<0x4>")
+        self.assertEqual(stub.props["oplus,dsi-bl-normal-max-level"], "<0x7ff>")
+        self.assertIsNone(root.get("/soc/qcom,mdss_mdp@ae00000/qcom,mdss_dsi_oplus20828_amb655x"))
+
 if __name__ == "__main__":
     unittest.main()

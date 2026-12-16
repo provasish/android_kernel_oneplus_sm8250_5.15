@@ -1021,6 +1021,91 @@ def disable_invalid_adc_channels(root: DTNode, dtbo_root: DTNode | None) -> list
 
 
 
+
+S6E3HC3_GLOBAL_HBM_CASE_ID = 4
+S6E3HC3_BL_NORMAL_MAX_DEFAULT = 0x7FF
+S6E3HC3_BL_MAX_EXPECTED = 0xFFF
+
+
+def resolve_dtbo_fragment_targets(root: DTNode, dtbo_root: DTNode) -> dict[str, str]:
+    """Resolve DTBO fragment@N names to their base DTB target paths."""
+    symbols = root.get("/__symbols__")
+    sym_to_path: dict[str, str] = {}
+    if symbols is not None:
+        for sym, raw in symbols.props.items():
+            if raw:
+                sym_to_path[sym] = raw.strip().strip('"')
+
+    targets: dict[str, str] = {}
+    fixups = dtbo_root.get("/__fixups__")
+    if fixups is not None:
+        sep = chr(92) + "0"
+        for sym, raw in fixups.props.items():
+            if not raw or sym not in sym_to_path:
+                continue
+            for m in re.finditer(r'"([^"]*)"', raw):
+                for tok in m.group(1).split(sep):
+                    if tok.endswith(":target:0"):
+                        frag_name = tok[:-len(":target:0")].lstrip("/")
+                        if "/" not in frag_name:
+                            targets[frag_name] = sym_to_path[sym]
+
+    for frag_name, frag in dtbo_root.children.items():
+        if not frag_name.startswith("fragment@") or frag_name in targets:
+            continue
+        tpath = frag.props.get("target-path")
+        if tpath:
+            targets[frag_name] = tpath.strip().strip('"')
+    return targets
+
+
+def inject_s6e3hc3_global_hbm(root: DTNode, dtbo_root: DTNode | None) -> list[dict]:
+    """Inject 5.15 GLOBAL_HBM_CASE_4 properties for 4.19 S6E3HC3 panels."""
+    if dtbo_root is None:
+        return []
+    targets = resolve_dtbo_fragment_targets(root, dtbo_root)
+    injected: list[dict] = []
+    seen_paths: set[str] = set()
+
+    for frag_name, frag in dtbo_root.children.items():
+        if not frag_name.startswith("fragment@"):
+            continue
+        ov = frag.children.get("__overlay__")
+        if ov is None:
+            continue
+        target_path = targets.get(frag_name)
+        if not target_path:
+            continue
+        for cname, child in ov.children.items():
+            if child.props.get("oplus,mdss-dsi-vendor-name") != '"S6E3HC3"':
+                continue
+            bl_max = parse_u32_cells(child.props.get("qcom,mdss-dsi-bl-max-level") or "")
+            if bl_max != [S6E3HC3_BL_MAX_EXPECTED]:
+                continue
+            if "oplus,dsi-global-hbm-case-id" in child.props:
+                continue
+            bl_norm_cells = parse_u32_cells(
+                child.props.get("qcom,mdss-dsi-bl-normal-max-level") or ""
+            )
+            bl_norm = bl_norm_cells[0] if bl_norm_cells else S6E3HC3_BL_NORMAL_MAX_DEFAULT
+            if not (0 < bl_norm <= S6E3HC3_BL_NORMAL_MAX_DEFAULT):
+                raise ValueError(
+                    f"unexpected S6E3HC3 bl-normal-max-level={bl_norm:#x} on {cname}"
+                )
+            stub_path = f"{target_path.rstrip('/')}/{cname}"
+            if stub_path in seen_paths:
+                continue
+            seen_paths.add(stub_path)
+            stub = root.ensure(stub_path)
+            stub.props["oplus,dsi-bl-normal-max-level"] = f"<0x{bl_norm:x}>"
+            stub.props["oplus,dsi-global-hbm-case-id"] = f"<0x{S6E3HC3_GLOBAL_HBM_CASE_ID:x}>"
+            injected.append({
+                "path": stub_path,
+                "bl_normal_max": bl_norm,
+                "global_hbm_case_id": S6E3HC3_GLOBAL_HBM_CASE_ID,
+            })
+    return injected
+
 PSCI_CPUIDLE_DEFAULT_APSS_PARAM = 0x4100C244
 PSCI_CPUIDLE_CPUS = (
     "cpu@0", "cpu@100", "cpu@200", "cpu@300",
@@ -1384,6 +1469,7 @@ def main() -> None:
     alloc = PhandleAllocator(used_phandles)
     report = migrate_tree(root, alloc, gcc_map)
     report["adc_disabled"] = disable_invalid_adc_channels(root, dtbo_root)
+    report["s6e3hc3_global_hbm_injected"] = inject_s6e3hc3_global_hbm(root, dtbo_root)
     if dtbo_root is not None and "oplus,project-id" not in root.props:
         proj_prop = dtbo_root.props.get("oplus,project-id") or dtbo_root.props.get("oplus,dtsi_no")
         if proj_prop:
@@ -1422,7 +1508,7 @@ def main() -> None:
         # The merged tree is what ABL actually hands to the kernel: verify the
         # disabled-channel stubs survived the stock DTBO merge, otherwise
         # vadc@3100 fails again with -EINVAL and USB stays dead.
-        if report.get("adc_disabled"):
+        if report.get("adc_disabled") or report.get("s6e3hc3_global_hbm_injected"):
             merged_root = parse_dts(
                 subprocess.check_output(
                     [dtc, "-I", "dtb", "-O", "dts", str(merged)],
@@ -1430,7 +1516,7 @@ def main() -> None:
                     text=True,
                 )
             )
-            for entry in report["adc_disabled"]:
+            for entry in report.get("adc_disabled", []):
                 path = entry.split(" reg=")[0]
                 node = merged_root.get(path)
                 if node is None:
@@ -1440,6 +1526,23 @@ def main() -> None:
                     raise SystemExit(
                         f"GATE FAIL: merged DT re-enabled {path} "
                         f"(status={node.props.get('status')!r})")
+            for entry in report.get("s6e3hc3_global_hbm_injected", []):
+                path = entry["path"]
+                node = merged_root.get(path)
+                if node is None:
+                    raise SystemExit(f"GATE FAIL: merged DT lost S6E3HC3 panel node {path}")
+                case_cells = parse_u32_cells(node.props.get("oplus,dsi-global-hbm-case-id") or "")
+                norm_cells = parse_u32_cells(node.props.get("oplus,dsi-bl-normal-max-level") or "")
+                max_cells = parse_u32_cells(node.props.get("qcom,mdss-dsi-bl-max-level") or "")
+                if case_cells != [entry["global_hbm_case_id"]]:
+                    raise SystemExit(
+                        f"GATE FAIL: merged DT {path} lost oplus,dsi-global-hbm-case-id")
+                if norm_cells != [entry["bl_normal_max"]]:
+                    raise SystemExit(
+                        f"GATE FAIL: merged DT {path} lost oplus,dsi-bl-normal-max-level")
+                if max_cells != [S6E3HC3_BL_MAX_EXPECTED]:
+                    raise SystemExit(
+                        f"GATE FAIL: merged DT {path} missing bl-max=4095 after overlay")
 
     output_dts = subprocess.check_output(
         [dtc, "-I", "dtb", "-O", "dts", str(args.out_dtb)],
