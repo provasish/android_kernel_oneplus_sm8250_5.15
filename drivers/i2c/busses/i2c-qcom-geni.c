@@ -10,6 +10,7 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/qcom-geni-se.h>
@@ -74,6 +75,7 @@ enum geni_i2c_err_code {
 
 struct geni_i2c_dev {
 	struct geni_se se;
+	struct clk_bulk_data ahb_clks[2];
 	u32 tx_wm;
 	int irq;
 	int err;
@@ -517,6 +519,39 @@ static const struct acpi_device_id geni_i2c_acpi_match[] = {
 MODULE_DEVICE_TABLE(acpi, geni_i2c_acpi_match);
 #endif
 
+/* Vendor 4.19 DT places each serial engine beside its QUP wrapper. */
+static struct geni_wrapper *geni_i2c_get_wrapper(struct device *dev)
+{
+	struct geni_wrapper *wrapper = dev->parent ?
+		dev_get_drvdata(dev->parent) : NULL;
+	struct device_node *np;
+	struct platform_device *pdev;
+
+	if (wrapper || !dev->of_node)
+		return wrapper;
+
+	np = of_parse_phandle(dev->of_node, "qcom,wrapper-core", 0);
+	if (!np)
+		return NULL;
+
+	pdev = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!pdev)
+		return ERR_PTR(-EPROBE_DEFER);
+
+	wrapper = platform_get_drvdata(pdev);
+	put_device(&pdev->dev);
+	return wrapper ? wrapper : ERR_PTR(-EPROBE_DEFER);
+}
+
+static void geni_i2c_disable_ahb_clks(void *data)
+{
+	struct geni_i2c_dev *gi2c = data;
+
+	clk_bulk_disable_unprepare(ARRAY_SIZE(gi2c->ahb_clks),
+				   gi2c->ahb_clks);
+}
+
 static int geni_i2c_probe(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
@@ -530,15 +565,41 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	gi2c->se.dev = dev;
-	gi2c->se.wrapper = dev_get_drvdata(dev->parent);
+	gi2c->se.wrapper = geni_i2c_get_wrapper(dev);
+	if (IS_ERR(gi2c->se.wrapper))
+		return PTR_ERR(gi2c->se.wrapper);
+	if (!gi2c->se.wrapper && !has_acpi_companion(dev)) {
+		dev_err(dev, "no QUP wrapper (missing qcom,wrapper-core)\n");
+		return -ENODEV;
+	}
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	gi2c->se.base = devm_ioremap_resource(dev, res);
 	if (IS_ERR(gi2c->se.base))
 		return PTR_ERR(gi2c->se.base);
 
 	gi2c->se.clk = devm_clk_get(dev, "se");
+	if (PTR_ERR(gi2c->se.clk) == -ENOENT && !has_acpi_companion(dev))
+		gi2c->se.clk = devm_clk_get(dev, "se-clk");
 	if (IS_ERR(gi2c->se.clk) && !has_acpi_companion(dev))
 		return PTR_ERR(gi2c->se.clk);
+
+	if (!has_acpi_companion(dev)) {
+		gi2c->ahb_clks[0].id = "m-ahb";
+		gi2c->ahb_clks[1].id = "s-ahb";
+		ret = devm_clk_bulk_get_optional(dev,
+						 ARRAY_SIZE(gi2c->ahb_clks),
+						 gi2c->ahb_clks);
+		if (ret)
+			return ret;
+		ret = clk_bulk_prepare_enable(ARRAY_SIZE(gi2c->ahb_clks),
+					      gi2c->ahb_clks);
+		if (ret)
+			return ret;
+		ret = devm_add_action_or_reset(dev, geni_i2c_disable_ahb_clks,
+					       gi2c);
+		if (ret)
+			return ret;
+	}
 
 	ret = device_property_read_u32(dev, "clock-frequency",
 				       &gi2c->clk_freq_out);
@@ -723,6 +784,7 @@ static const struct dev_pm_ops geni_i2c_pm_ops = {
 
 static const struct of_device_id geni_i2c_dt_match[] = {
 	{ .compatible = "qcom,geni-i2c" },
+	{ .compatible = "qcom,i2c-geni" },
 	{}
 };
 MODULE_DEVICE_TABLE(of, geni_i2c_dt_match);
