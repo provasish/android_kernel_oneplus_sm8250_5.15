@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(src)/include -I$(src)/include/uapi \
+	-I$(srctree)/drivers/bus/mhi/host \
+	-DCONFIG_QCOM_ESOC_CLIENT=1 -DCONFIG_IPC_LOGGING=1 \
+	-DCONFIG_INPUT_QPNP_POWER_ON=1 -DCONFIG_PCI_MSM=1
+
+obj-m += qcom_esoc.o
+qcom_esoc-y := \
+	qcom_esoc/esoc_bus.o \
+	qcom_esoc/esoc_dev.o \
+	qcom_esoc/esoc_client.o \
+	qcom_esoc/esoc-mdm-pon.o \
+	qcom_esoc/esoc-mdm-4x.o \
+	qcom_esoc/esoc-mdm-drv.o
+
+obj-m += fx3_esoc_subsys_shim.o
+fx3_esoc_subsys_shim-y := fx3_esoc_subsys_shim/fx3_esoc_subsys_shim.o
+
+obj-m += rmnet.o
+rmnet-y := \
+	rmnet/rmnet_config.o \
+	rmnet/rmnet_vnd.o \
+	rmnet/rmnet_handlers.o \
+	rmnet/rmnet_map_data.o \
+	rmnet/rmnet_map_command.o
+
+obj-m += fx3_rmnet_ctl.o
+fx3_rmnet_ctl-y := fx3_rmnet_ctl/fx3_rmnet_ctl.o
+
+obj-m += mhi_dev_satellite.o
+mhi_dev_satellite-y := mhi_satellite/mhi_satellite_upstream.o
