@@ -4246,6 +4246,8 @@ int ufshcd_uic_hibern8_exit(struct ufs_hba *hba)
 }
 EXPORT_SYMBOL_GPL(ufshcd_uic_hibern8_exit);
 
+static bool fx3_ufs_no_pm __ro_after_init;
+
 void ufshcd_auto_hibern8_update(struct ufs_hba *hba, u32 ahit)
 {
 	unsigned long flags;
@@ -4253,6 +4255,13 @@ void ufshcd_auto_hibern8_update(struct ufs_hba *hba, u32 ahit)
 
 	if (!ufshcd_is_auto_hibern8_supported(hba))
 		return;
+
+	if (fx3_ufs_no_pm && ahit) {
+		dev_info_once(hba->dev,
+			      "sm8250 ufs_no_pm=1: blocked auto_hibern8_update ahit=0x%x\n",
+			      ahit);
+		return;
+	}
 
 	spin_lock_irqsave(hba->host->host_lock, flags);
 	if (hba->ahit != ahit) {
@@ -9672,6 +9681,13 @@ static const struct blk_mq_ops ufshcd_tmf_ops = {
  * @irq: Interrupt line of device
  * Returns 0 on success, non-zero value on failure
  */
+static int __init fx3_ufs_no_pm_setup(char *str)
+{
+	fx3_ufs_no_pm = !strcmp(str, "1");
+	return 1;
+}
+__setup("fx3.ufs_no_pm=", fx3_ufs_no_pm_setup);
+
 int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 {
 	int err;
@@ -9770,6 +9786,15 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 
 	init_rwsem(&hba->clk_scaling_lock);
 
+	if (fx3_ufs_no_pm) {
+		hba->caps &= ~(UFSHCD_CAP_CLK_GATING |
+			       UFSHCD_CAP_HIBERN8_WITH_CLK_GATING |
+			       UFSHCD_CAP_AGGR_POWER_COLLAPSE);
+		dev_info(hba->dev,
+			 "sm8250 ufs_no_pm=1: disabled clk_gating/hibern8/aggr_pc caps=0x%x\n",
+			 hba->caps);
+	}
+
 	ufshcd_init_clk_gating(hba);
 
 	ufshcd_init_clk_scaling(hba);
@@ -9849,7 +9874,11 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	 * Default power saving mode is to keep UFS link in Hibern8 state
 	 * and UFS device in sleep state.
 	 */
-	hba->rpm_lvl = ufs_get_desired_pm_lvl_for_dev_link_state(
+	hba->rpm_lvl = fx3_ufs_no_pm ?
+		ufs_get_desired_pm_lvl_for_dev_link_state(
+						UFS_ACTIVE_PWR_MODE,
+						UIC_LINK_ACTIVE_STATE) :
+		ufs_get_desired_pm_lvl_for_dev_link_state(
 						UFS_SLEEP_PWR_MODE,
 						UIC_LINK_HIBERN8_STATE);
 	hba->spm_lvl = ufs_get_desired_pm_lvl_for_dev_link_state(
@@ -9860,7 +9889,9 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 			  ufshcd_rpm_dev_flush_recheck_work);
 
 	/* Set the default auto-hiberate idle timer value to 150 ms */
-	if (ufshcd_is_auto_hibern8_supported(hba) && !hba->ahit) {
+	if (fx3_ufs_no_pm) {
+		hba->ahit = 0;
+	} else if (ufshcd_is_auto_hibern8_supported(hba) && !hba->ahit) {
 		hba->ahit = FIELD_PREP(UFSHCI_AHIBERN8_TIMER_MASK, 150) |
 			    FIELD_PREP(UFSHCI_AHIBERN8_SCALE_MASK, 3);
 	}
