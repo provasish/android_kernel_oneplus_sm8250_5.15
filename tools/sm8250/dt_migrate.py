@@ -272,6 +272,18 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         gcc.props["clocks"] = fmt_u32_cells([rpmhcc_ph, 0, rpmhcc_ph, 1, sleep_ph, 0, pipe_ph])
         gcc.props["clock-names"] = r'"bi_tcxo\0bi_tcxo_ao\0sleep_clk\0usb3_phy_wrapper_gcc_usb30_pipe_clk"'
 
+    # Build phandle -> #clock-cells map so 'clocks' properties advance by exact
+    # clock-specifier stride and never misinterpret a clock ID cell as a phandle.
+    clock_cells_by_phandle: dict[int, int] = {}
+    for _p, _n in root.walk():
+        ph_str = _n.props.get("phandle")
+        cc_str = _n.props.get("#clock-cells")
+        if ph_str and cc_str:
+            ph_cells = parse_u32_cells(ph_str)
+            cc_cells = parse_u32_cells(cc_str)
+            if ph_cells and cc_cells:
+                clock_cells_by_phandle[ph_cells[0]] = cc_cells[0]
+
     # Remap every <&gcc old_id> pair in 'clocks' properties across the whole tree
     for path, node in root.walk():
         if path == "/soc/qcom,gcc@100000":
@@ -283,14 +295,19 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             continue
         changed = False
         i = 0
-        while i + 1 < len(cells):
-            if cells[i] == gcc_phandle and cells[i + 1] in gcc_map:
+        while i < len(cells):
+            provider_ph = cells[i]
+            n_cells = clock_cells_by_phandle.get(provider_ph, 1)
+            if (
+                provider_ph == gcc_phandle
+                and n_cells == 1
+                and i + 1 < len(cells)
+                and cells[i + 1] in gcc_map
+            ):
                 cells[i + 1] = gcc_map[cells[i + 1]]
                 report["gcc_clocks_remapped"] += 1
                 changed = True
-                i += 2
-            else:
-                i += 1
+            i += 1 + n_cells
         if changed:
             node.props["clocks"] = fmt_u32_cells(cells)
 
