@@ -67,7 +67,7 @@ struct subsystem_entry {
 };
 
 static const struct subsystem_entry sm8250_subsystems[] = {
-	{ "apss",        631, QCOM_SMEM_HOST_ANY },
+	/* APSS is tracked via 0x0b221200 HW profiling; SMEM item 631 exceeds SM8250's 625-item table. */
 	{ "modem",       605, 1 },
 	{ "adsp",        606, 2 },
 	{ "adsp_island", 613, 2 },
