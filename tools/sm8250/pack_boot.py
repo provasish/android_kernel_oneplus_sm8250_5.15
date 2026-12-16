@@ -120,7 +120,6 @@ UNIFIED_CMDLINE_TOKENS = (
 
 def build_unified_bootconfig_text(enforcing: str) -> str:
     """Build the unified SM8250 5.15 #BOOTCONFIG payload (zero hb_ms)."""
-    sel_val = "0" if enforcing == "yes" else "1"
     lines = [
         'kernel.firmware_class.path = "/vendor/firmware,/vendor/firmware_mnt/image,/odm/firmware"',
         'kernel.log_buf_len = "4M"',
@@ -133,14 +132,14 @@ def build_unified_bootconfig_text(enforcing: str) -> str:
         'kernel.reboot = "panic_warm"',
         'kernel.kpti = "off"',
         'kernel.buildvariant = "user"',
-        'kernel.fx3.mod_strict_abi = "1"',
-        'kernel.fx3.ufs_no_pm = "1"',
-        'kernel.fx3.odm_manifest_dsds = "1"',
-        f'kernel.fx3sel.permissive = "{sel_val}"',
-        'kernel.fx3sel.lazy_label = "1"',
+        'kernel.sm8250.ufs_no_pm = "1"',
+        'kernel.sm8250.odm_manifest_dsds = "1"',
+        'kernel.sm8250.selinux_lazy_label = "1"',
         'kernel.printk.devkmsg = "on"',
         'kernel.panic = "5"',
     ]
+    if enforcing != "yes":
+        lines.append('androidboot.selinux = "permissive"')
     return "\n".join(lines) + "\n"
 
 
@@ -757,7 +756,6 @@ def main() -> None:
     else:
         # Build cmdline: strip 4.19-only earlycon/console/vfb/rtb tokens that can
         # fault on unclocked UART MMIO in 5.15, then append required 5.15 flags.
-        sel_val = "0" if args.enforcing == "yes" else "1"
         drop_prefixes = (
             "console=ttyMSM0",
             "earlycon=msm_geni_serial",
@@ -771,18 +769,18 @@ def main() -> None:
         ]
         cmdline = " ".join(tokens)
         add_flags = [
-            "fx3.mod_strict_abi=1",
-            "fx3.ufs_no_pm=1",
-            f"fx3sel.permissive={sel_val}",
-            "fx3sel.lazy_label=1",
-            "fx3sel.hb_ms=250",
+            "sm8250.ufs_no_pm=1",
+            "sm8250.selinux_lazy_label=1",
             "androidboot.boot_devices=soc/1d84000.ufshc",
-            "fx3.odm_manifest_dsds=1",
+            "sm8250.odm_manifest_dsds=1",
             "printk.devkmsg=on",
             "log_buf_len=1M",
             "panic=5",
             "bootconfig",
-        ] + list(args.cmdline_extra)
+        ]
+        if args.enforcing != "yes":
+            add_flags.append("androidboot.selinux=permissive")
+        add_flags.extend(args.cmdline_extra)
         for flag in add_flags:
             if "=" in flag:
                 key = flag.split("=", 1)[0]
