@@ -90,7 +90,9 @@ check_esoc_mhi_loaded() {
     [ -d /sys/module/qcom_esoc ] && ESOC_MOD=1
     [ -d /sys/module/fx3_esoc_subsys_shim ] && SHIM_MOD=1
     SUBSYS_NAME=$(read_line /sys/bus/msm_subsys/devices/subsys0/name)
-    if [ -d /sys/module/mhi_pci_generic ]; then
+    if [ -d /sys/module/sm8250_mhi_pci ]; then
+        MHI_PCI_MOD="sm8250_mhi_pci"
+    elif [ -d /sys/module/mhi_pci_generic ]; then
         MHI_PCI_MOD="mhi_pci_generic"
     elif [ -d /sys/module/fx3_mhi_pci ]; then
         MHI_PCI_MOD="fx3_mhi_pci"
