@@ -59,9 +59,14 @@ struct mdm_drv {
 	enum esoc_pon_state pon_state;
 	struct workqueue_struct *mdm_queue;
 	struct work_struct ssr_work;
+	struct delayed_work early_boot_work;
 	struct notifier_block esoc_restart;
 	struct mutex poff_lock;
+	struct mutex early_boot_lock;
 	spinlock_t ssr_lock;
+	bool early_boot_attempted;
+	bool early_boot_held;
+	bool early_boot_claimed;
 	bool ssr_in_progress;
 	bool ssr_failed_latched;
 	bool silent_hang_pending;
@@ -108,6 +113,14 @@ MODULE_PARM_DESC(ssr_failed_latched, "1 if Warm-SSR latched after a failed recov
 static unsigned int esoc_amss_ready_timeout_ms = 15000;
 module_param_named(amss_ready_timeout_ms, esoc_amss_ready_timeout_ms, uint, 0644);
 MODULE_PARM_DESC(amss_ready_timeout_ms, "Wait (ms) for MHI AMSS channels after ESOC_BOOT_DONE (0=disable, default 15000)");
+
+static bool esoc_early_boot = true;
+module_param_named(early_boot, esoc_early_boot, bool, 0644);
+MODULE_PARM_DESC(early_boot, "Pre-boot external modem in kernel once mdm_helper registers req_eng (default Y)");
+
+static unsigned int esoc_early_boot_delay_ms = 200;
+module_param_named(early_boot_delay_ms, esoc_early_boot_delay_ms, uint, 0644);
+MODULE_PARM_DESC(early_boot_delay_ms, "Debounce delay (ms) after ESOC_REQ_ENG_ON before kernel pre-boot (default 200)");
 
 static DEFINE_SPINLOCK(esoc_drv_table_lock);
 static struct mdm_drv *esoc_drv_table[ESOC_DEV_MAX];
@@ -196,6 +209,95 @@ int esoc_wait_amss_ready(int esoc_id, unsigned int timeout_ms)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(esoc_wait_amss_ready);
+
+static void mdm_early_boot_fn(struct work_struct *work)
+{
+	struct mdm_drv *mdm_drv = container_of(to_delayed_work(work),
+					       struct mdm_drv,
+					       early_boot_work);
+	struct esoc_clink *esoc_clink = mdm_drv->esoc_clink;
+	struct rproc *rproc;
+	bool drop_ref = false;
+	int ret;
+
+	if (!READ_ONCE(esoc_early_boot) || esoc_clink->auto_boot)
+		return;
+
+	mutex_lock(&mdm_drv->early_boot_lock);
+	if (mdm_drv->early_boot_attempted || mdm_drv->early_boot_claimed) {
+		mutex_unlock(&mdm_drv->early_boot_lock);
+		return;
+	}
+	rproc = esoc_clink->rproc;
+	if (!rproc) {
+		mutex_unlock(&mdm_drv->early_boot_lock);
+		return;
+	}
+	WRITE_ONCE(mdm_drv->early_boot_attempted, true);
+	mutex_unlock(&mdm_drv->early_boot_lock);
+
+	dev_info(&esoc_clink->dev,
+		 "qcom_esoc: early kernel pre-boot starting (ESOC_REQ_ENG_ON)\n");
+	ret = rproc_boot(rproc);
+	if (ret) {
+		dev_warn(&esoc_clink->dev,
+			 "qcom_esoc: early kernel pre-boot failed (%d); deferring to userspace vote\n",
+			 ret);
+		return;
+	}
+
+	mutex_lock(&mdm_drv->early_boot_lock);
+	if (mdm_drv->early_boot_claimed)
+		drop_ref = true;
+	else
+		mdm_drv->early_boot_held = true;
+	mutex_unlock(&mdm_drv->early_boot_lock);
+
+	if (drop_ref) {
+		dev_info(&esoc_clink->dev,
+			 "qcom_esoc: early pre-boot handed off immediately to userspace\n");
+		rproc_shutdown(rproc);
+	} else {
+		dev_info(&esoc_clink->dev,
+			 "qcom_esoc: early kernel pre-boot complete (AMSS ready, awaiting userspace vote)\n");
+	}
+}
+
+void esoc_claim_early_boot(int esoc_id)
+{
+	struct esoc_clink *esoc_clink;
+	struct mdm_drv *mdm_drv;
+	struct rproc *rproc = NULL;
+	bool drop_ref = false;
+
+	esoc_clink = get_esoc_clink(esoc_id);
+	if (IS_ERR_OR_NULL(esoc_clink))
+		return;
+
+	mdm_drv = esoc_get_drv_data(esoc_clink);
+	if (!mdm_drv) {
+		put_esoc_clink(esoc_clink);
+		return;
+	}
+
+	mutex_lock(&mdm_drv->early_boot_lock);
+	WRITE_ONCE(mdm_drv->early_boot_claimed, true);
+	if (mdm_drv->early_boot_held) {
+		mdm_drv->early_boot_held = false;
+		rproc = esoc_clink->rproc;
+		drop_ref = (rproc != NULL);
+	}
+	mutex_unlock(&mdm_drv->early_boot_lock);
+
+	if (drop_ref) {
+		dev_info(&esoc_clink->dev,
+			 "qcom_esoc: handing off early kernel pre-boot vote to userspace\n");
+		rproc_shutdown(rproc);
+	}
+
+	put_esoc_clink(esoc_clink);
+}
+EXPORT_SYMBOL_GPL(esoc_claim_early_boot);
 
 static int esoc_client_link_power_on(struct esoc_clink *esoc_clink, unsigned int flags);
 static void esoc_client_link_power_off(struct esoc_clink *esoc_clink, unsigned int flags);
@@ -326,6 +428,14 @@ static void mdm_handle_clink_evt(enum esoc_evt evt, struct esoc_eng *eng)
 	case ESOC_REQ_ENG_ON:
 		esoc_mdm_log("evt_state: ESOC_REQ_ENG_ON; Registered a req engine\n");
 		complete(&mdm_drv->req_eng_wait);
+		if (READ_ONCE(esoc_early_boot) &&
+		    !mdm_drv->esoc_clink->auto_boot &&
+		    !READ_ONCE(mdm_drv->early_boot_attempted) &&
+		    !READ_ONCE(mdm_drv->early_boot_claimed)) {
+			queue_delayed_work(mdm_drv->mdm_queue,
+					   &mdm_drv->early_boot_work,
+					   msecs_to_jiffies(READ_ONCE(esoc_early_boot_delay_ms)));
+		}
 		break;
 	default:
 		break;
@@ -961,6 +1071,7 @@ int esoc_ssr_probe(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 	 * and the rproc (start/stop callbacks) become reachable.
 	 */
 	mutex_init(&mdm_drv->poff_lock);
+	mutex_init(&mdm_drv->early_boot_lock);
 	spin_lock_init(&mdm_drv->ssr_lock);
 	init_completion(&mdm_drv->pon_done);
 	init_completion(&mdm_drv->ssr_ready);
@@ -968,6 +1079,7 @@ int esoc_ssr_probe(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 	init_waitqueue_head(&mdm_drv->amss_wq);
 	atomic_set(&mdm_drv->amss_ready_state, 0);
 	INIT_WORK(&mdm_drv->ssr_work, mdm_ssr_fn);
+	INIT_DELAYED_WORK(&mdm_drv->early_boot_work, mdm_early_boot_fn);
 	mdm_drv->esoc_clink = esoc_clink;
 	mdm_drv->mode = PWR_OFF;
 	mdm_drv->pon_state = PON_INIT;
@@ -1027,6 +1139,22 @@ int esoc_ssr_remove(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 	struct mdm_drv *mdm_drv;
 
 	mdm_drv = esoc_get_drv_data(esoc_clink);
+	mutex_lock(&mdm_drv->early_boot_lock);
+	WRITE_ONCE(mdm_drv->early_boot_claimed, true);
+	mutex_unlock(&mdm_drv->early_boot_lock);
+	cancel_delayed_work_sync(&mdm_drv->early_boot_work);
+	{
+		bool drop_ref = false;
+
+		mutex_lock(&mdm_drv->early_boot_lock);
+		if (mdm_drv->early_boot_held) {
+			mdm_drv->early_boot_held = false;
+			drop_ref = true;
+		}
+		mutex_unlock(&mdm_drv->early_boot_lock);
+		if (drop_ref && esoc_clink->rproc)
+			rproc_shutdown(esoc_clink->rproc);
+	}
 	/* rproc_del() may call ->stop(), which still needs drvdata */
 	esoc_clink_unregister_rproc(esoc_clink);
 	esoc_clink_unregister_cmd_eng(esoc_clink, &mdm_drv->cmd_eng);
