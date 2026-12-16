@@ -4180,11 +4180,17 @@ static int __maybe_unused arm_smmu_pm_resume_common(struct device *dev)
 	}
 
 	/*
-	 * QCOM HW supports register retention. So we really only need to
-	 * re-program the registers for hibernation. Don't do this during
-	 * runtime_resume to avoid latency.
+	 * QCOM HW supports register retention across s2idle. Only re-program
+	 * the registers if HW actually lost state (CLIENTPD == 1, e.g. cold
+	 * power loss or hibernation); resetting an already-retained SMMU while
+	 * active PCIe endpoints (e.g. QCA6390 with disable_pc=1) are attached
+	 * races with live DMA/MSI and can hang wlan_hdd_bus_resume or sCR0.
 	 */
-	arm_smmu_device_reset(smmu);
+	if (arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0) & ARM_SMMU_sCR0_CLIENTPD) {
+		arm_smmu_device_reset(smmu);
+	} else {
+		dev_info_once(dev, "s2idle resume: SMMU retention intact (CLIENTPD=0), skipping device_reset\n");
+	}
 	return ret;
 }
 
