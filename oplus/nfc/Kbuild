@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SM8250 Linux 5.15 GKI out-of-tree Kbuild for NXP SN100x / qcom,nq-nci NFC driver
+
+ccflags-y += -I$(src)/include -I$(src)/include/uapi/linux/nfc
+ccflags-y += -include $(src)/config/gki_nfc_conf.h
+
+obj-m += nxp-nci.o
+nxp-nci-objs := nfc/ese_cold_reset.o \
+                nfc/common.o \
+                nfc/common_nxp.o \
+                nfc/common_qcom.o \
+                nfc/i2c_drv.o
