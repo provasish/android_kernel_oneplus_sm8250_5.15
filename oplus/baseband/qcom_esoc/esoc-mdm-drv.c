@@ -9,6 +9,7 @@
 #include <linux/workqueue.h>
 #include <linux/reboot.h>
 #include <linux/of.h>
+#include <linux/wait.h>
 #include <linux/esoc_client.h>
 #include "esoc-mdm.h"
 #include "mdm-dbg.h"
@@ -52,6 +53,8 @@ struct mdm_drv {
 	struct completion pon_done;
 	struct completion ssr_ready;
 	struct completion req_eng_wait;
+	wait_queue_head_t amss_wq;
+	atomic_t amss_ready_state;
 	struct esoc_clink *esoc_clink;
 	enum esoc_pon_state pon_state;
 	struct workqueue_struct *mdm_queue;
@@ -101,6 +104,98 @@ MODULE_PARM_DESC(ssr_successes, "Total Warm-SSR recoveries completed this boot")
 static unsigned int esoc_ssr_failed_latched;
 module_param_named(ssr_failed_latched, esoc_ssr_failed_latched, uint, 0444);
 MODULE_PARM_DESC(ssr_failed_latched, "1 if Warm-SSR latched after a failed recovery or exhausted budget");
+
+static unsigned int esoc_amss_ready_timeout_ms = 15000;
+module_param_named(amss_ready_timeout_ms, esoc_amss_ready_timeout_ms, uint, 0644);
+MODULE_PARM_DESC(amss_ready_timeout_ms, "Wait (ms) for MHI AMSS channels after ESOC_BOOT_DONE (0=disable, default 15000)");
+
+static DEFINE_SPINLOCK(esoc_drv_table_lock);
+static struct mdm_drv *esoc_drv_table[ESOC_DEV_MAX];
+
+static void mdm_drv_set_amss_ready(struct mdm_drv *mdm_drv, bool ready)
+{
+	atomic_set(&mdm_drv->amss_ready_state, ready ? 1 : 0);
+	smp_wmb();
+	wake_up_all(&mdm_drv->amss_wq);
+}
+
+static int mdm_drv_wait_amss_ready(struct mdm_drv *mdm_drv, unsigned int timeout_ms)
+{
+	long rem;
+
+	if (atomic_read(&mdm_drv->amss_ready_state))
+		return 0;
+	if (!timeout_ms)
+		return -ETIMEDOUT;
+
+	rem = wait_event_killable_timeout(mdm_drv->amss_wq,
+					  atomic_read(&mdm_drv->amss_ready_state) ||
+					  atomic_read(&esoc_mdm_crashed),
+					  msecs_to_jiffies(timeout_ms));
+	if (rem < 0)
+		return -EINTR;
+	if (atomic_read(&mdm_drv->amss_ready_state))
+		return 0;
+	if (atomic_read(&esoc_mdm_crashed))
+		return -EIO;
+	return -ETIMEDOUT;
+}
+
+void esoc_set_amss_ready(int esoc_id, bool ready)
+{
+	unsigned long flags;
+	struct mdm_drv *mdm_drv;
+
+	if (esoc_id < 0 || esoc_id >= ESOC_DEV_MAX)
+		return;
+
+	spin_lock_irqsave(&esoc_drv_table_lock, flags);
+	mdm_drv = esoc_drv_table[esoc_id];
+	if (mdm_drv)
+		mdm_drv_set_amss_ready(mdm_drv, ready);
+	spin_unlock_irqrestore(&esoc_drv_table_lock, flags);
+}
+EXPORT_SYMBOL_GPL(esoc_set_amss_ready);
+
+bool esoc_is_amss_ready(int esoc_id)
+{
+	unsigned long flags;
+	struct mdm_drv *mdm_drv;
+	bool ready = false;
+
+	if (esoc_id < 0 || esoc_id >= ESOC_DEV_MAX)
+		return false;
+
+	spin_lock_irqsave(&esoc_drv_table_lock, flags);
+	mdm_drv = esoc_drv_table[esoc_id];
+	if (mdm_drv)
+		ready = !!atomic_read(&mdm_drv->amss_ready_state);
+	spin_unlock_irqrestore(&esoc_drv_table_lock, flags);
+	return ready;
+}
+EXPORT_SYMBOL_GPL(esoc_is_amss_ready);
+
+int esoc_wait_amss_ready(int esoc_id, unsigned int timeout_ms)
+{
+	struct esoc_clink *esoc_clink;
+	struct mdm_drv *mdm_drv;
+	int ret;
+
+	esoc_clink = get_esoc_clink(esoc_id);
+	if (IS_ERR_OR_NULL(esoc_clink))
+		return -ENODEV;
+
+	mdm_drv = esoc_get_drv_data(esoc_clink);
+	if (!mdm_drv) {
+		put_esoc_clink(esoc_clink);
+		return -ENODEV;
+	}
+
+	ret = mdm_drv_wait_amss_ready(mdm_drv, timeout_ms);
+	put_esoc_clink(esoc_clink);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(esoc_wait_amss_ready);
 
 static int esoc_client_link_power_on(struct esoc_clink *esoc_clink, unsigned int flags);
 static void esoc_client_link_power_off(struct esoc_clink *esoc_clink, unsigned int flags);
@@ -167,6 +262,7 @@ static int esoc_msm_restart_handler(struct notifier_block *nb, unsigned long act
 			return NOTIFY_OK;
 		}
 		mdm_drv->mode = SHUTDOWN;
+		mdm_drv_set_amss_ready(mdm_drv, false);
 		esoc_client_link_power_off(esoc_clink, ESOC_HOOK_MDM_DOWN);
 		esoc_mdm_log("Reboot notifier: Notifying esoc of cold reboot\n");
 		dev_dbg(&esoc_clink->dev, "Notifying esoc of cold reboot\n");
@@ -224,6 +320,7 @@ static void mdm_handle_clink_evt(enum esoc_evt evt, struct esoc_eng *eng)
 		}
 		esoc_mdm_log("Setting crash flag\n");
 		mdm_drv->mode = CRASH;
+		mdm_drv_set_amss_ready(mdm_drv, false);
 		queue_work(mdm_drv->mdm_queue, &mdm_drv->ssr_work);
 		break;
 	case ESOC_REQ_ENG_ON:
@@ -263,6 +360,7 @@ static void mdm_ssr_fn(struct work_struct *work)
 	/* Block PCIe BAR0 MMIO immediately before any SSR or link action */
 	atomic_set(&esoc_mdm_crashed, 1);
 	smp_wmb();
+	mdm_drv_set_amss_ready(mdm_drv, false);
 	esoc_client_link_mdm_crash(esoc_clink);
 
 	max_retries = READ_ONCE(esoc_ssr_max_retries);
@@ -474,6 +572,7 @@ static int mdm_rproc_shutdown(struct rproc *rproc)
 	esoc_mdm_log("Shutdown request from SSR\n");
 
 	mutex_lock(&mdm_drv->poff_lock);
+	mdm_drv_set_amss_ready(mdm_drv, false);
 	if (mdm_drv->mode == CRASH || mdm_drv->mode == PEER_CRASH) {
 		unsigned long flags;
 		bool is_silent_hang;
@@ -570,6 +669,7 @@ static void mdm_subsys_retry_powerup_cleanup(struct esoc_clink *esoc_clink, unsi
 	esoc_mdm_log("Doing cleanup\n");
 
 	esoc_client_link_power_off(esoc_clink, poff_flags);
+	mdm_drv_set_amss_ready(mdm_drv, false);
 	mdm_disable_irqs(mdm);
 	mdm_drv->pon_state = PON_INIT;
 	mdm_drv->mode = PWR_OFF;
@@ -680,6 +780,7 @@ static int mdm_rproc_powerup(struct rproc *rproc)
 		 * Warm-SSR never consumes a stale PON_SUCCESS from the prior boot.
 		 */
 		mdm_drv->pon_state = PON_INIT;
+		mdm_drv_set_amss_ready(mdm_drv, false);
 		reinit_completion(&mdm_drv->pon_done);
 		reinit_completion(&mdm_drv->ssr_ready);
 
@@ -766,6 +867,32 @@ static int mdm_rproc_powerup(struct rproc *rproc)
 	if (mdm_drv->pon_state != PON_SUCCESS && ret == 0)
 		ret = -EIO;
 
+	/*
+	 * Synchronize rproc_boot() completion with MHI AMSS channel readiness
+	 * (IPCR/EFS/IP_HW0/RMNET_CTL + rmnet_mhi0) so userspace clients such as
+	 * per_proxy/qcrild never observe ONLINE before QRTR/data transports are
+	 * bound.
+	 */
+	if (!ret && mdm_drv->pon_state == PON_SUCCESS) {
+		unsigned int amss_ms = READ_ONCE(esoc_amss_ready_timeout_ms);
+
+		if (amss_ms > 0 && esoc_clink->client_hook[ESOC_MHI_HOOK]) {
+			int amss_ret = mdm_drv_wait_amss_ready(mdm_drv, amss_ms);
+
+			if (amss_ret == -EINTR) {
+				dev_warn(&esoc_clink->dev,
+					 "qcom_esoc: MHI AMSS readiness wait interrupted\n");
+			} else if (amss_ret) {
+				dev_warn(&esoc_clink->dev,
+					 "qcom_esoc: MHI AMSS channels not ready within %ums after ESOC_BOOT_DONE (ret=%d); proceeding\n",
+					 amss_ms, amss_ret);
+			} else {
+				dev_info(&esoc_clink->dev,
+					 "qcom_esoc: MHI AMSS channels ready; completing rproc_boot\n");
+			}
+		}
+	}
+
 out_finalize:
 	if (in_ssr) {
 		spin_lock_irqsave(&mdm_drv->ssr_lock, flags);
@@ -838,6 +965,8 @@ int esoc_ssr_probe(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 	init_completion(&mdm_drv->pon_done);
 	init_completion(&mdm_drv->ssr_ready);
 	init_completion(&mdm_drv->req_eng_wait);
+	init_waitqueue_head(&mdm_drv->amss_wq);
+	atomic_set(&mdm_drv->amss_ready_state, 0);
 	INIT_WORK(&mdm_drv->ssr_work, mdm_ssr_fn);
 	mdm_drv->esoc_clink = esoc_clink;
 	mdm_drv->mode = PWR_OFF;
@@ -850,6 +979,13 @@ int esoc_ssr_probe(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 		return -ENOMEM;
 	}
 	esoc_set_drv_data(esoc_clink, mdm_drv);
+	if (esoc_clink->id < ESOC_DEV_MAX) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&esoc_drv_table_lock, flags);
+		esoc_drv_table[esoc_clink->id] = mdm_drv;
+		spin_unlock_irqrestore(&esoc_drv_table_lock, flags);
+	}
 	esoc_eng = &mdm_drv->cmd_eng;
 	esoc_eng->handle_clink_evt = mdm_handle_clink_evt;
 	ret = esoc_clink_register_cmd_eng(esoc_clink, esoc_eng);
@@ -872,6 +1008,14 @@ int esoc_ssr_probe(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 ssr_err:
 	esoc_clink_unregister_cmd_eng(esoc_clink, esoc_eng);
 queue_err:
+	if (esoc_clink->id < ESOC_DEV_MAX) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&esoc_drv_table_lock, flags);
+		if (esoc_drv_table[esoc_clink->id] == mdm_drv)
+			esoc_drv_table[esoc_clink->id] = NULL;
+		spin_unlock_irqrestore(&esoc_drv_table_lock, flags);
+	}
 	esoc_set_drv_data(esoc_clink, NULL);
 	destroy_workqueue(mdm_drv->mdm_queue);
 	return ret;
@@ -886,6 +1030,14 @@ int esoc_ssr_remove(struct esoc_clink *esoc_clink, struct esoc_drv *drv)
 	/* rproc_del() may call ->stop(), which still needs drvdata */
 	esoc_clink_unregister_rproc(esoc_clink);
 	esoc_clink_unregister_cmd_eng(esoc_clink, &mdm_drv->cmd_eng);
+	if (esoc_clink->id < ESOC_DEV_MAX) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&esoc_drv_table_lock, flags);
+		if (esoc_drv_table[esoc_clink->id] == mdm_drv)
+			esoc_drv_table[esoc_clink->id] = NULL;
+		spin_unlock_irqrestore(&esoc_drv_table_lock, flags);
+	}
 	esoc_set_drv_data(esoc_clink, NULL);
 	if (mdm_drv->mdm_queue)
 		destroy_workqueue(mdm_drv->mdm_queue);

@@ -56,6 +56,9 @@ int esoc_register_client_hook_by_id(int esoc_id,
 int esoc_unregister_client_hook_by_id(int esoc_id,
 				      struct esoc_client_hook *client_hook);
 int esoc_report_silent_hang(int esoc_id, const char *reason);
+void esoc_set_amss_ready(int esoc_id, bool ready);
+bool esoc_is_amss_ready(int esoc_id);
+int esoc_wait_amss_ready(int esoc_id, unsigned int timeout_ms);
 
 #else
 static inline struct esoc_desc *devm_register_esoc_client(struct device *dev,
@@ -99,6 +102,20 @@ static inline int esoc_unregister_client_hook_by_id(int esoc_id,
 }
 
 static inline int esoc_report_silent_hang(int esoc_id, const char *reason)
+{
+	return -EPERM;
+}
+
+static inline void esoc_set_amss_ready(int esoc_id, bool ready)
+{
+}
+
+static inline bool esoc_is_amss_ready(int esoc_id)
+{
+	return false;
+}
+
+static inline int esoc_wait_amss_ready(int esoc_id, unsigned int timeout_ms)
 {
 	return -EPERM;
 }

@@ -19,6 +19,7 @@
  */
 #include <linux/cdev.h>
 #include <linux/device.h>
+#include <linux/esoc_client.h>
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -150,9 +151,16 @@ static ssize_t system_debug_store(struct device *dev, struct device_attribute *a
 }
 static DEVICE_ATTR_RW(system_debug);
 
+static ssize_t amss_ready_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", esoc_is_amss_ready(0) ? 1 : 0);
+}
+static DEVICE_ATTR_RO(amss_ready);
+
 static struct attribute *esoc_subsys_attrs[] = {
 	&dev_attr_name.attr,
 	&dev_attr_state.attr,
+	&dev_attr_amss_ready.attr,
 	&dev_attr_crash_count.attr,
 	&dev_attr_restart_level.attr,
 	&dev_attr_firmware_name.attr,

@@ -20,11 +20,13 @@
 #include <linux/module.h>
 #include <linux/msm_pcie.h>
 #include <linux/mutex.h>
+#include <linux/netdevice.h>
 #include <linux/pci.h>
 #include <linux/pm_runtime.h>
 #include <linux/spinlock.h>
 #include <linux/timer.h>
 #include <linux/workqueue.h>
+#include <net/net_namespace.h>
 
 #define MHI_PCI_DEFAULT_BAR_NUM 0
 
@@ -1108,6 +1110,8 @@ struct mhi_pci_device {
 	struct pci_saved_state *pci_state;
 	struct work_struct recovery_work;
 	struct delayed_work bringup_work;
+	struct delayed_work amss_ready_work;
+	atomic_t amss_poll_tries;
 	struct timer_list health_check_timer;
 	struct mutex pm_mutex;
 	struct esoc_client_hook esoc_hook;
@@ -1226,20 +1230,109 @@ static void mhi_pci_write_reg(struct mhi_controller *mhi_cntrl,
 	writel(val, addr);
 }
 
+#define MHI_AMSS_POLL_INTERVAL_MS	50
+#define MHI_AMSS_POLL_MAX_TRIES		300
+
+struct mhi_amss_probe_state {
+	bool has_ipcr;
+	bool has_efs;
+	bool has_ip_hw0;
+	bool has_rmnet_ctl;
+};
+
+static int mhi_pci_check_amss_child(struct device *dev, void *data)
+{
+	struct mhi_amss_probe_state *st = data;
+	struct mhi_device *mhi_dev = to_mhi_device(dev);
+
+	if (!mhi_dev || !mhi_dev->name || !READ_ONCE(dev->driver))
+		return 0;
+
+	if (!strcmp(mhi_dev->name, "IPCR"))
+		st->has_ipcr = true;
+	else if (!strcmp(mhi_dev->name, "EFS"))
+		st->has_efs = true;
+	else if (!strcmp(mhi_dev->name, "IP_HW0"))
+		st->has_ip_hw0 = true;
+	else if (!strcmp(mhi_dev->name, "RMNET_CTL"))
+		st->has_rmnet_ctl = true;
+
+	return 0;
+}
+
+static void mhi_pci_amss_ready_work(struct work_struct *work)
+{
+	struct mhi_pci_device *mhi_pdev = container_of(to_delayed_work(work),
+						       struct mhi_pci_device,
+						       amss_ready_work);
+	struct mhi_controller *mhi_cntrl = &mhi_pdev->mhi_cntrl;
+	struct pci_dev *pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
+	struct mhi_amss_probe_state st = { 0 };
+	struct net_device *ndev;
+	bool has_net;
+	int tries;
+
+	if (!test_bit(MHI_PCI_DEV_REGISTERED, &mhi_pdev->status) ||
+	    !test_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status) ||
+	    test_bit(MHI_PCI_DEV_REMOVING, &mhi_pdev->status) ||
+	    test_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status) ||
+	    atomic_read(&esoc_mdm_crashed) ||
+	    !mhi_cntrl->mhi_dev)
+		return;
+
+	if (READ_ONCE(mhi_cntrl->ee) != MHI_EE_AMSS)
+		return;
+
+	device_for_each_child(&mhi_cntrl->mhi_dev->dev, &st,
+			      mhi_pci_check_amss_child);
+
+	ndev = dev_get_by_name(&init_net, "rmnet_mhi0");
+	has_net = (ndev != NULL);
+	if (ndev)
+		dev_put(ndev);
+
+	tries = atomic_inc_return(&mhi_pdev->amss_poll_tries);
+	if (st.has_ipcr && st.has_efs && st.has_ip_hw0 &&
+	    st.has_rmnet_ctl && has_net) {
+		dev_info(&pdev->dev,
+			 "%s: AMSS channels ready (ipcr/efs/ip_hw0/rmnet_ctl + rmnet_mhi0) after %d poll(s)\n",
+			 MHI_PCI_BUILD_ID, tries);
+		esoc_set_amss_ready(0, true);
+		return;
+	}
+
+	if (tries < MHI_AMSS_POLL_MAX_TRIES) {
+		schedule_delayed_work(&mhi_pdev->amss_ready_work,
+				      msecs_to_jiffies(MHI_AMSS_POLL_INTERVAL_MS));
+		return;
+	}
+
+	dev_warn(&pdev->dev,
+		 "%s: AMSS channel readiness timed out (ipcr=%d efs=%d ip_hw0=%d rmnet_ctl=%d net=%d)\n",
+		 MHI_PCI_BUILD_ID, st.has_ipcr, st.has_efs,
+		 st.has_ip_hw0, st.has_rmnet_ctl, has_net);
+}
+
 static void mhi_pci_status_cb(struct mhi_controller *mhi_cntrl,
 			      enum mhi_callback cb)
 {
+	struct mhi_pci_device *mhi_pdev = container_of(mhi_cntrl,
+						       struct mhi_pci_device,
+						       mhi_cntrl);
 	struct pci_dev *pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
 
-	/* Nothing to do for now */
 	switch (cb) {
 	case MHI_CB_FATAL_ERROR:
 	case MHI_CB_SYS_ERROR:
 		dev_warn(&pdev->dev, "firmware crashed (%u)\n", cb);
+		cancel_delayed_work(&mhi_pdev->amss_ready_work);
+		esoc_set_amss_ready(0, false);
 		pm_runtime_forbid(&pdev->dev);
 		break;
 	case MHI_CB_EE_MISSION_MODE:
 		pm_runtime_allow(&pdev->dev);
+		atomic_set(&mhi_pdev->amss_poll_tries, 0);
+		schedule_delayed_work(&mhi_pdev->amss_ready_work, 0);
 		break;
 	default:
 		break;
@@ -1424,6 +1517,8 @@ static void mhi_pci_recovery_work(struct work_struct *work)
 	dev_warn(&pdev->dev, "device recovery started\n");
 
 	del_timer(&mhi_pdev->health_check_timer);
+	cancel_delayed_work_sync(&mhi_pdev->amss_ready_work);
+	esoc_set_amss_ready(0, false);
 	pm_runtime_forbid(&pdev->dev);
 
 	/* Clean up MHI state (always clear PREPARED to prevent double unprepare) */
@@ -1919,6 +2014,8 @@ static void mhi_pci_esoc_mdm_crash(void *priv)
 	atomic_set(&esoc_mdm_crashed, 1);
 	smp_wmb();
 	atomic_inc(&mhi_pdev->recovery_gen);
+	cancel_delayed_work(&mhi_pdev->amss_ready_work);
+	esoc_set_amss_ready(0, false);
 	del_timer(&mhi_pdev->health_check_timer);
 	mhi_pci_freeze_net_trace();
 	dev_err(&pdev->dev,
@@ -1941,6 +2038,8 @@ static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
 	atomic_inc(&mhi_pdev->recovery_gen);
 
 	cancel_delayed_work_sync(&mhi_pdev->bringup_work);
+	cancel_delayed_work_sync(&mhi_pdev->amss_ready_work);
+	esoc_set_amss_ready(0, false);
 	del_timer_sync(&mhi_pdev->health_check_timer);
 	cancel_work_sync(&mhi_pdev->recovery_work);
 	if (cancel_recover_works) {
@@ -2276,6 +2375,8 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	atomic_set(&mhi_pdev->recovery_gen, 0);
 	spin_lock_init(&mhi_pdev->deadman.lock);
 	INIT_DELAYED_WORK(&mhi_pdev->bringup_work, mhi_pci_bringup_work);
+	INIT_DELAYED_WORK(&mhi_pdev->amss_ready_work, mhi_pci_amss_ready_work);
+	atomic_set(&mhi_pdev->amss_poll_tries, 0);
 	timer_setup(&mhi_pdev->health_check_timer, health_check, 0);
 	mutex_init(&mhi_pdev->pm_mutex);
 
@@ -2387,6 +2488,8 @@ static void mhi_pci_remove(struct pci_dev *pdev)
 	}
 
 	cancel_delayed_work_sync(&mhi_pdev->bringup_work);
+	cancel_delayed_work_sync(&mhi_pdev->amss_ready_work);
+	esoc_set_amss_ready(0, false);
 	del_timer_sync(&mhi_pdev->health_check_timer);
 	cancel_work_sync(&mhi_pdev->recovery_work);
 	cancel_work_sync(&mhi_pdev->link_recover_work);
@@ -2426,6 +2529,8 @@ static void mhi_pci_shutdown(struct pci_dev *pdev)
 	atomic_inc(&mhi_pdev->recovery_gen);
 
 	cancel_delayed_work_sync(&mhi_pdev->bringup_work);
+	cancel_delayed_work_sync(&mhi_pdev->amss_ready_work);
+	esoc_set_amss_ready(0, false);
 	del_timer_sync(&mhi_pdev->health_check_timer);
 	cancel_work_sync(&mhi_pdev->recovery_work);
 	cancel_work_sync(&mhi_pdev->link_recover_work);
