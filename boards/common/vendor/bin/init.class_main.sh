@@ -27,10 +27,11 @@
 # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-# Unified SM8250 (OnePlus 8T KB2000 & OPPO Find X3 PEDM00) 5.15 defer helper.
-# On Linux 5.15 external SDX55M (mdm/mdm2), defer early class_main qcrild
-# start so sm8250-modem-bringup.sh owns ESOC/PM/AMSS/QCRIL sequencing without
-# an early-start -> forced-stop -> restart race. Pure sh, zero awk, zero AVC.
+# Unified SM8250 (OnePlus 8T KB2000 & OPPO Find X3 PEDM00) 5.15 guard.
+# On Linux 5.15 external SDX55M (mdm/mdm2), defer class_main qcrild start
+# only while baseband daemon dependencies are still coming up; native init
+# compound property triggers start qcrild/qcrild2 immediately once all 5
+# dependencies reach running. Pure sh, zero awk, zero AVC.
 sm8250_defer_qcrild() {
     if [ -d /sys/module/sm8250_esoc_subsys_shim ]; then
         :
@@ -46,7 +47,11 @@ sm8250_defer_qcrild() {
         *) return 1 ;;
     esac
 
-    if [ "$(/vendor/bin/getprop vendor.radio.sm8250_modem_ready)" = "1" ]; then
+    if [ "$(/vendor/bin/getprop init.svc.vendor.per_mgr)" = "running" ] && \
+       [ "$(/vendor/bin/getprop init.svc.vendor.per_proxy)" = "running" ] && \
+       [ "$(/vendor/bin/getprop init.svc.vendor.mdm_helper)" = "running" ] && \
+       [ "$(/vendor/bin/getprop init.svc.vendor.qrtr-ns)" = "running" ] && \
+       [ "$(/vendor/bin/getprop init.svc.vendor.tftp_server)" = "running" ]; then
         return 1
     fi
     return 0
@@ -111,7 +116,7 @@ case "$baseband" in
     sm8250_deferred=0
     if sm8250_defer_qcrild; then
         sm8250_deferred=1
-        /vendor/bin/log -p i -t sm8250_modem "class_main: deferring early qcrild start on 5.15 (baseband=$baseband)"
+        /vendor/bin/log -p i -t sm8250_modem "class_main: deferring qcrild until baseband daemons are running (baseband=$baseband)"
     fi
 
     wifionly=`getprop ro.carrier`

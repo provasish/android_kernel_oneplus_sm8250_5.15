@@ -21,5 +21,4 @@ OPLUS_FEATURE_PXLW_IRIS5       ?= no
 
 OPLUS_CAMERA_UAPI_PROFILE      ?= oppo_419
 OPLUS_VENDOR_INIT_RC           ?= init.fx3-5.15.rc
-OPLUS_VENDOR_MODEM_SCRIPT      ?= fx3-modem-bringup.sh
 OPLUS_VENDOR_WLAN_SCRIPT       ?= fx3-wlan-ready.sh
