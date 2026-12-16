@@ -893,7 +893,7 @@ uint32_t cam_override_chipid(struct cam_sensor_ctrl_t *s_ctrl)
 	}
 */
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-	if (cam_uapi_profile == CAM_UAPI_OPPO_419)
+	if (cam_uapi_legacy())
 		return cam_legacy_read_chipid(s_ctrl);
 	oplus_shift_sensor_mode(s_ctrl);
 #endif

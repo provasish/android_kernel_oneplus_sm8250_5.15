@@ -327,7 +327,13 @@ static int cam_ois_power_down(struct cam_ois_ctrl_t *o_ctrl)
 	}
 
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-	CAM_INFO(CAM_OIS, "cam_ois_power_down");
+	CAM_INFO(CAM_OIS, "cam_ois_power_down (state=%d)", o_ctrl->ois_power_state);
+#ifdef ENABLE_OIS_DELAY_POWER_DOWN
+	if (o_ctrl->ois_power_state == CAM_OIS_POWER_OFF) {
+		CAM_WARN(CAM_OIS, "cam_ois_power_down skipped: already POWER_OFF");
+		return 0;
+	}
+#endif
 #endif
 	soc_private =
 		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
@@ -358,6 +364,10 @@ static int cam_ois_power_down(struct cam_ois_ctrl_t *o_ctrl)
 
 	camera_io_release(&o_ctrl->io_master_info);
 	o_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;
+#ifdef ENABLE_OIS_DELAY_POWER_DOWN
+	o_ctrl->ois_power_state = CAM_OIS_POWER_OFF;
+	o_ctrl->ois_download_fw_done = CAM_OIS_FW_NOT_DOWNLOAD;
+#endif
 
 	return rc;
 }
@@ -1313,7 +1323,19 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 	}
 pwr_dwn:
 	cam_mem_put_cpu_buf(dev_config.packet_handle);
+#ifdef ENABLE_OIS_DELAY_POWER_DOWN
+	mutex_lock(&(o_ctrl->ois_power_down_mutex));
 	cam_ois_power_down(o_ctrl);
+	kfree(power_info->power_setting);
+	kfree(power_info->power_down_setting);
+	power_info->power_setting = NULL;
+	power_info->power_down_setting = NULL;
+	power_info->power_down_setting_size = 0;
+	power_info->power_setting_size = 0;
+	mutex_unlock(&(o_ctrl->ois_power_down_mutex));
+#else
+	cam_ois_power_down(o_ctrl);
+#endif
 	return rc;
 }
 
