@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += qcom_glink.o qcom_sysmon.o pdr_interface.o qcom_apr.o
+
+qcom_glink-y := qcom_glink_native.o qcom_glink_ssr.o qcom_glink_memshare.o
+qcom_apr-y := apr.o
+
+LINUXINCLUDE := -I$(src)/include $(LINUXINCLUDE)
+ccflags-y += -I$(src) -I$(src)/include \
+	-DCONFIG_IPC_LOGGING=1 \
+	-DCONFIG_RPMSG_QCOM_GLINK=1 \
+	-DCONFIG_QCOM_SYSMON=1 \
+	-DCONFIG_RPROC_SYSMON_NOTIF_TIMEOUT=5000 \
+	-DCONFIG_PDR_INDICATION_NOTIF_TIMEOUT=5000 \
+	-DFX3_E5D9_HOLD_BYPASS=0 \
+	-DFX3_E5D9_UP_DELAY_MS=0 \
+	-DFX3_E5D9_TIMEOUT_MS=30000
