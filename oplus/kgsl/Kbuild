@@ -1,4 +1,4 @@
-CONFIG_ARM_SMMU := y
+CONFIG_ARM_SMMU := m
 # SPDX-License-Identifier: GPL-2.0-only
 
 KDIR := $(TOP)/kernel_platform/common
@@ -36,7 +36,6 @@ endif
 
 LINUXINCLUDE := -I$(KGSL_PATH)/include_qcom $(LINUXINCLUDE)
 ccflags-y += -DPEDM00_KGSL_GPU_COMMAND_AGGREGATE_LIST_COMPAT=1
-ccflags-y += -DCONFIG_QCOM_KGSL_IOMMU=1 -DCONFIG_QCOM_MEM_BUF=1 -DCONFIG_QCOM_COMMAND_DB=1 -DCONFIG_QCOM_SOCINFO=1 -DCONFIG_QCOM_MDT_LOADER=1 -DCONFIG_QCOM_SECURE_BUFFER=1 -DCONFIG_QCOM_SCM=1 -DCONFIG_COMMON_CLK_QCOM=1 -DCONFIG_QCOM_IOMMU_UTIL=1 -DCONFIG_QTI_IOMMU_SUPPORT=1 -DCONFIG_IOMMU_IO_PGTABLE_FAST=1 -DCONFIG_ARM_SMMU=1
 ccflags-y += -Wno-shift-count-overflow -Wno-constant-conversion
 ccflags-y += -include $(KGSL_PATH)/fx3_e5b_kgsl.h
 ccflags-y += -I$(KGSL_PATH) -I$(KGSL_PATH)/include/linux -I$(KGSL_PATH)/include -I$(srctree)/drivers/devfreq -I$(srctree)/drivers/iommu
