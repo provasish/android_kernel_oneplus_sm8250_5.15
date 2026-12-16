@@ -312,10 +312,30 @@ EOF
 }
 
 cmd_modules() {
-	if [[ $# -ne 0 ]]; then
-		echo "error: modules does not accept positional arguments" >&2
-		return 2
+	local requested_modules="${OPLUS_MODULES:-}"
+	local extra_symvers_list=()
+	if [[ -n "${EXTRA_SYMVERS:-}" ]]; then
+		read -r -a extra_symvers_list <<< "$EXTRA_SYMVERS"
 	fi
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--modules|--extra-symvers)
+			if [[ $# -lt 2 ]]; then
+				echo "error: $1 requires a value" >&2
+				return 2
+			fi
+			case "$1" in
+			--modules) requested_modules="$2" ;;
+			--extra-symvers) extra_symvers_list+=("$2") ;;
+			esac
+			shift 2
+			;;
+		*)
+			echo "error: unknown modules argument: $1" >&2
+			return 2
+			;;
+		esac
+	done
 	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
 		echo "error: set OPLUS_TARGET explicitly to findx3 or kebab" >&2
 		return 2
@@ -466,8 +486,42 @@ cmd_modules() {
 		echo "error: invalid module source HEAD: $module_source_head" >&2
 		return 2
 	fi
+	local normalized_modules="${requested_modules//,/ }"
+	local resolved_subdirs
+	resolved_subdirs="$(make --no-print-directory -C "$source_copy/oplus" \
+		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
+		OPLUS_FEATURE_KMSG_WB="${OPLUS_FEATURE_KMSG_WB:-yes}" \
+		OPLUS_MODULES="$normalized_modules" print-subdirs)"
+	local subdir_arr=()
+	read -r -a subdir_arr <<< "$resolved_subdirs"
+	if [[ "${#subdir_arr[@]}" -eq 0 ]]; then
+		echo "error: no OPLUS external modules selected" >&2
+		return 2
+	fi
+	local extra_symvers_canonical=()
+	local extra_symvers_verify_args=()
+	local sym_arg sym_abs
+	for sym_arg in "${extra_symvers_list[@]}"; do
+		if [[ "$sym_arg" != /* || -L "$sym_arg" || ! -f "$sym_arg" ]]; then
+			echo "error: extra symvers must be an existing absolute regular file: $sym_arg" >&2
+			return 2
+		fi
+		sym_abs="$(cd "$(dirname "$sym_arg")" && pwd -P)/$(basename "$sym_arg")"
+		extra_symvers_canonical+=("$sym_abs")
+		extra_symvers_verify_args+=(--extra-symvers "$sym_abs")
+	done
+	local extra_symvers_joined="${extra_symvers_canonical[*]:-}"
 	local module_scmversion="g${module_source_head:0:12}"
-	printf '%s\n' "-$module_scmversion" > "$source_copy/oplus/kmsg_wb/.scmversion"
+	local selection_csv=""
+	local sub
+	for sub in "${subdir_arr[@]}"; do
+		if [[ ! "$sub" =~ ^[A-Za-z0-9_.-]+$ || ! -d "$source_copy/oplus/$sub" ]]; then
+			echo "error: invalid or missing OPLUS module subdir: $sub" >&2
+			return 2
+		fi
+		printf '%s\n' "-$module_scmversion" > "$source_copy/oplus/$sub/.scmversion"
+		selection_csv="${selection_csv:+$selection_csv,}oplus/$sub"
+	done
 	cat > "$module_out/build-metadata.txt" <<EOF
 target=$target
 project_id=$project_id
@@ -480,7 +534,8 @@ kernel_release=$kernel_release
 source_root=$ROOT_DIR
 source_copy=$source_copy
 clang_path=$clang_path
-module_selection=oplus/kmsg_wb
+module_selection=$selection_csv
+extra_symvers=$extra_symvers_joined
 EOF
 	exec > >(tee "$module_out/build.log") 2>&1
 	echo "=== SM8250 isolated OPLUS module build ==="
@@ -501,12 +556,16 @@ EOF
 	make --no-print-directory -C "$source_copy/oplus" \
 		KDIR="$kdir" CORE_SRC="$ROOT_DIR" OUT_MODS="$artifacts" \
 		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
-		OPLUS_FEATURE_KMSG_WB=yes ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+		OPLUS_FEATURE_KMSG_WB="${OPLUS_FEATURE_KMSG_WB:-yes}" \
+		OPLUS_MODULES="${subdir_arr[*]}" \
+		EXTRA_SYMVERS="$extra_symvers_joined" \
+		ARCH=arm64 LLVM=1 LLVM_IAS=1 \
 		CROSS_COMPILE=aarch64-linux-gnu- -j"$JOBS" all
 	python3 "$ROOT_DIR/tools/sm8250/verify_module_build.py" \
 		--kernel-out "$kdir" --module-out "$module_out" \
 		--source-copy "$source_copy" --target "$target" \
-		--core-identity "$core_identity" --clang-path "$clang_path"
+		--core-identity "$core_identity" --clang-path "$clang_path" \
+		"${extra_symvers_verify_args[@]}"
 	(
 		cd "$kdir"
 		sha256sum -c SHA256SUMS

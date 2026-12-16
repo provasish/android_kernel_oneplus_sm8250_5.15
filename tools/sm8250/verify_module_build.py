@@ -10,9 +10,6 @@ import sys
 from pathlib import Path
 
 
-MODULE_NAME = "oplus_kmsg_wb.ko"
-
-
 def fail(message):
     raise RuntimeError(message)
 
@@ -56,19 +53,24 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def read_symvers(path):
+def read_symvers(path, allow_empty=False):
     symbols = {}
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines and not allow_empty:
+        fail("Module.symvers is empty: {}".format(path))
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
         fields = line.split()
         if len(fields) < 2:
-            fail("invalid Module.symvers row {}".format(number))
+            fail("invalid Module.symvers row {} in {}".format(number, path))
         crc, symbol = fields[:2]
         crc = crc.lower().removeprefix("0x")
         if not re.fullmatch(r"[0-9a-f]{8}", crc):
-            fail("invalid symbol CRC at Module.symvers:{}".format(number))
+            fail("invalid symbol CRC at {}:{}".format(path, number))
         previous = symbols.get(symbol)
         if previous is not None and previous != crc:
-            fail("conflicting core CRCs for symbol {}".format(symbol))
+            fail("conflicting CRCs for symbol {} in {}".format(symbol, path))
         symbols[symbol] = crc
     return symbols
 
@@ -81,6 +83,7 @@ def main():
     parser.add_argument("--target", choices=("findx3", "kebab"), required=True)
     parser.add_argument("--core-identity", required=True)
     parser.add_argument("--clang-path", required=True)
+    parser.add_argument("--extra-symvers", action="append", default=[])
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[2]
@@ -127,6 +130,17 @@ def main():
     if Path(required(metadata, "source_root")).resolve() != root:
         fail("module source root does not match this kernel tree")
 
+    selection = [
+        item.strip()
+        for item in required(metadata, "module_selection").split(",")
+        if item.strip()
+    ]
+    if not selection:
+        fail("module_selection is empty")
+    for sel in selection:
+        if not sel.startswith("oplus/") or ".." in Path(sel).parts:
+            fail("invalid module_selection entry: {!r}".format(sel))
+
     source_manifest = module_out / "source-inputs.sha256"
     if source_manifest.is_symlink() or not source_manifest.is_file():
         fail("module source input manifest is missing")
@@ -155,23 +169,41 @@ def main():
         actual = sha256(root / relative)
         if actual != expected:
             fail("module source copy differs from tracked worktree input: {}".format(relative))
-    scmversion_path = source_copy / "oplus/kmsg_wb/.scmversion"
-    if scmversion_path.is_symlink() or not scmversion_path.is_file():
-        fail("temporary module source .scmversion is missing or is a symlink")
-    if scmversion_path.read_text(encoding="utf-8").strip() != "-" + expected_scmversion:
-        fail("temporary module source .scmversion does not match module_source_head")
+
+    expected_ko_names = set()
+    for sel in selection:
+        subdir = source_copy / sel
+        scmversion_path = subdir / ".scmversion"
+        if scmversion_path.is_symlink() or not scmversion_path.is_file():
+            fail("temporary module source .scmversion is missing: {}".format(sel))
+        if scmversion_path.read_text(encoding="utf-8").strip() != "-" + expected_scmversion:
+            fail("temporary module source .scmversion mismatch in {}".format(sel))
+        built_kos = sorted(p.name for p in subdir.glob("*.ko") if p.is_file())
+        if not built_kos:
+            fail("no .ko artifact built under {}".format(sel))
+        for name in built_kos:
+            if name in expected_ko_names:
+                fail("duplicate .ko artifact name across selections: {}".format(name))
+            expected_ko_names.add(name)
+        command_files = list(subdir.glob(".*.cmd"))
+        command_text = "\n".join(
+            path.read_text(encoding="utf-8", errors="replace") for path in command_files
+        )
+        if "-flto=thin" not in command_text or "-fsanitize=cfi" not in command_text:
+            fail("module build command in {} does not show ThinLTO and CFI flags".format(sel))
 
     artifacts = module_out / "artifacts"
-    expected_files = {MODULE_NAME, "Module.symvers"}
+    expected_files = expected_ko_names | {"Module.symvers"}
     if artifacts.is_symlink() or not artifacts.is_dir():
         fail("module artifacts directory is missing or is a symlink")
     actual_files = {path.name for path in artifacts.iterdir() if path.is_file()}
     if actual_files != expected_files:
-        fail("unexpected module artifact set: {}".format(sorted(actual_files)))
-    module = artifacts / MODULE_NAME
+        fail("unexpected module artifact set: got={} expected={}".format(
+            sorted(actual_files), sorted(expected_files)
+        ))
     module_symvers = artifacts / "Module.symvers"
-    if any(path.is_symlink() or not path.is_file() for path in (module, module_symvers)):
-        fail("module .ko or Module.symvers is missing")
+    if module_symvers.is_symlink() or not module_symvers.is_file():
+        fail("artifacts/Module.symvers is missing")
 
     core_result = run(
         [
@@ -183,60 +215,66 @@ def main():
     )
     core_values = dict(line.split("=", 1) for line in core_result.splitlines())
     if core_values.get("core_identity") != args.core_identity:
-        fail("core identity changed while building the external module")
+        fail("core identity changed while building external modules")
     kernel_release = core_values.get("kernel_release")
     if not kernel_release:
         fail("core verifier did not report kernel.release")
 
-    vermagic = run(["modinfo", "-F", "vermagic", str(module)])
-    if not vermagic.startswith(kernel_release + " ") or "modversions" not in vermagic.split():
-        fail("module vermagic does not match core release/MODVERSIONS: {}".format(vermagic))
-    scmversion = run(["modinfo", "-F", "scmversion", str(module)])
-    if scmversion != expected_scmversion:
-        fail(
-            "module scmversion {} does not match source HEAD {}".format(
-                scmversion, expected_scmversion
-            )
-        )
-
-    modversions = run(["modprobe", "--dump-modversions", str(module)])
-    imports = {}
-    for number, line in enumerate(modversions.splitlines(), 1):
-        fields = line.split()
-        if len(fields) != 2 or not re.fullmatch(r"(?:0x)?[0-9a-fA-F]{8}", fields[0]):
-            fail("cannot parse module import CRC row {}: {!r}".format(number, line))
-        crc = fields[0].lower().removeprefix("0x")
-        symbol = fields[1]
-        if symbol in imports and imports[symbol] != crc:
-            fail("module has conflicting import CRCs for {}".format(symbol))
-        imports[symbol] = crc
-    if not imports:
-        fail("module contains no versioned imports; MODVERSIONS check is inconclusive")
-    core_symbols = read_symvers(kernel_out / "Module.symvers")
-    missing = sorted(set(imports) - set(core_symbols))
-    mismatched = sorted(
-        symbol for symbol, crc in imports.items()
-        if symbol in core_symbols and core_symbols[symbol] != crc
-    )
-    if missing:
-        fail("module imports are absent from core Module.symvers: {}".format(", ".join(missing)))
-    if mismatched:
-        fail("module import CRCs differ from core Module.symvers: {}".format(", ".join(mismatched)))
+    providers = read_symvers(kernel_out / "Module.symvers")
+    for extra in args.extra_symvers:
+        epath = Path(extra)
+        if epath.is_symlink() or not epath.is_file():
+            fail("extra symvers is missing or is a symlink: {}".format(epath))
+        providers.update(read_symvers(epath, allow_empty=True))
+    providers.update(read_symvers(module_symvers, allow_empty=True))
 
     clang_path = Path(args.clang_path).resolve()
     readelf = clang_path / "llvm-readelf"
-    elf_header = run([str(readelf), "-h", str(module)])
-    if not re.search(r"(?m)^\s*Machine:\s+AArch64\s*$", elf_header):
-        fail("module is not an AArch64 ELF object")
 
-    command_files = list((source_copy / "oplus/kmsg_wb").glob(".*.cmd"))
-    command_text = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in command_files)
-    if "-flto=thin" not in command_text or "-fsanitize=cfi" not in command_text:
-        fail("module build command does not show ThinLTO and CFI flags")
+    per_mod_summary = []
+    for ko_name in sorted(expected_ko_names):
+        module = artifacts / ko_name
+        if module.is_symlink() or not module.is_file():
+            fail("module artifact is missing or is a symlink: {}".format(ko_name))
 
-    artifact_hashes = {
-        name: sha256(artifacts / name) for name in sorted(expected_files)
-    }
+        vermagic = run(["modinfo", "-F", "vermagic", str(module)])
+        if not vermagic.startswith(kernel_release + " ") or "modversions" not in vermagic.split():
+            fail("{} vermagic does not match core release/MODVERSIONS: {}".format(ko_name, vermagic))
+        scmversion = run(["modinfo", "-F", "scmversion", str(module)])
+        if scmversion != expected_scmversion:
+            fail("{} scmversion {} does not match source HEAD {}".format(
+                ko_name, scmversion, expected_scmversion
+            ))
+
+        modversions = run(["modprobe", "--dump-modversions", str(module)])
+        imports = {}
+        for number, line in enumerate(modversions.splitlines(), 1):
+            fields = line.split()
+            if len(fields) != 2 or not re.fullmatch(r"(?:0x)?[0-9a-fA-F]{8}", fields[0]):
+                fail("{} cannot parse import CRC row {}: {!r}".format(ko_name, number, line))
+            crc = fields[0].lower().removeprefix("0x")
+            symbol = fields[1]
+            if symbol in imports and imports[symbol] != crc:
+                fail("{} has conflicting import CRCs for {}".format(ko_name, symbol))
+            imports[symbol] = crc
+        if not imports:
+            fail("{} contains no versioned imports; MODVERSIONS check is inconclusive".format(ko_name))
+        missing = sorted(set(imports) - set(providers))
+        mismatched = sorted(
+            symbol for symbol, crc in imports.items()
+            if symbol in providers and providers[symbol] != crc
+        )
+        if missing:
+            fail("{} imports absent from Module.symvers: {}".format(ko_name, ", ".join(missing)))
+        if mismatched:
+            fail("{} import CRCs differ from Module.symvers: {}".format(ko_name, ", ".join(mismatched)))
+
+        elf_header = run([str(readelf), "-h", str(module)])
+        if not re.search(r"(?m)^\s*Machine:\s+AArch64\s*$", elf_header):
+            fail("{} is not an AArch64 ELF object".format(ko_name))
+        per_mod_summary.append((ko_name, len(imports), sha256(module)))
+
+    artifact_hashes = {name: sha256(artifacts / name) for name in sorted(expected_files)}
     manifest_path = module_out / "SHA256SUMS"
     manifest_text = "".join(
         "{}  artifacts/{}\n".format(artifact_hashes[name], name)
@@ -246,10 +284,12 @@ def main():
     print("target={}".format(args.target))
     print("project_id={}".format(expected_project))
     print("kernel_release={}".format(kernel_release))
-    print("vermagic={}".format(vermagic))
-    print("scmversion={}".format(scmversion))
-    print("versioned_imports={}".format(len(imports)))
-    print("oplus_kmsg_wb_sha256={}".format(artifact_hashes[MODULE_NAME]))
+    print("scmversion={}".format(expected_scmversion))
+    print("module_count={}".format(len(per_mod_summary)))
+    for ko_name, imp_count, digest in per_mod_summary:
+        stem = ko_name[:-3]
+        print("{}_imports={}".format(stem, imp_count))
+        print("{}_sha256={}".format(stem, digest))
     print("module_symvers_sha256={}".format(artifact_hashes["Module.symvers"]))
     print("module_manifest={}".format(manifest_path))
 
