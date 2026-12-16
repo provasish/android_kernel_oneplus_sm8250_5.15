@@ -56,10 +56,10 @@ int32_t cam_actuator_parse_dt(struct cam_actuator_ctrl_t *a_ctrl,
 	CAM_DBG(CAM_SENSOR, "I3C Target: %s", CAM_BOOL_TO_YESNO(a_ctrl->is_i3c_device));
 
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-	a_ctrl->fx3_check_pid = cam_uapi_profile == CAM_UAPI_FX3_419 &&
+	a_ctrl->legacy_check_pid = cam_uapi_profile == CAM_UAPI_OPPO_419 &&
 		(of_property_read_bool(of_node, "need-check-pid") ||
 		 of_property_read_bool(of_node, "need-check-data"));
-	rc = !a_ctrl->fx3_check_pid && of_property_read_bool(of_node, "is_update_pid");
+	rc = !a_ctrl->legacy_check_pid && of_property_read_bool(of_node, "is_update_pid");
 	if (rc) {
 		a_ctrl->is_update_pid = true;
 		CAM_INFO(CAM_ACTUATOR, "read is_update_pid success, value:%d", a_ctrl->is_update_pid);

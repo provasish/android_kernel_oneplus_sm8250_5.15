@@ -9,6 +9,9 @@ BOARD_PLATFORM := kona
 CAMERA_KONA_E5 := 1
 CAMERA_KONA_FLASH := 1
 CAMERA_KONA_SYNX := 1
+ifneq ($(strip $(OPLUS_CAMERA_UAPI_PROFILE)),)
+ccflags-y += -DOPLUS_DEFAULT_CAMERA_UAPI_PROFILE=\"$(strip $(OPLUS_CAMERA_UAPI_PROFILE))\"
+endif
 LINUXINCLUDE := -I$(src)/include_qcom/include -I$(src)/include_qcom/include/uapi $(LINUXINCLUDE) -I$(srctree)
 
 # SPDX-License-Identifier: GPL-2.0-only

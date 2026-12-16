@@ -304,9 +304,10 @@ static int pm8008_list_voltage(struct regulator_dev *rdev, unsigned int selector
 				     regulator_list_voltage_linear(rdev, selector));
 }
 
-static void pm8008_init_fx3_nominal_max(struct pm8008_regulator *reg,
-				     unsigned int ldo, int max_uv)
+static void pm8008_init_nominal_max(struct pm8008_regulator *reg,
+				    unsigned int ldo, int max_uv)
 {
+#ifdef CONFIG_OPLUS_PM8008_NOMINAL_MAX
 	struct device_node *root;
 	u32 project = 0;
 
@@ -322,6 +323,7 @@ static void pm8008_init_fx3_nominal_max(struct pm8008_regulator *reg,
 	of_node_put(root);
 	if (project == 20061)
 		reg->nominal_max_uv = max_uv;
+#endif
 }
 
 static int pm8008_regulator_get_voltage(struct regulator_dev *rdev)
@@ -806,7 +808,7 @@ static int pm8008_register_ldo(struct pm8008_regulator *pm8008_reg,
 		= ((reg_data[i].max_uv - reg_data[i].min_uv)
 			/ pm8008_reg->rdesc.uV_step) + 1;
 
-	pm8008_init_fx3_nominal_max(pm8008_reg, i, init_data->constraints.max_uV);
+	pm8008_init_nominal_max(pm8008_reg, i, init_data->constraints.max_uV);
 	/* configure the initial voltage for the regulator */
 	if (init_voltage > 0) {
 		rc = pm8008_write_voltage(pm8008_reg, init_voltage,

@@ -1421,7 +1421,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 #endif
 
 	mutex_lock(&(o_ctrl->ois_mutex));
-	if (cam_uapi_profile == CAM_UAPI_FX3_419 && cmd->op_code == 0x8001)
+	if (cam_uapi_profile == CAM_UAPI_OPPO_419 && cmd->op_code == 0x8001)
 		cmd->op_code = 0x10d;
 
 	switch (cmd->op_code) {

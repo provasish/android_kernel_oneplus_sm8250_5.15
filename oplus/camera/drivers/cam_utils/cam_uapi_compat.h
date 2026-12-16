@@ -8,8 +8,8 @@
 
 enum cam_uapi_profile {
 	CAM_UAPI_NATIVE_515,
-	CAM_UAPI_FX3_419,
-	CAM_UAPI_OP_SM8250_419,
+	CAM_UAPI_OPPO_419,
+	CAM_UAPI_ONEPLUS_419,
 };
 
 extern enum cam_uapi_profile cam_uapi_profile;
@@ -22,7 +22,7 @@ static inline bool cam_uapi_legacy(void)
 
 static inline u32 cam_uapi_legacy_req_base(void)
 {
-	return cam_uapi_profile == CAM_UAPI_FX3_419 ? 0x109 : 0x114;
+	return cam_uapi_profile == CAM_UAPI_OPPO_419 ? 0x109 : 0x114;
 }
 
 struct cam_419_isp_dev_cap {

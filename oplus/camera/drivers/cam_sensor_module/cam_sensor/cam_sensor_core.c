@@ -1091,7 +1091,7 @@ int cam_sensor_match_id(struct cam_sensor_ctrl_t *s_ctrl)
 	}
 #endif
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-	if (cam_uapi_profile != CAM_UAPI_FX3_419)
+	if (cam_uapi_profile != CAM_UAPI_OPPO_419)
 		rc = cam_sensor_match_id_oem(s_ctrl, chipid);
 #endif
 
@@ -1170,7 +1170,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 			cmd->op_code = CAM_SENSOR_PROBE_CMD;
 		else if (cmd->op_code == CAM_SENSOR_PROBE_CMD)
 			return -EINVAL;
-		if (cam_uapi_profile == CAM_UAPI_FX3_419 && cmd->op_code == 0x153)
+		if (cam_uapi_profile == CAM_UAPI_OPPO_419 && cmd->op_code == 0x153)
 			cmd->op_code = 0x8007;
 	}
 
@@ -1192,7 +1192,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 	switch (cmd->op_code) {
 	case CAM_SENSOR_PROBE_CMD: {
 		if (s_ctrl->is_probe_succeed == 1) {
-			if (cam_uapi_profile == CAM_UAPI_FX3_419)
+			if (cam_uapi_profile == CAM_UAPI_OPPO_419)
 				cmd->reserved = s_ctrl->sensordata->slave_info.sensor_version;
 			CAM_WARN(CAM_SENSOR,
 				"Sensor %s already Probed in the slot",
@@ -1360,7 +1360,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		 * Set probe succeeded flag to 1 so that no other camera shall
 		 * probed on this slot
 		 */
-		if (cam_uapi_profile == CAM_UAPI_FX3_419)
+		if (cam_uapi_profile == CAM_UAPI_OPPO_419)
 			cmd->reserved = s_ctrl->sensordata->slave_info.sensor_version;
 		s_ctrl->is_probe_succeed = 1;
 		s_ctrl->sensor_state = CAM_SENSOR_INIT;

@@ -800,7 +800,7 @@ static int32_t cam_eeprom_write_data(struct cam_eeprom_ctrl_t *e_ctrl,
 		    copy_from_user(cam_write_eeprom.calibData, data + prefix,
 				   sizeof(cam_write_eeprom.calibData)))
 			return -EFAULT;
-		/* Fixed write-protection values from the stock FX3 driver. */
+		/* Fixed write-protection values from the stock 4.19 driver. */
 		cam_write_eeprom.CloseWRP = 0x00;
 		cam_write_eeprom.OpenWRP = 0x0e;
 	} else if (copy_from_user(&cam_write_eeprom,
@@ -887,7 +887,7 @@ int32_t cam_eeprom_driver_cmd_oem(struct cam_eeprom_ctrl_t *e_ctrl, void *arg) {
 	uint32_t userspace_crash = 0;
 	u32 opcode = cmd->op_code;
 
-	if (cam_uapi_profile == CAM_UAPI_OP_SM8250_419 &&
+	if (cam_uapi_profile == CAM_UAPI_ONEPLUS_419 &&
 	    opcode >= 0x110 && opcode <= 0x112)
 		opcode = CAM_WRITE_CALIBRATION_DATA + (opcode - 0x110);
 	switch (opcode) {
