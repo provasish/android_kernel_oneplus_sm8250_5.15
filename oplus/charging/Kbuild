@@ -16,3 +16,9 @@ qpnp-smb5-main-y := \
 	oplus_smb5/battery-profile-loader.o \
 	oplus_smb5/smb5-iio.o \
 	oplus_smb5/smbx-get-chan.o
+
+obj-m += oplus_fastchg.o
+oplus_fastchg-y := \
+	oplus_fastchg/oplus_fastchg_core.o \
+	oplus_fastchg/oplus_mp2650.o \
+	oplus_fastchg/oplus_vooc_rk826.o
