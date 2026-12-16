@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(src) -I$(src)/include -DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1
+
+obj-m += oplus_bsp_tri_key.o
+oplus_bsp_tri_key-y := \
+	oplus_tri_key.o \
+	tri_key_exception.o \
+	tri_key_healthinfo.o \
+	tri_key_common_api.o
+
+obj-m += oplus_bsp_ist_up.o
+oplus_bsp_ist_up-y := ist_hall_ic/hall_ist8801_up.o
+
+obj-m += oplus_bsp_ist_down.o
+oplus_bsp_ist_down-y := ist_hall_ic/hall_ist8801_down.o
