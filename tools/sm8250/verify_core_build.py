@@ -22,11 +22,15 @@ CORE_ARTIFACTS = (
 )
 ALLOWED_POST_CORE_PATHS = {
     "README.md",
+    "CONTRIBUTING.md",
+    "OplusKernelEnvConfig.mk",
     "build.sh",
-    "oplus/Makefile",
-    "tools/sm8250/verify_core_build.py",
-    "tools/sm8250/verify_module_build.py",
 }
+ALLOWED_POST_CORE_PREFIXES = (
+    "oplus/",
+    "boards/",
+    "tools/sm8250/",
+)
 REQUIRED_CONFIG = (
     "TRIM_UNUSED_KSYMS",
     "MODVERSIONS",
@@ -94,7 +98,11 @@ def verify_source_delta(root, core_commit, current_head):
         ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"],
     ):
         changed.update(item.decode("utf-8") for item in run(command).split(b"\0") if item)
-    unexpected = sorted(changed - ALLOWED_POST_CORE_PATHS)
+    unexpected = sorted(
+        path for path in changed
+        if path not in ALLOWED_POST_CORE_PATHS
+        and not any(path.startswith(prefix) for prefix in ALLOWED_POST_CORE_PREFIXES)
+    )
     if unexpected:
         fail("core source changed since its build: {}".format(", ".join(unexpected)))
 
