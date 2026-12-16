@@ -8457,11 +8457,24 @@ static int kona_filter_wsa_routes(struct snd_soc_card *card)
 		 */
 		if (!route->control && kona_is_mic_endpoint(route->source) &&
 		    kona_is_mic_bias_supply(route->sink)) {
+			/*
+			 * The stock DT has two adjacent edges:
+			 *   MIC BIASx -> TX DMICx
+			 *   Digital Micx -> MIC BIASx
+			 * Reversing only the second one leaves Digital Micx
+			 * as a dead-end sibling of TX DMICx, so msm_dmic_event()
+			 * never runs and the LPI DMIC pins stay unclaimed.
+			 * Rewire the previous edge to keep the 5.15 chain:
+			 *   MIC BIASx -> Digital Micx -> TX DMICx
+			 */
+			if (count > 0 && !routes[count - 1].control &&
+			    !strcmp(routes[count - 1].source, route->sink))
+				routes[count - 1].source = route->source;
 			routes[count].source = route->sink;
 			routes[count].sink = route->source;
 			mic_bias_fixed++;
 			dev_info(card->dev,
-				 "FX3V220 phase_kona_dapm_route_fix index=%d old_source=%s old_sink=%s source=%s sink=%s action=reverse_supply rc=0\n",
+				 "FX3V220 phase_kona_dapm_route_fix index=%d old_source=%s old_sink=%s source=%s sink=%s action=reverse_supply_rewire rc=0\n",
 				 i, route->source, route->sink,
 				 routes[count].source, routes[count].sink);
 		}
