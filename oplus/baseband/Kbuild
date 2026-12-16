@@ -29,3 +29,10 @@ fx3_rmnet_ctl-y := fx3_rmnet_ctl/fx3_rmnet_ctl.o
 
 obj-m += mhi_dev_satellite.o
 mhi_dev_satellite-y := mhi_satellite/mhi_satellite_upstream.o
+
+MHI_PCI_MOD ?= sm8250_mhi_pci
+obj-m += $(MHI_PCI_MOD).o
+$(MHI_PCI_MOD)-y := mhi_pci/pci_generic.o
+
+obj-m += sm8250_mhi_net.o
+sm8250_mhi_net-y := mhi_net/mhi_net.o
