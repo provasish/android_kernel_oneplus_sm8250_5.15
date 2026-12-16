@@ -2,7 +2,7 @@
 #include <linux/errno.h>
 #include <linux/mutex.h>
 #include <linux/types.h>
-#include "../../synx-impl/synx_api.h"
+#include "../synx/synx_api.h"
 
 static DEFINE_MUTEX(cvp_synx_lock);
 static struct synx_session cvp_synx_session;
