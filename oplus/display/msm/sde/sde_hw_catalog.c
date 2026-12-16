@@ -11,6 +11,12 @@
 #include <linux/soc/qcom/llcc-qcom.h>
 #include <linux/pm_qos.h>
 #include <soc/qcom/of_common.h>
+#include <linux/moduleparam.h>
+
+static bool sm8250_vig_multirect;
+module_param(sm8250_vig_multirect, bool, 0444);
+MODULE_PARM_DESC(sm8250_vig_multirect,
+		 "Allow SmartDMA multirect on VIG SSPPs (default false: VIG SOLO, DMA multirect)");
 
 #include "sde_hw_mdss.h"
 #include "sde_hw_catalog.h"
@@ -1544,6 +1550,11 @@ static int _sde_sspp_setup_vigs(struct device_node *np,
 				sspp->id - SSPP_VIG0);
 		sspp->clk_ctrl = SDE_CLK_CTRL_VIG0 + vig_count;
 		sspp->type = SSPP_TYPE_VIG;
+		if (!sm8250_vig_multirect) {
+			sblk->smart_dma_priority = 0;
+			if (sde_cfg->smart_dma_rev)
+				clear_bit(sde_cfg->smart_dma_rev, &sspp->features);
+		}
 		set_bit(SDE_PERF_SSPP_QOS, &sspp->perf_features);
 		if (sde_cfg->vbif_qos_nlvl == 8)
 			set_bit(SDE_PERF_SSPP_QOS_8LVL, &sspp->perf_features);
@@ -4157,6 +4168,8 @@ static int sde_top_parse_dt(struct device_node *np, struct sde_mdss_cfg *cfg)
 		cfg->qseed_sw_lib_rev = SDE_SSPP_SCALER_QSEED3;
 	} else if (!strcmp(type, "qseedv3lite")) {
 		cfg->qseed_sw_lib_rev = SDE_SSPP_SCALER_QSEED3LITE;
+		if (!cfg->qseed_hw_rev)
+			cfg->qseed_hw_rev = 0x3000;
 	} else if (!strcmp(type, "qseedv2")) {
 		cfg->qseed_sw_lib_rev = SDE_SSPP_SCALER_QSEED2;
 	} else {

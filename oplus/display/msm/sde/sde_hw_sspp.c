@@ -1691,6 +1691,14 @@ struct sde_hw_pipe *sde_hw_sspp_init(enum sde_sspp idx,
 				hw_pipe->hw.xin_id);
 		}
 
+		if (test_bit(SDE_SSPP_CSC, &hw_pipe->cap->features) ||
+				test_bit(SDE_SSPP_CSC_10BIT, &hw_pipe->cap->features)) {
+			sde_dbg_reg_register_dump_range(SDE_DBG_NAME, cfg->sblk->csc_blk.name,
+				hw_pipe->hw.blk_off + cfg->sblk->csc_blk.base,
+				hw_pipe->hw.blk_off + cfg->sblk->csc_blk.base + 0x50,
+				hw_pipe->hw.xin_id);
+		}
+
 		if (test_bit(SDE_SSPP_VIG_GAMUT, &hw_pipe->cap->features)) {
 			sde_dbg_reg_register_dump_range(SDE_DBG_NAME, cfg->sblk->gamut_blk.name,
 				hw_pipe->hw.blk_off + cfg->sblk->gamut_blk.base,

@@ -3371,10 +3371,13 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 
 	panel->bl_config.bl_inverted_dbv = utils->read_bool(utils->data,
 		"qcom,mdss-dsi-bl-inverted-dbv");
-	if (!panel->bl_config.bl_inverted_dbv && panel->name &&
-	    strstr(panel->name, "S6E3HC3")) {
+	if (!panel->bl_config.bl_inverted_dbv &&
+	    panel->bl_config.type == DSI_BACKLIGHT_DCS &&
+	    panel->bl_config.bl_max_level > 0xff) {
 		panel->bl_config.bl_inverted_dbv = true;
-		DSI_INFO("FX3SEL E5BH S6E3HC3 big-endian DBV enabled\n");
+		DSI_INFO("[%s] SM8250 4.19-compat big-endian DBV enabled (bl_max=%u)\n",
+			 panel->name ? panel->name : "panel",
+			 panel->bl_config.bl_max_level);
 	}
 	atomic_set(&fx3_disp_bl_inv, panel->bl_config.bl_inverted_dbv ? 1 : 0);
 	fx3_disp_log("bl_cfg type=%d max=%u br_max=%u inv=%d upd=%d",
