@@ -153,17 +153,17 @@ static int32_t cam_flash_driver_cmd(struct cam_flash_ctrl *fctrl,
 		if (cam_uapi_legacy()) {
 			struct cam_419_flash_cap legacy = { .slot_info = fctrl->soc_info.index };
 
-			if (cam_uapi_profile != CAM_UAPI_FX3_419 ||
+			if (cam_uapi_profile != CAM_UAPI_OPPO_419 ||
 			    cam_flash_trigger_ready(fctrl->switch_trigger)) {
 				for (i = 0; i < fctrl->flash_num_sources; i++) {
-					if (cam_uapi_profile == CAM_UAPI_FX3_419 &&
+					if (cam_uapi_profile == CAM_UAPI_OPPO_419 &&
 					    !cam_flash_trigger_ready(fctrl->flash_trigger[i]))
 						continue;
 					legacy.max_current_flash[i] = soc_private->flash_max_current[i];
 					legacy.max_duration_flash[i] = soc_private->flash_max_duration[i];
 				}
 				for (i = 0; i < fctrl->torch_num_sources; i++) {
-					if (cam_uapi_profile == CAM_UAPI_FX3_419 &&
+					if (cam_uapi_profile == CAM_UAPI_OPPO_419 &&
 					    !cam_flash_trigger_ready(fctrl->torch_trigger[i]))
 						continue;
 					legacy.max_current_torch[i] = soc_private->torch_max_current[i];

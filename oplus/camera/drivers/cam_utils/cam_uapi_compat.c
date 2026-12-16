@@ -4,9 +4,12 @@
 #include "cam_uapi_compat.h"
 
 enum cam_uapi_profile cam_uapi_profile;
-static char *compat_profile = "auto";
+#ifndef OPLUS_DEFAULT_CAMERA_UAPI_PROFILE
+#define OPLUS_DEFAULT_CAMERA_UAPI_PROFILE "auto"
+#endif
+static char *compat_profile = OPLUS_DEFAULT_CAMERA_UAPI_PROFILE;
 module_param(compat_profile, charp, 0444);
-MODULE_PARM_DESC(compat_profile, "auto, fx3_419, op_sm8250_419, or native_515");
+MODULE_PARM_DESC(compat_profile, "auto, oppo_419, oneplus_419, or native_515");
 
 int cam_uapi_init(void)
 {
@@ -17,12 +20,12 @@ int cam_uapi_init(void)
 	cam_uapi_check_layout();
 	if (!strcmp(compat_profile, "native_515"))
 		return 0;
-	if (!strcmp(compat_profile, "fx3_419")) {
-		cam_uapi_profile = CAM_UAPI_FX3_419;
+	if (!strcmp(compat_profile, "oppo_419")) {
+		cam_uapi_profile = CAM_UAPI_OPPO_419;
 		return 0;
 	}
-	if (!strcmp(compat_profile, "op_sm8250_419")) {
-		cam_uapi_profile = CAM_UAPI_OP_SM8250_419;
+	if (!strcmp(compat_profile, "oneplus_419")) {
+		cam_uapi_profile = CAM_UAPI_ONEPLUS_419;
 		return 0;
 	}
 	if (strcmp(compat_profile, "auto"))
@@ -35,14 +38,14 @@ int cam_uapi_init(void)
 	if (project == 20061 || of_machine_is_compatible("oppo,pedm00") ||
 	    (!of_property_read_string(root, "model", &model) &&
 	     (strstr(model, "PEDM00") || strstr(model, "Find X3"))))
-		cam_uapi_profile = CAM_UAPI_FX3_419;
+		cam_uapi_profile = CAM_UAPI_OPPO_419;
 	else if (project == 19805 || project == 20828 ||
 		 project == 19821 || project == 19811 ||
 		 of_machine_is_compatible("oneplus,kebab") ||
 		 of_machine_is_compatible("oneplus,lemonades") ||
 		 of_machine_is_compatible("oneplus,instantnoodle") ||
 		 of_machine_is_compatible("oneplus,instantnoodlep"))
-		cam_uapi_profile = CAM_UAPI_OP_SM8250_419;
+		cam_uapi_profile = CAM_UAPI_ONEPLUS_419;
 	of_node_put(root);
 	pr_info("camera: selected UAPI profile %u\n", cam_uapi_profile);
 	return 0;

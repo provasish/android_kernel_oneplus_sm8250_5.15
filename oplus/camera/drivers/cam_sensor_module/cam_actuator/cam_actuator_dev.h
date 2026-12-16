@@ -134,7 +134,7 @@ struct cam_actuator_ctrl_t {
 	struct task_struct *actuator_parklens_thread;
 	uint32_t is_af_parklens;
 	bool is_update_pid;
-	bool fx3_check_pid;
+	bool legacy_check_pid;
 	struct task_struct *actuator_update_pid_thread;
 	struct semaphore actuator_sem;
 	bool reactive_ctrl_support;

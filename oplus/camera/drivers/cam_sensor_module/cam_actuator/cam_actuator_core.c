@@ -57,14 +57,14 @@ free_power_settings:
 }
 
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-static void cam_actuator_fx3_check_pid(struct cam_actuator_ctrl_t *a_ctrl)
+static void cam_actuator_legacy_check_pid(struct cam_actuator_ctrl_t *a_ctrl)
 {
 	struct camera_io_master *io = &a_ctrl->io_master_info;
 	struct cam_sensor_cci_client *cci = io->cci_client;
 	u32 value;
 	int rc;
 
-	if (!a_ctrl->fx3_check_pid || io->master_type != CCI_MASTER ||
+	if (!a_ctrl->legacy_check_pid || io->master_type != CCI_MASTER ||
 	    !cci || cci->cci_device != CCI_DEVICE_0 || cci->cci_i2c_master != MASTER_1)
 		return;
 
@@ -75,9 +75,9 @@ static void cam_actuator_fx3_check_pid(struct cam_actuator_ctrl_t *a_ctrl)
 	rc = camera_io_dev_read(io, cci->sid == (0x18 >> 1) ? 0x10 : 0xff,
 		&value, CAMERA_SENSOR_I2C_TYPE_BYTE, CAMERA_SENSOR_I2C_TYPE_BYTE, false);
 	if (rc)
-		CAM_WARN(CAM_ACTUATOR, "FX3 PID read failed: %d", rc);
+		CAM_WARN(CAM_ACTUATOR, "Legacy 4.19 PID read failed: %d", rc);
 	else if (value != (cci->sid == (0x18 >> 1) ? 0x30 : 0x05))
-		CAM_WARN(CAM_ACTUATOR, "FX3 actuator SID 0x%x unexpected PID value 0x%x",
+		CAM_WARN(CAM_ACTUATOR, "Legacy 4.19 actuator SID 0x%x unexpected PID value 0x%x",
 			cci->sid, value);
 }
 #endif
@@ -170,7 +170,7 @@ static int32_t cam_actuator_power_up(struct cam_actuator_ctrl_t *a_ctrl)
 	}
 
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-	cam_actuator_fx3_check_pid(a_ctrl);
+	cam_actuator_legacy_check_pid(a_ctrl);
 #endif
 	return rc;
 cci_failure:

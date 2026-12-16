@@ -394,7 +394,7 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 	soc_private = (struct cam_flash_private_soc *)
 		flash_ctrl->soc_info.soc_private;
 
-	if (cam_uapi_profile == CAM_UAPI_FX3_419) {
+	if (cam_uapi_profile == CAM_UAPI_OPPO_419) {
 		bool torch = op == CAMERA_SENSOR_FLASH_OP_FIRELOW;
 		struct led_trigger **triggers = torch ? flash_ctrl->torch_trigger :
 			flash_ctrl->flash_trigger;
@@ -1882,7 +1882,7 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 			rc = set_flash_max_current_mA(fctrl->flash_max_current);
 			CAM_DBG(CAM_FLASH,"set_flash_max_current_mA");
 #endif
-			if (cam_uapi_profile == CAM_UAPI_FX3_419 &&
+			if (cam_uapi_profile == CAM_UAPI_OPPO_419 &&
 			    !cam_flash_trigger_ready(fctrl->switch_trigger)) {
 				rc = 0;
 			} else {
@@ -1890,7 +1890,7 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 					QUERY_MAX_AVAIL_CURRENT, &query_curr_ma,
 					soc_private->is_wled_flash);
 			}
-			if (cam_uapi_profile == CAM_UAPI_FX3_419 &&
+			if (cam_uapi_profile == CAM_UAPI_OPPO_419 &&
 			    (rc == -ENODEV || rc == -ENOENT || rc == -ENXIO ||
 			     rc == -EPROBE_DEFER || rc == -EINVAL)) {
 				/* Fallback to DT max current if battery IIO is unavailable. */

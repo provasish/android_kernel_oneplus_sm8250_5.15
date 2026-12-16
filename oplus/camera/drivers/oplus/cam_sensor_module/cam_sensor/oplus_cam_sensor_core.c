@@ -760,7 +760,7 @@ int cam_sensor_match_id_oem(struct cam_sensor_ctrl_t *s_ctrl,uint32_t chip_id)
 	return 0;
 }
 
-static u32 cam_fx3_read_chipid(struct cam_sensor_ctrl_t *s_ctrl)
+static u32 cam_legacy_read_chipid(struct cam_sensor_ctrl_t *s_ctrl)
 {
 	struct cam_camera_slave_info *slave = &s_ctrl->sensordata->slave_info;
 	struct camera_io_master *io = &s_ctrl->io_master_info;
@@ -893,8 +893,8 @@ uint32_t cam_override_chipid(struct cam_sensor_ctrl_t *s_ctrl)
 	}
 */
 #ifdef OPLUS_FEATURE_CAMERA_COMMON
-	if (cam_uapi_profile == CAM_UAPI_FX3_419)
-		return cam_fx3_read_chipid(s_ctrl);
+	if (cam_uapi_profile == CAM_UAPI_OPPO_419)
+		return cam_legacy_read_chipid(s_ctrl);
 	oplus_shift_sensor_mode(s_ctrl);
 #endif
 
@@ -1004,7 +1004,7 @@ int oplus_cam_sensor_update_setting(struct cam_sensor_ctrl_t *s_ctrl)
 					.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE,
 					.delay = 0x00,
 		};
-		if (cam_uapi_profile == CAM_UAPI_FX3_419) {
+		if (cam_uapi_profile == CAM_UAPI_OPPO_419) {
 			struct camera_io_master *io = &s_ctrl->io_master_info;
 			struct cam_sensor_cci_client eeprom;
 			u32 flag_addr, version;
