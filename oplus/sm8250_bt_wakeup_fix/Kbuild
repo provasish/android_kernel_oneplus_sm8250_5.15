@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += sm8250_bt_wakeup_fix.o
