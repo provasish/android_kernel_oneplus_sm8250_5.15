@@ -1020,7 +1020,101 @@ def disable_invalid_adc_channels(root: DTNode, dtbo_root: DTNode | None) -> list
     return disabled
 
 
-def gate_migrated_dt(root: DTNode) -> None:
+
+PSCI_CPUIDLE_DEFAULT_APSS_PARAM = 0x4100C244
+PSCI_CPUIDLE_CPUS = (
+    "cpu@0", "cpu@100", "cpu@200", "cpu@300",
+    "cpu@400", "cpu@500", "cpu@600", "cpu@700",
+)
+
+
+def inject_psci_cpuidle(
+    root: DTNode,
+    alloc: PhandleAllocator,
+    apss_off_param: int = PSCI_CPUIDLE_DEFAULT_APSS_PARAM,
+) -> dict:
+    """Inject Linux 5.15 PSCI cpuidle + hierarchical domain-idle-states."""
+    if not (0 <= apss_off_param <= 0xFFFFFFFF):
+        raise ValueError(f"apss_off_param out of u32 range: {apss_off_param:#x}")
+    if root.get("/idle-states") is not None:
+        raise ValueError("base DTB already contains /idle-states")
+    cpus = root.get("/cpus")
+    if cpus is None:
+        raise ValueError("base DTB missing /cpus node")
+    psci = root.get("/psci")
+    if psci is None:
+        raise ValueError("base DTB missing /psci node")
+    if psci.props.get("compatible") != '"arm,psci-1.0"' or psci.props.get("method") != '"smc"':
+        raise ValueError("unexpected /psci compatible/method for SM8250 PSCI cpuidle")
+
+    cpu_nodes: list[DTNode] = []
+    for cname in PSCI_CPUIDLE_CPUS:
+        cnode = cpus.children.get(cname)
+        if cnode is None:
+            raise ValueError(f"base DTB missing /cpus/{cname}")
+        if cnode.props.get("enable-method") != '"psci"':
+            raise ValueError(f"/cpus/{cname} does not use enable-method = psci")
+        if "cpu-idle-states" in cnode.props or "power-domains" in cnode.props:
+            raise ValueError(f"/cpus/{cname} already defines cpuidle/power-domains")
+        cpu_nodes.append(cnode)
+
+    ph_silver = alloc.alloc("psci_silver_c4")
+    ph_gold = alloc.alloc("psci_gold_c4")
+    ph_apss = alloc.alloc("psci_cluster_e3")
+    ph_cluster_pd = alloc.alloc("psci_cluster_pd")
+    ph_cpu_pds = [alloc.alloc(f"psci_cpu_pd{i}") for i in range(8)]
+
+    idle_states = DTNode("idle-states")
+    idle_states.props["entry-method"] = '"psci"'
+    specs = (
+        ("silver-c4", '"arm,idle-state"', '"rail-pc"', 360, 531, 3934, 0x40000004, True, ph_silver),
+        ("gold-c4", '"arm,idle-state"', '"rail-pc"', 702, 1061, 4488, 0x40000004, True, ph_gold),
+        ("cluster-e3", '"domain-idle-state"', '"llcc-off"', 3263, 6562, 9987, apss_off_param, False, ph_apss),
+    )
+    for name, compat, st_name, ent, ext, min_r, param, lts, ph in specs:
+        node = DTNode(name)
+        node.props["compatible"] = compat
+        node.props["idle-state-name"] = st_name
+        node.props["entry-latency-us"] = f"<{ent}>"
+        node.props["exit-latency-us"] = f"<{ext}>"
+        node.props["min-residency-us"] = f"<{min_r}>"
+        node.props["arm,psci-suspend-param"] = f"<0x{param:x}>"
+        if lts:
+            node.props["local-timer-stop"] = None
+        node.props["phandle"] = f"<0x{ph:x}>"
+        idle_states.children[name] = node
+    root.children["idle-states"] = idle_states
+
+    for idx, cnode in enumerate(cpu_nodes):
+        idle_ph = ph_silver if idx < 4 else ph_gold
+        cnode.props["cpu-idle-states"] = f"<0x{idle_ph:x}>"
+        cnode.props["power-domains"] = f"<0x{ph_cpu_pds[idx]:x}>"
+        cnode.props["power-domain-names"] = '"psci"'
+        pd = DTNode(f"cpu-pd{idx}")
+        pd.props["#power-domain-cells"] = "<0x00>"
+        pd.props["power-domains"] = f"<0x{ph_cluster_pd:x}>"
+        pd.props["phandle"] = f"<0x{ph_cpu_pds[idx]:x}>"
+        psci.children[f"cpu-pd{idx}"] = pd
+
+    cluster_pd = DTNode("cluster-pd")
+    cluster_pd.props["#power-domain-cells"] = "<0x00>"
+    cluster_pd.props["domain-idle-states"] = f"<0x{ph_apss:x}>"
+    cluster_pd.props["phandle"] = f"<0x{ph_cluster_pd:x}>"
+    psci.children["cluster-pd"] = cluster_pd
+
+    return {
+        "enabled": True,
+        "apss_off_param": f"0x{apss_off_param:08x}",
+        "phandles": {
+            "silver_c4": hex(ph_silver),
+            "gold_c4": hex(ph_gold),
+            "cluster_e3": hex(ph_apss),
+            "cluster_pd": hex(ph_cluster_pd),
+            "cpu_pds": [hex(p) for p in ph_cpu_pds],
+        },
+    }
+
+def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
     """Fail the build if any migrated RPMh drv@N lacks channel@0.
 
     The 5.15 rpmh-rsc driver derives channels/TCSes exclusively from
@@ -1158,6 +1252,25 @@ def gate_migrated_dt(root: DTNode) -> None:
     if cam_a5 is not None and cam_a5.props.get("compatible") != '"qcom,cam-icp_v1"':
         raise SystemExit("GATE FAIL: /soc/qcom,a5@ac00000 must have compatible = qcom,cam-icp_v1")
 
+    if expect_psci_cpuidle:
+        idle = root.get("/idle-states")
+        psci = root.get("/psci")
+        cpus = root.get("/cpus")
+        if idle is None or psci is None or cpus is None:
+            raise SystemExit("GATE FAIL: PSCI cpuidle requires /idle-states, /psci and /cpus")
+        for sname in ("silver-c4", "gold-c4", "cluster-e3"):
+            if sname not in idle.children:
+                raise SystemExit(f"GATE FAIL: /idle-states/{sname} missing")
+        if "cluster-pd" not in psci.children:
+            raise SystemExit("GATE FAIL: /psci/cluster-pd missing")
+        for idx, cname in enumerate(PSCI_CPUIDLE_CPUS):
+            if f"cpu-pd{idx}" not in psci.children:
+                raise SystemExit(f"GATE FAIL: /psci/cpu-pd{idx} missing")
+            cnode = cpus.children.get(cname)
+            if (cnode is None or "cpu-idle-states" not in cnode.props
+                    or cnode.props.get("power-domain-names") != '"psci"'):
+                raise SystemExit(f"GATE FAIL: /cpus/{cname} missing PSCI cpuidle bindings")
+
 
 def find_tool(name: str) -> str:
     found = shutil.which(name)
@@ -1184,7 +1297,25 @@ def main() -> None:
     ap.add_argument("--report", type=Path)
     ap.add_argument("--dtc", type=str)
     ap.add_argument("--fdtoverlay", type=str)
+    ap.add_argument(
+        "--enable-psci-cpuidle",
+        action="store_true",
+        help="opt-in Linux 5.15 PSCI cpuidle + hierarchical domain-idle-states",
+    )
+    ap.add_argument(
+        "--cpuidle-apss-param",
+        type=str,
+        default=None,
+        help="override cluster-e3 arm,psci-suspend-param (requires --enable-psci-cpuidle)",
+    )
     args = ap.parse_args()
+    if args.cpuidle_apss_param is not None and not args.enable_psci_cpuidle:
+        ap.error("--cpuidle-apss-param requires --enable-psci-cpuidle")
+    cpuidle_apss_param = (
+        int(args.cpuidle_apss_param, 0)
+        if args.cpuidle_apss_param is not None
+        else PSCI_CPUIDLE_DEFAULT_APSS_PARAM
+    )
 
     profile = profile_for(args.board)
     validate_environment(args.board, profile)
@@ -1258,7 +1389,12 @@ def main() -> None:
         if proj_prop:
             root.props["oplus,project-id"] = proj_prop
             report["project_id_injected"] = proj_prop
-    gate_migrated_dt(root)
+    if args.enable_psci_cpuidle:
+        report["psci_cpuidle"] = inject_psci_cpuidle(root, alloc, apss_off_param=cpuidle_apss_param)
+        report["allocated_phandles"] = {k: hex(v) for k, v in alloc.allocated.items()}
+    else:
+        report["psci_cpuidle"] = {"enabled": False}
+    gate_migrated_dt(root, expect_psci_cpuidle=args.enable_psci_cpuidle)
 
     args.out_dtb.parent.mkdir(parents=True, exist_ok=True)
     out_dts = args.out_dtb.with_suffix(".dts")
