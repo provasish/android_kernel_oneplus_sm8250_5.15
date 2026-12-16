@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += qrtr.o
+qrtr-y := af_qrtr.o ns.o
+ccflags-y += -I$(src)/include -I$(src) \
+	-DCONFIG_IPC_LOGGING=1 \
+	-DCONFIG_QRTR_NODE_ID=1 \
+	-DCONFIG_QRTR_WAKEUP_MS=0
