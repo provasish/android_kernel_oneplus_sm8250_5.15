@@ -616,8 +616,6 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     # - cam_smmu simple-bus + per-bank cam-smmu-label + ICP enable
     # - a5@ac00000 migrated from 4.19 qcom,cam-a5 to 5.15 qcom,cam-icp_v1
     # - num-icp=1 and cpas-cdm1/2 disabled (Kona shares cpas-cdm0)
-    # Note: bwmon4/5 are intentionally left untouched until full qcom,dcvs +
-    # freq-table nodes are migrated (bwmon.c requires target-dev -> qcom,dcvs-hw).
     cam_sync = soc.children.get("qcom,cam-sync")
     if cam_sync is None:
         cam_sync = DTNode("qcom,cam-sync")
@@ -978,8 +976,206 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             smmu_ph = parse_u32_cells(kgsl_smmu.props["phandle"])[0]
             gmu.props["iommus"] = fmt_u32_cells([smmu_ph, 0x05, 0x400])
 
+    dcvs_info = inject_kona_dcvs_memlat(root, alloc, noc_ph)
+    if dcvs_info:
+        report["dcvs_memlat"] = dcvs_info
+
     report["allocated_phandles"] = {k: hex(v) for k, v in alloc.allocated.items()}
     return report
+
+
+def inject_kona_dcvs_memlat(
+    root: DTNode,
+    alloc: PhandleAllocator,
+    noc_ph: dict[str, int],
+) -> dict | None:
+    """Inject 5.15 Kona qcom,pmu, qcom,dcvs, qcom,memlat and bwmon4/5 bindings."""
+    soc = root.get("/soc")
+    cpus = root.get("/cpus")
+    if soc is None or cpus is None or "mc_virt" not in noc_ph or "gem_noc" not in noc_ph:
+        return None
+    if "qcom,dcvs" in soc.children:
+        return None
+
+    cpu_phs: list[int] = []
+    for cname in PSCI_CPUIDLE_CPUS:
+        cnode = cpus.children.get(cname)
+        ph = parse_u32_cells(cnode.props.get("phandle") or "") if cnode else None
+        if not ph:
+            return None
+        cpu_phs.append(ph[0])
+
+    silver_cpus = fmt_u32_cells(cpu_phs[0:4])
+    gold_all_cpus = fmt_u32_cells(cpu_phs[4:8])
+    gold_only_cpus = fmt_u32_cells(cpu_phs[4:7])
+    prime_cpu = fmt_u32_cells([cpu_phs[7]])
+
+    pmu = DTNode("qcom,pmu")
+    pmu.props["compatible"] = '"qcom,pmu"'
+    pmu.props["qcom,pmu-events-tbl"] = (
+        "<0x08 0xff 0xff 0xff 0x11 0xff 0xff 0xff "
+        "0x17 0xff 0xff 0xff 0x2a 0xff 0xff 0xff>"
+    )
+    soc.children["qcom,pmu"] = pmu
+
+    ddr_tbl_ph = alloc.alloc("dcvs_ddr_freq_tbl")
+    llcc_tbl_ph = alloc.alloc("dcvs_llcc_freq_tbl")
+    ddrqos_tbl_ph = alloc.alloc("dcvs_ddrqos_freq_tbl")
+
+    for name, ph, tbl in (
+        (
+            "ddr-freq-table",
+            ddr_tbl_ph,
+            "<0x30d40 0x493e0 0x6e1b8 0x858b8 0xa6428 0xbb800 "
+            "0xf84c8 0x14a518 0x17ba38 0x1b86e0 0x1fec10 0x29bf60>",
+        ),
+        (
+            "llcc-freq-table",
+            llcc_tbl_ph,
+            "<0x249f0 0x493e0 0x71c58 0x927c0 0xc4c70 0xe3c78 0xf4240>",
+        ),
+        ("ddrqos-freq-table", ddrqos_tbl_ph, "<0x00 0x01>"),
+    ):
+        n = DTNode(name)
+        n.props["phandle"] = f"<0x{ph:x}>"
+        n.props["qcom,freq-tbl"] = tbl
+        soc.children[name] = n
+
+    l3_ph = alloc.alloc("dcvs_l3")
+    l3_sp_ph = alloc.alloc("dcvs_l3_sp")
+    ddr_ph = alloc.alloc("dcvs_ddr")
+    ddr_sp_ph = alloc.alloc("dcvs_ddr_sp")
+    llcc_ph = alloc.alloc("dcvs_llcc")
+    llcc_sp_ph = alloc.alloc("dcvs_llcc_sp")
+    ddrqos_ph = alloc.alloc("dcvs_ddrqos")
+    ddrqos_sp_ph = alloc.alloc("dcvs_ddrqos_sp")
+
+    dcvs = DTNode("qcom,dcvs")
+    dcvs.props["#address-cells"] = "<0x01>"
+    dcvs.props["#size-cells"] = "<0x01>"
+    dcvs.props["compatible"] = '"qcom,dcvs"'
+    dcvs.props["ranges"] = None
+
+    l3 = DTNode("l3")
+    l3.props["compatible"] = '"qcom,dcvs-hw"'
+    l3.props["phandle"] = f"<0x{l3_ph:x}>"
+    l3.props["qcom,bus-width"] = "<0x20>"
+    l3.props["qcom,dcvs-hw-type"] = "<0x02>"
+    l3.props["reg"] = "<0x18590000 0x1000 0x18590100 0xa0>"
+    l3.props["reg-names"] = r'"l3-base\0l3tbl-base"'
+    l3_sp = DTNode("sp")
+    l3_sp.props["compatible"] = '"qcom,dcvs-path"'
+    l3_sp.props["phandle"] = f"<0x{l3_sp_ph:x}>"
+    l3_sp.props["qcom,dcvs-path-type"] = "<0x00>"
+    l3_sp.props["qcom,shared-offset"] = "<0x320>"
+    l3.children["sp"] = l3_sp
+    dcvs.children["l3"] = l3
+
+    mc_virt = noc_ph["mc_virt"]
+    gem_noc = noc_ph["gem_noc"]
+    for name, ph, sp_ph, bw, hw_type, tbl_ph, icc in (
+        ("ddr", ddr_ph, ddr_sp_ph, 0x04, 0x00, ddr_tbl_ph, [mc_virt, 0x03, mc_virt, 0x200]),
+        ("llcc", llcc_ph, llcc_sp_ph, 0x10, 0x01, llcc_tbl_ph, [gem_noc, 0x02, gem_noc, 0x22e]),
+        ("ddrqos", ddrqos_ph, ddrqos_sp_ph, 0x01, 0x03, ddrqos_tbl_ph, [mc_virt, 0x03, mc_virt, 0x200]),
+    ):
+        hw = DTNode(name)
+        hw.props["compatible"] = '"qcom,dcvs-hw"'
+        hw.props["phandle"] = f"<0x{ph:x}>"
+        hw.props["qcom,bus-width"] = fmt_u32_cells([bw])
+        hw.props["qcom,dcvs-hw-type"] = fmt_u32_cells([hw_type])
+        hw.props["qcom,freq-tbl"] = f"<0x{tbl_ph:x}>"
+        sp = DTNode("sp")
+        sp.props["compatible"] = '"qcom,dcvs-path"'
+        sp.props["interconnects"] = fmt_u32_cells(icc)
+        sp.props["phandle"] = f"<0x{sp_ph:x}>"
+        sp.props["qcom,dcvs-path-type"] = "<0x00>"
+        hw.children["sp"] = sp
+        dcvs.children[name] = hw
+    soc.children["qcom,dcvs"] = dcvs
+
+    def make_mon(name: str, cpulist: str, tbl: str, compute: bool = False) -> DTNode:
+        m = DTNode(name)
+        m.props["compatible"] = '"qcom,memlat-mon"'
+        if compute:
+            m.props["qcom,compute-mon"] = None
+        m.props["qcom,cpufreq-memfreq-tbl"] = tbl
+        m.props["qcom,cpulist"] = cpulist
+        m.props["qcom,sampling-enabled"] = None
+        return m
+
+    memlat = DTNode("qcom,memlat")
+    memlat.props["compatible"] = '"qcom,memlat"'
+
+    grp_specs = (
+        (
+            "ddr",
+            0x2A,
+            ddr_sp_ph,
+            ddr_ph,
+            (
+                make_mon("silver", silver_cpus, "<0x493e0 0x30d40 0xb2200 0x6e1b8 0x114900 0x858b8 0x16da00 0xbb800 0x197d00 0xf84c8>"),
+                make_mon("gold", gold_all_cpus, "<0x493e0 0x30d40 0xa8c00 0x6e1b8 0xc4e00 0x858b8 0xf8700 0xbb800 0x12c000 0xf84c8 0x1b8a00 0x17ba38 0x21fc00 0x1b86e0 0x245400 0x1fec10 0x25cb00 0x29bf60>"),
+                make_mon("gold-compute", gold_all_cpus, "<0x1b8a00 0x30d40 0x245400 0xf84c8 0x2625a0 0x29bf60>", compute=True),
+            ),
+        ),
+        (
+            "llcc",
+            0x2A,
+            llcc_sp_ph,
+            llcc_ph,
+            (
+                make_mon("silver", silver_cpus, "<0x493e0 0x249f0 0xb2200 0x493e0 0x16da00 0x71c58 0x197d00 0x927c0>"),
+                make_mon("gold", gold_all_cpus, "<0x493e0 0x249f0 0xa8c00 0x493e0 0xf8700 0x71c58 0x12c000 0x927c0 0x1b8a00 0xc4c70 0x21fc00 0xe3c78 0x25cb00 0xf4240>"),
+            ),
+        ),
+        (
+            "l3",
+            0x17,
+            l3_sp_ph,
+            l3_ph,
+            (
+                make_mon("silver", silver_cpus, "<0x493e0 0x493e0 0x62700 0x62700 0x7e900 0x7e900 0x9ab00 0x96000 0xc9900 0xb2200 0xe1000 0xc9900 0xfd200 0xe1000 0x114900 0xfd200 0x12c000 0x114900 0x156300 0x12c000 0x16da00 0x13ec00 0x197d00 0x151800>"),
+                make_mon("gold", gold_only_cpus, "<0x493e0 0x493e0 0xc4e00 0x96000 0xf8700 0xb2200 0x12c000 0xe1000 0x19c800 0x12c000 0x1b8a00 0x13ec00 0x21fc00 0x151800>"),
+                make_mon("prime", prime_cpu, "<0x493e0 0x493e0 0xc4e00 0x96000 0xf8700 0xb2200 0x12c000 0xe1000 0x19c800 0x12c000 0x1b8a00 0x13ec00 0x21fc00 0x151800>"),
+            ),
+        ),
+        (
+            "ddrqos",
+            0x2A,
+            ddrqos_sp_ph,
+            ddrqos_ph,
+            (
+                make_mon("gold", gold_all_cpus, "<0x493e0 0x01 0x2dc6c0 0x02>"),
+            ),
+        ),
+    )
+    for gname, miss_ev, sp_ph, tgt_ph, mons in grp_specs:
+        grp = DTNode(gname)
+        grp.props["compatible"] = '"qcom,memlat-grp"'
+        grp.props["qcom,miss-ev"] = fmt_u32_cells([miss_ev])
+        grp.props["qcom,sampling-path"] = f"<0x{sp_ph:x}>"
+        grp.props["qcom,target-dev"] = f"<0x{tgt_ph:x}>"
+        for m in mons:
+            grp.children[m.name] = m
+        memlat.children[gname] = grp
+    soc.children["qcom,memlat"] = memlat
+
+    bwmon_migrated: list[str] = []
+    bwmon4 = soc.children.get("qcom,cpu-cpu-llcc-bwmon@90b6400")
+    if bwmon4 is not None:
+        bwmon4.props["compatible"] = '"qcom,bwmon4"'
+        bwmon4.props["qcom,target-dev"] = f"<0x{llcc_ph:x}>"
+        bwmon_migrated.append("/soc/qcom,cpu-cpu-llcc-bwmon@90b6400")
+    bwmon5 = soc.children.get("qcom,cpu-llcc-ddr-bwmon@9091000")
+    if bwmon5 is not None:
+        bwmon5.props["compatible"] = '"qcom,bwmon5"'
+        bwmon5.props["qcom,target-dev"] = f"<0x{ddr_ph:x}>"
+        bwmon_migrated.append("/soc/qcom,cpu-llcc-ddr-bwmon@9091000")
+
+    return {
+        "dcvs_hw": {"l3": hex(l3_ph), "ddr": hex(ddr_ph), "llcc": hex(llcc_ph), "ddrqos": hex(ddrqos_ph)},
+        "bwmon_migrated": bwmon_migrated,
+    }
 
 
 # Valid active Qualcomm RPMh ARC voltage corners for Kona GPU (qcom-rpmpd.h).
@@ -1359,6 +1555,28 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
     cam_a5 = root.get("/soc/qcom,a5@ac00000")
     if cam_a5 is not None and cam_a5.props.get("compatible") != '"qcom,cam-icp_v1"':
         raise SystemExit("GATE FAIL: /soc/qcom,a5@ac00000 must have compatible = qcom,cam-icp_v1")
+
+    dcvs = root.get("/soc/qcom,dcvs")
+    if dcvs is not None:
+        if root.get("/soc/qcom,pmu") is None:
+            raise SystemExit("GATE FAIL: /soc/qcom,dcvs requires /soc/qcom,pmu")
+        memlat = root.get("/soc/qcom,memlat")
+        if memlat is None:
+            raise SystemExit("GATE FAIL: /soc/qcom,dcvs requires /soc/qcom,memlat")
+        for hw_name in ("l3", "ddr", "llcc", "ddrqos"):
+            hw = dcvs.children.get(hw_name)
+            if hw is None or "sp" not in hw.children:
+                raise SystemExit(f"GATE FAIL: /soc/qcom,dcvs/{hw_name}/sp missing")
+            if hw_name not in memlat.children:
+                raise SystemExit(f"GATE FAIL: /soc/qcom,memlat/{hw_name} missing")
+        bw4 = root.get("/soc/qcom,cpu-cpu-llcc-bwmon@90b6400")
+        if bw4 is not None:
+            if bw4.props.get("compatible") != '"qcom,bwmon4"' or bw4.props.get("qcom,target-dev") != dcvs.children["llcc"].props.get("phandle"):
+                raise SystemExit("GATE FAIL: bwmon@90b6400 not migrated to qcom,bwmon4 -> dcvs/llcc")
+        bw5 = root.get("/soc/qcom,cpu-llcc-ddr-bwmon@9091000")
+        if bw5 is not None:
+            if bw5.props.get("compatible") != '"qcom,bwmon5"' or bw5.props.get("qcom,target-dev") != dcvs.children["ddr"].props.get("phandle"):
+                raise SystemExit("GATE FAIL: bwmon@9091000 not migrated to qcom,bwmon5 -> dcvs/ddr")
 
     if expect_psci_cpuidle:
         idle = root.get("/idle-states")
