@@ -1117,6 +1117,7 @@ struct msm_pcie_dev_t {
 
 	const char *drv_name;
 	bool drv_supported;
+	bool drv_phy_vreg_kept;
 	bool panic_genspeed_mismatch;
 
 	DECLARE_KFIFO(aer_fifo, struct aer_err_source, AER_ERROR_SOURCES_MAX);
@@ -1203,6 +1204,19 @@ static struct msm_pcie_vreg_info_t msm_pcie_vreg_info[MSM_PCIE_MAX_VREG] = {
 	{NULL, "vreg-mx", 0, 0, 0, false},
 	{NULL, "vreg-qref", 880000, 880000, 25700, false},
 };
+
+/*
+ * SM8250 diagnostic: keep the APPS votes on the PHY analog rails across the
+ * ADSP DRV hand-off instead of relying on the DRV subsystem to hold them.
+ */
+static bool drv_keep_phy_vreg = true;
+module_param(drv_keep_phy_vreg, bool, 0644);
+MODULE_PARM_DESC(drv_keep_phy_vreg, "Keep vreg-0p9/vreg-1p2 enabled while RC is under DRV");
+
+static bool msm_pcie_vreg_is_phy(const struct msm_pcie_vreg_info_t *info)
+{
+	return !strcmp(info->name, "vreg-0p9") || !strcmp(info->name, "vreg-1p2");
+}
 
 /* GPIOs */
 static struct msm_pcie_gpio_info_t msm_pcie_gpio_info[MSM_PCIE_MAX_GPIO] = {
@@ -3665,7 +3679,7 @@ static void msm_pcie_gpio_deinit(struct msm_pcie_dev_t *dev)
 		gpio_free(dev->gpio[i].num);
 }
 
-static int msm_pcie_vreg_init(struct msm_pcie_dev_t *dev)
+static int msm_pcie_vreg_init(struct msm_pcie_dev_t *dev, bool skip_phy)
 {
 	int i, rc = 0, cleanup_rc;
 	struct regulator *vreg;
@@ -3677,7 +3691,7 @@ static int msm_pcie_vreg_init(struct msm_pcie_dev_t *dev)
 		info = &dev->vreg[i];
 		vreg = info->hdl;
 
-		if (!vreg)
+		if (!vreg || (skip_phy && msm_pcie_vreg_is_phy(info)))
 			continue;
 
 		PCIE_DBG2(dev, "RC%d Vreg %s is being enabled\n",
@@ -3716,7 +3730,7 @@ static int msm_pcie_vreg_init(struct msm_pcie_dev_t *dev)
 		while (i--) {
 			struct regulator *hdl = dev->vreg[i].hdl;
 
-			if (hdl) {
+			if (hdl && !(skip_phy && msm_pcie_vreg_is_phy(&dev->vreg[i]))) {
 				regulator_disable(hdl);
 				if (!strcmp(dev->vreg[i].name, "vreg-cx") ||
 					!strcmp(dev->vreg[i].name, "vreg-mx")) {
@@ -3789,14 +3803,18 @@ static void msm_pcie_vreg_deinit_analog_rails(struct msm_pcie_dev_t *dev)
 	}
 }
 
-static void msm_pcie_vreg_deinit(struct msm_pcie_dev_t *dev)
+static void msm_pcie_vreg_deinit(struct msm_pcie_dev_t *dev, bool skip_phy)
 {
 	int i, ret;
 
 	PCIE_DBG(dev, "RC%d: entry\n", dev->rc_idx);
 
+	if (!skip_phy)
+		dev->drv_phy_vreg_kept = false;
+
 	for (i = MSM_PCIE_MAX_VREG - 1; i >= 0; i--) {
-		if (dev->vreg[i].hdl) {
+		if (dev->vreg[i].hdl &&
+		    !(skip_phy && msm_pcie_vreg_is_phy(&dev->vreg[i]))) {
 			PCIE_DBG(dev, "Vreg %s is being disabled\n",
 				dev->vreg[i].name);
 			regulator_disable(dev->vreg[i].hdl);
@@ -5548,7 +5566,7 @@ static int msm_pcie_enable(struct msm_pcie_dev_t *dev)
 
 	/* enable power */
 	stage = "regulator_enable";
-	ret = msm_pcie_vreg_init(dev);
+	ret = msm_pcie_vreg_init(dev, false);
 	if (ret)
 		goto out;
 
@@ -5753,7 +5771,7 @@ link_fail:
 	msm_pcie_pipe_clk_deinit(dev);
 	msm_pcie_clk_deinit(dev);
 clk_fail:
-	msm_pcie_vreg_deinit(dev);
+	msm_pcie_vreg_deinit(dev, false);
 out:
 	if (ret)
 		dev_err(&dev->pdev->dev,
@@ -5809,7 +5827,7 @@ static void msm_pcie_disable(struct msm_pcie_dev_t *dev)
 	msm_pcie_write_mask(dev->parf + PCIE20_PARF_CFG_BITS_3, 0, BIT(0));
 
 	msm_pcie_clk_deinit(dev);
-	msm_pcie_vreg_deinit(dev);
+	msm_pcie_vreg_deinit(dev, false);
 	msm_pcie_pipe_clk_deinit(dev);
 
 	if (dev->gpio[MSM_PCIE_GPIO_EP].num)
@@ -8145,7 +8163,7 @@ static int msm_pcie_remove(struct platform_device *pdev)
 				      &msm_pcie_dev[rc_idx].default_state);
 
 	msm_pcie_irq_deinit(&msm_pcie_dev[rc_idx]);
-	msm_pcie_vreg_deinit(&msm_pcie_dev[rc_idx]);
+	msm_pcie_vreg_deinit(&msm_pcie_dev[rc_idx], false);
 	msm_pcie_clk_deinit(&msm_pcie_dev[rc_idx]);
 	msm_pcie_gpio_deinit(&msm_pcie_dev[rc_idx]);
 	msm_pcie_release_resources(&msm_pcie_dev[rc_idx]);
@@ -9853,7 +9871,8 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 		rpmsg_ret = msm_pcie_drv_send_rpmsg(pcie_dev,
 					&drv_info->drv_disable_l1ss_sleep);
 
-	msm_pcie_vreg_init(pcie_dev);
+	msm_pcie_vreg_init(pcie_dev, pcie_dev->drv_phy_vreg_kept);
+	pcie_dev->drv_phy_vreg_kept = false;
 
 	PCIE_DBG(pcie_dev, "PCIe: RC%d:enable gdsc-core\n", pcie_dev->rc_idx);
 
@@ -10060,7 +10079,8 @@ static int msm_pcie_drv_suspend(struct msm_pcie_dev_t *pcie_dev,
 	if (!pcie_dev->gdsc_clk_drv_ss_nonvotable)
 		regulator_disable(pcie_dev->gdsc_core);
 
-	msm_pcie_vreg_deinit(pcie_dev);
+	pcie_dev->drv_phy_vreg_kept = drv_keep_phy_vreg;
+	msm_pcie_vreg_deinit(pcie_dev, pcie_dev->drv_phy_vreg_kept);
 
 	/* enable L1ss sleep if client allows it */
 	if (!drv_info->l1ss_sleep_disable &&
