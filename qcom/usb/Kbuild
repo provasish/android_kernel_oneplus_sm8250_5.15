@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) USB PHY, Redriver & EUD DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
+
+LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
+ccflags-y += -I$(src) \
+	-DCONFIG_NOP_USB_XCEIV_MODULE=1 \
+	-DCONFIG_QCOM_SCM_MODULE=1 \
+	-DCONFIG_USB_REDRIVER_MODULE=1
+
+obj-m += phy-generic.o
+obj-m += phy-msm-snps-hs.o
+obj-m += phy-msm-ssusb-qmp.o
+obj-m += redriver.o
+obj-m += eud.o
