@@ -7,7 +7,7 @@ ARCH ?= arm64
 CROSS_COMPILE ?= aarch64-linux-gnu-
 EXTRA_SYMVERS ?=
 
-DEFAULT_QCOM_SUBDIRS := clk pci
+DEFAULT_QCOM_SUBDIRS := base clk icc spmi pci
 
 ifneq ($(strip $(QCOM_MODULES)),)
 QCOM_SUBDIRS := $(strip $(QCOM_MODULES))
