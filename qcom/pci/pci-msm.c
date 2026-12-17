@@ -7471,12 +7471,32 @@ static int msm_pcie_config_l1_2_threshold(struct pci_dev *pdev, void *dev)
 
 	l1ss_ctl1_offset = l1ss_cap_id_offset + PCI_L1SS_CTL1;
 
-	msm_pcie_config_clear_set_dword(pdev, l1ss_ctl1_offset, 0,
+	/*
+	 * The PCI core has already programmed its own LTR_L1.2_THRESHOLD, so
+	 * clear the whole field instead of OR-ing the DT value on top of it.
+	 * L1.2 must be disabled while the threshold changes (PCIe r5.0 5.5.4);
+	 * downstream functions were disabled first and
+	 * msm_pcie_config_l1ss_enable() re-enables root port then endpoint.
+	 */
+	msm_pcie_config_clear_set_dword(pdev, l1ss_ctl1_offset,
+		PCI_L1SS_CTL1_LTR_L12_TH_SCALE | PCI_L1SS_CTL1_LTR_L12_TH_VALUE |
+		PCI_L1SS_CTL1_L1_2_MASK,
 		(PCI_L1SS_CTL1_LTR_L12_TH_SCALE &
 		(pcie_dev->l1_2_th_scale << l1_2_th_scale_shift)) |
 		(PCI_L1SS_CTL1_LTR_L12_TH_VALUE &
 		(pcie_dev->l1_2_th_value << l1_2_th_value_shift)));
 
+	return 0;
+}
+
+static int msm_pcie_config_l1_2_disable_downstream(struct pci_dev *pdev,
+						   void *dev)
+{
+	u32 l1ss = pci_find_ext_capability(pdev, PCI_EXT_CAP_ID_L1SS);
+
+	if (l1ss && pci_pcie_type(pdev) != PCI_EXP_TYPE_ROOT_PORT)
+		msm_pcie_config_clear_set_dword(pdev, l1ss + PCI_L1SS_CTL1,
+						PCI_L1SS_CTL1_L1_2_MASK, 0);
 	return 0;
 }
 
@@ -7491,6 +7511,9 @@ static int msm_pcie_config_l1ss_enable(struct pci_dev *pdev, void *dev)
 static void msm_pcie_config_l1ss_enable_all(struct msm_pcie_dev_t *dev)
 {
 	if (dev->l1ss_supported) {
+		if (dev->l1_2_th_value)
+			pci_walk_bus(dev->dev->bus,
+				     msm_pcie_config_l1_2_disable_downstream, dev);
 		pci_walk_bus(dev->dev->bus, msm_pcie_config_l1_2_threshold,
 				dev);
 		pci_walk_bus(dev->dev->bus, msm_pcie_config_l1ss_enable, dev);
