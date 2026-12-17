@@ -5415,6 +5415,13 @@ static int cnss_probe(struct platform_device *plat_dev)
 	plat_priv->plat_dev = plat_dev;
 	plat_priv->dev_node = NULL;
 	plat_priv->device_id = device_id->driver_data;
+#ifdef CNSS_QCA6390_RECOVERY_DEFAULT
+	/* Recover WLAN locally on a firmware crash. Leave PCSS and sysfs policy intact. */
+	if (plat_priv->device_id == QCA6390_DEVICE_ID) {
+		plat_priv->recovery_enabled = true;
+		cnss_pr_info("QCA6390 WLAN recovery enabled at probe\n");
+	}
+#endif
 	plat_priv->dt_type = cnss_dt_type(plat_priv);
 	cnss_pr_dbg("Probing platform driver from dt type: %d\n",
 		    plat_priv->dt_type);
