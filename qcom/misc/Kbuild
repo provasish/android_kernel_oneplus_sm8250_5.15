@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) GENI UART, Sensors SSC & Panel Event Notifier DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
+# plus SM8250 BT UART (bringup-20261207/bt/uart), sensors_ssc regulator bring-up,
+# and panel_event_notifier NULL-guard fixes.
+
+LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
+ccflags-y += -I$(src) \
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1
+CFLAGS_msm_geni_serial.o := -D__DISABLE_TRACE_MMIO__
+
+obj-m += msm_geni_serial.o
+obj-m += sensors_ssc.o
+obj-m += panel_event_notifier.o
