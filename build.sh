@@ -32,6 +32,7 @@ Commands:
   modules           Build enabled oplus/ kernel modules against shared KDIR
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
   dt-migrate        Migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
+                    Kebab opt-in: --disable-gpu-coresight --kernel-config PATH
   pack-boot         Pack with a raw kernel Image or a pinned 5.15 donor boot
   help              Show this message
 
@@ -617,9 +618,10 @@ cmd_dt_migrate() {
 	local fdtoverlay="${FDTOVERLAY:-}"
 	local enable_psci_cpuidle=0
 	local cpuidle_apss_param=""
+	local -a gpu_args=()
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--stock-dir|--out-dir|--dtc|--fdtoverlay|--cpuidle-apss-param)
+		--stock-dir|--out-dir|--dtc|--fdtoverlay|--cpuidle-apss-param|--kernel-config)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
@@ -630,10 +632,12 @@ cmd_dt_migrate() {
 			--dtc) dtc="$2" ;;
 			--fdtoverlay) fdtoverlay="$2" ;;
 			--cpuidle-apss-param) cpuidle_apss_param="$2" ;;
+			--kernel-config) gpu_args+=("$1" "$2") ;;
 			esac
 			shift 2
 			;;
 		--enable-psci-cpuidle) enable_psci_cpuidle=1; shift ;;
+		--disable-gpu-coresight) gpu_args+=("$1"); shift ;;
 		*) echo "error: unknown dt-migrate argument: $1" >&2; return 2 ;;
 		esac
 	done
@@ -652,7 +656,7 @@ cmd_dt_migrate() {
 	if [[ -n "$fdtoverlay" ]]; then migrate_args+=(--fdtoverlay "$fdtoverlay"); fi
 	if [[ "$enable_psci_cpuidle" -eq 1 ]]; then migrate_args+=(--enable-psci-cpuidle); fi
 	if [[ -n "$cpuidle_apss_param" ]]; then migrate_args+=(--cpuidle-apss-param "$cpuidle_apss_param"); fi
-	python3 -B "${migrate_args[@]}"
+	python3 -B "${migrate_args[@]}" "${gpu_args[@]}"
 }
 
 cmd_pack_boot() {
