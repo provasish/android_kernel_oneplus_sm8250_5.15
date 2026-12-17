@@ -170,6 +170,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         "glink_injected": [],
         "pcie_fixed": [],
         "pcie_bw_scale_migrated": [],
+        "cnss_icc_migrated": [],
         "allocated_phandles": {},
     }
 
@@ -541,6 +542,9 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     noc_specs = [
         ("interconnect@1500000", "config_noc", '"qcom,kona-config_noc"', "<0x1500000 0x28000>", False, None),
         ("interconnect@16e0000", "aggre1_noc", '"qcom,kona-aggre1_noc"', "<0x16e0000 0x1f180>", False, [gcc_phandle, 6, gcc_phandle, 7, gcc_phandle, 8]),
+        # Hosts xm_pcie3_0 (MASTER_PCIE_0), the only start node of the
+        # QCA6390 PCIe0 -> DDR path in qnoc-kona.
+        ("interconnect@1700000", "aggre2_noc", '"qcom,kona-aggre2_noc"', "<0x1700000 0x3d180>", False, None),
         ("interconnect@1620000", "system_noc", '"qcom,kona-system_noc"', "<0x1620000 0x1c200>", False, None),
         ("interconnect@9100000", "gem_noc", '"qcom,kona-gem_noc"', "<0x9100000 0xae200>", True, None),
         ("interconnect@2", "mc_virt", '"qcom,kona-mc_virt"', None, True, None),
@@ -571,6 +575,33 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             ph = alloc.alloc(key)
             n.props["phandle"] = f"<0x{ph:x}>"
         noc_ph[key] = ph
+
+    # 4.19 cnss2 votes PCIe0 (45) -> EBI (512) through a non-active-only
+    # msm-bus client, so the vote stays in the RPMh sleep set while APSS is
+    # suspended and the QCA6390 can DMA under ADSP DRV. 5.15 cnss2 only reads
+    # interconnects; carry the same table over with the default ALWAYS tag.
+    cnss_path = "/soc/qcom,cnss-qca6390@b0000000"
+    cnss = root.get(cnss_path)
+    if cnss and "qcom,msm-bus,vectors-KBps" in cnss.props and "interconnects" not in cnss.props:
+        vec = parse_u32_cells(cnss.props["qcom,msm-bus,vectors-KBps"] or "")
+        cases = (parse_u32_cells(cnss.props.get("qcom,msm-bus,num-cases") or "") or [0])[0]
+        paths = (parse_u32_cells(cnss.props.get("qcom,msm-bus,num-paths") or "") or [0])[0]
+        if (vec is None or paths != 1 or not cases or len(vec) != cases * 4 or
+                any(vec[i * 4:i * 4 + 2] != [45, 512] for i in range(cases))):
+            raise SystemExit(
+                f"{cnss_path}: unsupported msm-bus vector table "
+                f"(paths={paths} cases={cases} cells={None if vec is None else len(vec)})"
+            )
+        cnss.props["interconnects"] = fmt_u32_cells([
+            noc_ph["aggre2_noc"], 0x26, noc_ph["mc_virt"], 0x200,
+        ])
+        cnss.props["interconnect-names"] = '"pcie_to_ddr"'
+        cnss.props["qcom,icc-path-count"] = "<0x01>"
+        cnss.props["qcom,bus-bw-cfg-count"] = f"<0x{cases:02x}>"
+        cnss.props["qcom,bus-bw-cfg"] = fmt_u32_cells(
+            [c for i in range(cases) for c in vec[i * 4 + 2:i * 4 + 4]]
+        )
+        report["cnss_icc_migrated"].append(cnss_path)
 
     ufs = root.get("/soc/ufshc@1d84000")
     if ufs:
@@ -1692,6 +1723,22 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
                     f"GATE FAIL: {pcie_path} clock-suppressible must match SM8250 4.19 "
                     f"{expected_sup}, got {pcie_gate.props.get('clock-suppressible')!r}"
                 )
+
+    cnss_gate = root.get("/soc/qcom,cnss-qca6390@b0000000")
+    if cnss_gate is not None and "qcom,msm-bus,vectors-KBps" in cnss_gate.props:
+        a2 = root.get("/soc/interconnect@1700000")
+        icc = parse_u32_cells(cnss_gate.props.get("interconnects") or "")
+        cfg = parse_u32_cells(cnss_gate.props.get("qcom,bus-bw-cfg") or "")
+        cnt = parse_u32_cells(cnss_gate.props.get("qcom,bus-bw-cfg-count") or "")
+        if (a2 is None or a2.props.get("compatible") != '"qcom,kona-aggre2_noc"' or
+                not icc or len(icc) != 4 or icc[1] != 0x26 or icc[3] != 0x200 or
+                icc[0] != (parse_u32_cells(a2.props.get("phandle") or "") or [None])[0] or
+                cnss_gate.props.get("qcom,icc-path-count") != "<0x01>" or
+                not cnt or not cfg or len(cfg) != cnt[0] * 2):
+            raise SystemExit(
+                "GATE FAIL: QCA6390 cnss must vote aggre2_noc MASTER_PCIE_0 -> mc_virt "
+                "SLAVE_EBI1 with a 1-path qcom,bus-bw-cfg table"
+            )
 
     if expect_psci_cpuidle:
         idle = root.get("/idle-states")

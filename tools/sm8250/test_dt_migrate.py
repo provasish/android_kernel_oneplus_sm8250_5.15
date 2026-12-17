@@ -368,5 +368,69 @@ class PcieBwScaleMigrationTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             dt_migrate.gate_migrated_dt(root)
 
+
+class CnssInterconnectMigrationTests(unittest.TestCase):
+    VECTORS = (
+        "<0x2d 0x200 0x00 0x00 0x2d 0x200 0x8ca 0x186a00 0x2d 0x200 0x1d4c 0x186a00 "
+        "0x2d 0x200 0x7530 0x1b8a00 0x2d 0x200 0x186a0 0x1b8a00 0x2d 0x200 0x2ab98 0x5eec00 "
+        "0x2d 0x200 0x1d4c 0x216600>"
+    )
+
+    def _migrate(self, vectors: str):
+        dts = (
+            '/dts-v1/;\n/ {\n'
+            '\treserved-memory {\n\t\tlinux,cma {\n\t\t\tphandle = <0x05>;\n\t\t};\n\t};\n'
+            '\tsoc {\n'
+            '\t\trsc@18200000 {\n\t\t};\n'
+            '\t\tqcom,gcc@100000 {\n\t\t\tphandle = <0x16>;\n\t\t};\n'
+            '\t\tdma_dev {\n\t\t\tcompatible = "qcom,iommu-dma";\n\t\t\tmemory-region = <0x05>;\n\t\t};\n'
+            '\t\tqcom,cnss-qca6390@b0000000 {\n'
+            '\t\t\tqcom,msm-bus,name = "msm-cnss";\n'
+            '\t\t\tqcom,msm-bus,num-cases = <0x07>;\n'
+            '\t\t\tqcom,msm-bus,num-paths = <0x01>;\n'
+            f'\t\t\tqcom,msm-bus,vectors-KBps = {vectors};\n'
+            '\t\t};\n'
+            '\t};\n'
+            '};\n'
+        )
+        root = dt_migrate.parse_dts(dts)
+        alloc = dt_migrate.PhandleAllocator(dt_migrate.collect_phandles(root))
+        return root, alloc, dt_migrate.migrate_tree(root, alloc, {})
+
+    def test_converts_msm_bus_table_to_aggre2_icc_and_enforces_gate(self) -> None:
+        root, alloc, report = self._migrate(self.VECTORS)
+        cnss_path = "/soc/qcom,cnss-qca6390@b0000000"
+        self.assertEqual(report["cnss_icc_migrated"], [cnss_path])
+        a2 = root.get("/soc/interconnect@1700000")
+        self.assertEqual(a2.props["compatible"], '"qcom,kona-aggre2_noc"')
+        self.assertEqual(a2.props["reg"], "<0x1700000 0x3d180>")
+        a2_ph = dt_migrate.parse_u32_cells(a2.props["phandle"])[0]
+        mc_ph = dt_migrate.parse_u32_cells(root.get("/soc/interconnect@2").props["phandle"])[0]
+        cnss = root.get(cnss_path)
+        self.assertEqual(
+            dt_migrate.parse_u32_cells(cnss.props["interconnects"]), [a2_ph, 0x26, mc_ph, 0x200]
+        )
+        self.assertEqual(cnss.props["interconnect-names"], '"pcie_to_ddr"')
+        self.assertEqual(cnss.props["qcom,icc-path-count"], "<0x01>")
+        self.assertEqual(cnss.props["qcom,bus-bw-cfg-count"], "<0x07>")
+        self.assertEqual(
+            dt_migrate.parse_u32_cells(cnss.props["qcom,bus-bw-cfg"]),
+            [0, 0, 2250, 1600000, 7500, 1600000, 30000, 1804800,
+             100000, 1804800, 175000, 6220800, 7500, 2188800],
+        )
+        dt_migrate.gate_migrated_dt(root)
+        # Idempotent
+        report2 = dt_migrate.migrate_tree(root, alloc, {})
+        self.assertEqual(report2["cnss_icc_migrated"], [])
+        dt_migrate.gate_migrated_dt(root)
+        # Gate rejects a missing cnss interconnect vote
+        cnss.props.pop("interconnects")
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(root)
+
+    def test_rejects_unexpected_msm_bus_path(self) -> None:
+        with self.assertRaises(SystemExit):
+            self._migrate(self.VECTORS.replace("0x2d 0x200 0x1d4c 0x216600", "0x2e 0x200 0x1d4c 0x216600"))
+
 if __name__ == "__main__":
     unittest.main()
