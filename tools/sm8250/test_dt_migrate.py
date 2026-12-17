@@ -556,5 +556,38 @@ class UnboundSyncStateTests(unittest.TestCase):
             )
 
 
+    def test_dispcc_and_videocc_inherit_mmcx_supply_from_vdd_mm(self):
+        root = dt_migrate.parse_dts(
+            """
+            /dts-v1/;
+            / {
+                soc {
+                    qcom,gcc@100000 {
+                        compatible = "qcom,gcc-kona";
+                        phandle = <0x16>;
+                    };
+                    qcom,rpmhcc@18200000 {
+                        compatible = "qcom,rpmhcc-kona";
+                        phandle = <0x15>;
+                    };
+                    qcom,dispcc@af00000 {
+                        compatible = "qcom,dispcc-kona";
+                        vdd_mm-supply = <0x68>;
+                    };
+                    qcom,videocc@abf0000 {
+                        compatible = "qcom,videocc-kona-v2";
+                        vdd_mm-supply = <0x68>;
+                    };
+                };
+            };
+            """
+        )
+        dt_migrate.migrate_tree(root, dt_migrate.PhandleAllocator(set()), {})
+        dispcc = root.get("/soc/qcom,dispcc@af00000")
+        videocc = root.get("/soc/qcom,videocc@abf0000")
+        self.assertEqual(dispcc.props.get("mmcx-supply"), "<0x68>")
+        self.assertEqual(videocc.props.get("mmcx-supply"), "<0x68>")
+
+
 if __name__ == "__main__":
     unittest.main()
