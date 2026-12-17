@@ -852,8 +852,159 @@ static void cnss_mhi_debug_reg_dump(struct cnss_pci_data *pci_priv)
 {
 }
 
+#define CNSS_MAX_RDDM_TABLE_SIZE	6
+#define CNSS_MAX_SFR_LEN		2048
+
+struct cnss_rddm_table_info {
+	u64 base_address;
+	u64 actual_phys_address;
+	u64 size;
+	char description[20];
+	char file_name[20];
+};
+
+struct cnss_rddm_header {
+	u32 version;
+	u32 header_size;
+	struct cnss_rddm_table_info table_info[CNSS_MAX_RDDM_TABLE_SIZE];
+};
+
 static void cnss_mhi_dump_sfr(struct cnss_pci_data *pci_priv)
 {
+	struct mhi_controller *mhi_ctrl = pci_priv ? pci_priv->mhi_ctrl : NULL;
+	struct image_info *rddm_image = mhi_ctrl ? mhi_ctrl->rddm_image : NULL;
+	struct mhi_buf *mhi_buf;
+	struct cnss_rddm_header *hdr;
+	u32 data_entries, table_size, n, seg_idx = 0;
+	u64 seg_off, rem_seg_len, skip_len, copy_len, copied = 0;
+	bool found = false;
+
+	if (!rddm_image || !rddm_image->mhi_buf || rddm_image->entries < 2) {
+		cnss_pr_err("diag: Q6-SFR skip: invalid rddm_image entries=%d\n",
+			    rddm_image ? rddm_image->entries : -1);
+		return;
+	}
+
+	/* Last entry in rddm_image is the BHIe vector table; data is 0..entries-2 */
+	data_entries = (u32)(rddm_image->entries - 1);
+	mhi_buf = rddm_image->mhi_buf;
+	if (!mhi_buf[0].buf || mhi_buf[0].len < 8) {
+		cnss_pr_err("diag: Q6-SFR skip: seg0 invalid len=%zu\n",
+			    mhi_buf[0].len);
+		return;
+	}
+
+	hdr = (struct cnss_rddm_header *)mhi_buf[0].buf;
+	if (hdr->header_size < 8 ||
+	    hdr->header_size > sizeof(*hdr) ||
+	    hdr->header_size > mhi_buf[0].len) {
+		cnss_pr_err("diag: Q6-SFR invalid rddm_header: ver=0x%x hdr_sz=%u seg0_len=%zu data_entries=%u\n",
+			    hdr->version, hdr->header_size,
+			    mhi_buf[0].len, data_entries);
+		return;
+	}
+
+	table_size = (hdr->header_size - 8) / sizeof(struct cnss_rddm_table_info);
+	if (!table_size || table_size > CNSS_MAX_RDDM_TABLE_SIZE) {
+		cnss_pr_err("diag: Q6-SFR invalid table_size=%u hdr_sz=%u\n",
+			    table_size, hdr->header_size);
+		return;
+	}
+
+	seg_off = hdr->header_size;
+	rem_seg_len = mhi_buf[0].len - hdr->header_size;
+
+	for (n = 0; n < table_size; n++) {
+		struct cnss_rddm_table_info *ti = &hdr->table_info[n];
+		size_t fn_len = strnlen(ti->file_name, sizeof(ti->file_name));
+
+		cnss_pr_info("diag: RDDM[%u] file='%.*s' size=%llu base=0x%llx\n",
+			     n, (int)fn_len, ti->file_name, ti->size,
+			     ti->base_address);
+
+		if (fn_len == strlen("Q6-SFR.bin") &&
+		    !strncmp(ti->file_name, "Q6-SFR.bin", fn_len)) {
+			u8 *sfr_buf;
+			u32 out_len;
+
+			found = true;
+			if (!ti->size) {
+				cnss_pr_err("diag: Q6-SFR.bin is empty\n");
+				return;
+			}
+			copy_len = min_t(u64, ti->size, CNSS_MAX_SFR_LEN);
+			sfr_buf = kzalloc(copy_len + 1, GFP_KERNEL);
+			if (!sfr_buf) {
+				cnss_pr_err("diag: Q6-SFR alloc failed len=%llu\n",
+					    copy_len);
+				return;
+			}
+
+			while (copied < copy_len) {
+				u64 chunk;
+
+				while (!rem_seg_len) {
+					seg_idx++;
+					if (seg_idx >= data_entries ||
+					    !mhi_buf[seg_idx].buf) {
+						cnss_pr_err("diag: Q6-SFR truncated at seg=%u/%u copied=%llu/%llu\n",
+							    seg_idx,
+							    data_entries,
+							    copied, copy_len);
+						goto emit_sfr;
+					}
+					seg_off = 0;
+					rem_seg_len = mhi_buf[seg_idx].len;
+				}
+				chunk = min_t(u64, copy_len - copied, rem_seg_len);
+				memcpy(sfr_buf + copied,
+				       (u8 *)mhi_buf[seg_idx].buf + seg_off,
+				       chunk);
+				copied += chunk;
+				seg_off += chunk;
+				rem_seg_len -= chunk;
+			}
+emit_sfr:
+			for (out_len = 0; out_len < copied; out_len++) {
+				u8 c = sfr_buf[out_len];
+
+				if (c == '\0')
+					break;
+				if (c < 0x20 || c > 0x7e)
+					sfr_buf[out_len] = ' ';
+			}
+			sfr_buf[out_len] = '\0';
+			cnss_pr_err("diag: Q6-SFR (file_sz=%llu copied=%llu printable=%u): %s\n",
+				    ti->size, copied, out_len, sfr_buf);
+			kfree(sfr_buf);
+			return;
+		}
+
+		skip_len = ti->size;
+		while (skip_len) {
+			u64 step;
+
+			while (!rem_seg_len) {
+				seg_idx++;
+				if (seg_idx >= data_entries ||
+				    !mhi_buf[seg_idx].buf) {
+					cnss_pr_err("diag: Q6-SFR skip overflow at entry=%u seg=%u/%u\n",
+						    n, seg_idx, data_entries);
+					return;
+				}
+				seg_off = 0;
+				rem_seg_len = mhi_buf[seg_idx].len;
+			}
+			step = min_t(u64, skip_len, rem_seg_len);
+			skip_len -= step;
+			seg_off += step;
+			rem_seg_len -= step;
+		}
+	}
+
+	if (!found)
+		cnss_pr_err("diag: Q6-SFR.bin not found in %u RDDM table entries\n",
+			    table_size);
 }
 
 static bool cnss_mhi_scan_rddm_cookie(struct cnss_pci_data *pci_priv,
@@ -3260,9 +3411,14 @@ static int cnss_qca6290_shutdown(struct cnss_pci_data *pci_priv)
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 	int do_force_wake = true;
 
+	cnss_pr_info("diag: qca6290_shutdown enter: driver_state=0x%lx mhi_state=0x%lx dump_valid=%u\n",
+		     plat_priv->driver_state, pci_priv->mhi_state,
+		     plat_priv->ramdump_info_v2.dump_data_valid);
+
 	cnss_pci_pm_runtime_resume(pci_priv);
 
 	ret = cnss_pci_call_driver_remove(pci_priv);
+	cnss_pr_info("diag: qca6290_shutdown after driver_remove ret=%d\n", ret);
 	if (ret == -EAGAIN)
 		goto out;
 
@@ -3299,12 +3455,17 @@ static int cnss_qca6290_shutdown(struct cnss_pci_data *pci_priv)
 	if (plat_priv->ramdump_info_v2.dump_data_valid)
 		goto skip_power_off;
 
+	cnss_pr_info("diag: qca6290_shutdown power_off_mhi start\n");
 	cnss_pci_power_off_mhi(pci_priv);
+	cnss_pr_info("diag: qca6290_shutdown suspend_pci_link start\n");
 	ret = cnss_suspend_pci_link(pci_priv);
 	if (ret)
 		cnss_pr_err("Failed to suspend PCI link, err = %d\n", ret);
+	cnss_pr_info("diag: qca6290_shutdown deinit_mhi+power_off_device start (link_ret=%d)\n",
+		     ret);
 	cnss_pci_deinit_mhi(pci_priv);
 	cnss_power_off_device(plat_priv);
+	cnss_pr_info("diag: qca6290_shutdown power_off_device done\n");
 
 skip_power_off:
 	pci_priv->remap_window = 0;
@@ -6067,6 +6228,29 @@ static void cnss_pci_send_hang_event(struct cnss_pci_data *pci_priv)
 		}
 	}
 
+	if (hang_event.hang_event_data && hang_event.hang_event_data_len) {
+		const u8 *hd = hang_event.hang_event_data;
+		u32 nz = 0, idx, dump_len;
+		char ascii[65];
+
+		for (idx = 0; idx < hang_event.hang_event_data_len; idx++) {
+			if (hd[idx])
+				nz++;
+		}
+		dump_len = min_t(u32, hang_event.hang_event_data_len, 64);
+		for (idx = 0; idx < dump_len; idx++)
+			ascii[idx] = (hd[idx] >= 0x20 && hd[idx] <= 0x7e) ?
+				     hd[idx] : '.';
+		ascii[dump_len] = '\0';
+		cnss_pr_info("diag: hang_event off=0x%llx len=%u nonzero=%u head32=%*ph ascii64='%s'\n",
+			     offset, hang_event.hang_event_data_len, nz,
+			     min_t(u32, hang_event.hang_event_data_len, 32),
+			     hd, ascii);
+	} else {
+		cnss_pr_info("diag: hang_event empty (off=0x%llx len=%u)\n",
+			     offset, length);
+	}
+
 	cnss_pci_call_driver_uevent(pci_priv, CNSS_HANG_EVENT, &hang_event);
 
 	kfree(hang_event.hang_event_data);
@@ -6126,7 +6310,18 @@ void cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 		plat_priv->ramdump_info_v2.dump_data_vaddr;
 	struct image_info *fw_image, *rddm_image;
 	struct cnss_fw_mem *fw_mem = plat_priv->fw_mem;
+	struct mhi_controller *mhi_ctrl = pci_priv->mhi_ctrl;
+	ktime_t t0;
 	int ret, i, j;
+
+	cnss_pr_err("diag: collect_dump_info enter: in_panic=%d link=%u mhi_state=0x%lx mhi(dev=%d pm=0x%x ee=%d tmo=%u) rddm_entries=%d\n",
+		    in_panic, pci_priv->pci_link_state, pci_priv->mhi_state,
+		    mhi_ctrl ? (int)mhi_ctrl->dev_state : -1,
+		    mhi_ctrl ? mhi_ctrl->pm_state : 0,
+		    mhi_ctrl ? (int)mhi_ctrl->ee : -1,
+		    mhi_ctrl ? mhi_ctrl->timeout_ms : 0,
+		    (mhi_ctrl && mhi_ctrl->rddm_image) ?
+		    mhi_ctrl->rddm_image->entries : -1);
 
 	if (test_bit(CNSS_DEV_ERR_NOTIFY, &plat_priv->driver_state) &&
 	    !test_bit(CNSS_IN_PANIC, &plat_priv->driver_state))
@@ -6165,19 +6360,43 @@ void cnss_pci_collect_dump_info(struct cnss_pci_data *pci_priv, bool in_panic)
 		pci_priv->mhi_ctrl->timeout_ms /= 2;
 	}
 
+	t0 = ktime_get();
+	cnss_pr_info("diag: collect_dump stage1 soc_scratch start\n");
 	cnss_mhi_debug_reg_dump(pci_priv);
 	cnss_pci_soc_scratch_reg_dump(pci_priv);
+	cnss_pr_info("diag: collect_dump stage1 soc_scratch done (%lld ms)\n",
+		     ktime_ms_delta(ktime_get(), t0));
+
+	t0 = ktime_get();
+	cnss_pr_info("diag: collect_dump stage2 misc_reg start\n");
 	cnss_pci_dump_misc_reg(pci_priv);
+	cnss_pr_info("diag: collect_dump stage2 misc_reg done (%lld ms)\n",
+		     ktime_ms_delta(ktime_get(), t0));
 
 	cnss_rddm_trigger_debug(pci_priv);
+	t0 = ktime_get();
+	cnss_pr_info("diag: collect_dump stage3 mhi_download_rddm_image start\n");
 	ret = mhi_download_rddm_image(pci_priv->mhi_ctrl, in_panic);
+	cnss_pr_err("diag: collect_dump stage3 mhi_download_rddm_image ret=%d (%lld ms)\n",
+		    ret, ktime_ms_delta(ktime_get(), t0));
 	if (ret) {
 		cnss_fatal_err("Failed to download RDDM image, err = %d\n",
 			       ret);
+		if (mhi_ctrl && mhi_ctrl->rddm_image &&
+		    mhi_ctrl->rddm_image->entries >= 2 &&
+		    mhi_ctrl->rddm_image->mhi_buf[0].buf &&
+		    mhi_ctrl->rddm_image->mhi_buf[0].len >= 16) {
+			cnss_pr_err("diag: rddm seg0 head16=%16ph\n",
+				    mhi_ctrl->rddm_image->mhi_buf[0].buf);
+		}
 		if (!cnss_pci_assert_host_sol(pci_priv))
 			return;
 		cnss_rddm_trigger_check(pci_priv);
+		t0 = ktime_get();
+		cnss_pr_info("diag: collect_dump stage4 dump_debug_reg start\n");
 		cnss_pci_dump_debug_reg(pci_priv);
+		cnss_pr_info("diag: collect_dump stage4 dump_debug_reg done (%lld ms)\n",
+			     ktime_ms_delta(ktime_get(), t0));
 		return;
 	}
 	cnss_rddm_trigger_check(pci_priv);
