@@ -1,5 +1,0 @@
-0x0574ad34	gdsc_debug_print_regs	gdsc-regulator	EXPORT_SYMBOL_GPL	
-0x08e39398	cmd_db_read_addr	cmd-db	EXPORT_SYMBOL_GPL	
-0xf0b2419f	cmd_db_read_aux_data	cmd-db	EXPORT_SYMBOL_GPL	
-0x9b41f727	rpmh_write	qcom_rpmh	EXPORT_SYMBOL_GPL	
-0x2e4916d7	rpmh_write_async	qcom_rpmh	EXPORT_SYMBOL_GPL	

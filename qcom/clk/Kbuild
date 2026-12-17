@@ -8,6 +8,9 @@ ccflags-y += -I$(src) -I$(srctree)/drivers/clk \
 	-DCONFIG_QCOM_GDSC_REGULATOR_MODULE=1 \
 	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
 	-DCONFIG_QCOM_RPMH_MODULE=1
+CFLAGS_gdsc-regulator.o := -I$(srctree)/drivers/regulator
+
+obj-m += gdsc-regulator.o
 
 obj-m += clk-qcom.o
 clk-qcom-y := \
