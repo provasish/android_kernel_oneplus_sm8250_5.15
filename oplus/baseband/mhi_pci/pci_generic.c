@@ -2062,7 +2062,8 @@ static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
 		mhi_unprepare_after_power_down(mhi_cntrl);
 
 	if (!test_and_set_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status)) {
-		bool link_down = crashed ||
+		bool mdm_down = !!(flags & ESOC_HOOK_MDM_DOWN);
+		bool link_down = crashed || mdm_down ||
 				 atomic_read(&esoc_mdm_crashed) ||
 				 !pci_device_is_present(pdev);
 
