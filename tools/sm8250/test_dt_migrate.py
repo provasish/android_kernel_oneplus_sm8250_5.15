@@ -432,5 +432,129 @@ class CnssInterconnectMigrationTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self._migrate(self.VECTORS.replace("0x2d 0x200 0x1d4c 0x216600", "0x2e 0x200 0x1d4c 0x216600"))
 
+class UnboundSyncStateTests(unittest.TestCase):
+    def test_disables_base_strips_dtbo_reenabled_and_stubs_dtbo_only_nodes(self):
+        base = dt_migrate.parse_dts(
+            """
+            /dts-v1/;
+            / {
+                soc {
+                    qcom,venus@aab0000 {
+                        compatible = "qcom,pil-tz-generic";
+                        clocks = <0x1 0x2>;
+                    };
+                    qcom,qup_uart@a90000 {
+                        compatible = "qcom,msm-geni-console";
+                        clocks = <0x1 0x3>;
+                        clock-names = "se-clk";
+                        pinctrl-0 = <0x9>;
+                        vdd-supply = <0xa>;
+                        phandle = <0x100>;
+                        status = "disabled";
+                    };
+                    i2c@984000 {
+                        phandle = <0x200>;
+                    };
+                    phandle = <0x300>;
+                };
+                __symbols__ {
+                    qupv3_se12_2uart = "/soc/qcom,qup_uart@a90000";
+                    qupv3_se1_i2c = "/soc/i2c@984000";
+                    soc = "/soc";
+                };
+            };
+            """
+        )
+        dtbo = dt_migrate.parse_dts(
+            """
+            /dts-v1/;
+            / {
+                fragment@1 {
+                    target = <0x100>;
+                    __overlay__ {
+                        status = "ok";
+                    };
+                };
+                fragment@2 {
+                    target = <0x300>;
+                    __overlay__ {
+                        qcom,dsi-display-secondary {
+                            compatible = "qcom,dsi-display";
+                            vdda-supply = <0xb>;
+                        };
+                    };
+                };
+                fragment@3 {
+                    target = <0x200>;
+                    __overlay__ {
+                        magnachip@0C {
+                            compatible = "oplus,hall-mxm1120,down";
+                            vdd-supply = <0xc>;
+                        };
+                    };
+                };
+                __fixups__ {
+                    qupv3_se12_2uart = "/fragment@1:target:0";
+                    soc = "/fragment@2:target:0";
+                    qupv3_se1_i2c = "/fragment@3:target:0";
+                };
+            };
+            """
+        )
+        rep = dt_migrate.disable_unbound_sync_state_nodes(base, dtbo)
+        self.assertEqual(rep["base_disabled"], ["/soc/qcom,venus@aab0000"])
+        self.assertEqual(rep["dtbo_re_enabled_stripped"], ["/soc/qcom,qup_uart@a90000"])
+        self.assertEqual(
+            sorted(rep["dtbo_stubs_disabled"]),
+            ["/soc/i2c@984000/magnachip@0C", "/soc/qcom,dsi-display-secondary"],
+        )
+
+        # Base-only node keeps compatible, gets status="disabled"
+        venus = base.get("/soc/qcom,venus@aab0000")
+        self.assertEqual(venus.props["status"], '"disabled"')
+        self.assertEqual(venus.props["compatible"], '"qcom,pil-tz-generic"')
+
+        # DTBO-re-enabled node keeps phandle, strips compatible and supplier refs
+        uart = base.get("/soc/qcom,qup_uart@a90000")
+        self.assertEqual(uart.props["phandle"], "<0x100>")
+        self.assertNotIn("compatible", uart.props)
+        self.assertNotIn("clocks", uart.props)
+        self.assertNotIn("vdd-supply", uart.props)
+        self.assertNotIn("pinctrl-0", uart.props)
+
+        # Absent DTBO node (magnachip@0D) is not stubbed (important for Find X3)
+        self.assertIsNone(base.get("/soc/i2c@984000/magnachip@0D"))
+
+        # Merged-DT gate passes after simulating DTBO re-enabling qup_uart
+        uart.props["status"] = '"ok"'
+        dt_migrate.check_unbound_sync_state_merged(base, rep)
+
+    def test_merged_gate_rejects_reenabled_or_unstripped_nodes(self):
+        merged = dt_migrate.parse_dts(
+            """
+            /dts-v1/;
+            / {
+                soc {
+                    qcom,venus@aab0000 {
+                        status = "ok";
+                    };
+                    qcom,qup_uart@a90000 {
+                        compatible = "qcom,msm-geni-console";
+                        status = "ok";
+                    };
+                };
+            };
+            """
+        )
+        with self.assertRaises(SystemExit):
+            dt_migrate.check_unbound_sync_state_merged(
+                merged, {"base_disabled": ["/soc/qcom,venus@aab0000"]}
+            )
+        with self.assertRaises(SystemExit):
+            dt_migrate.check_unbound_sync_state_merged(
+                merged, {"dtbo_re_enabled_stripped": ["/soc/qcom,qup_uart@a90000"]}
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

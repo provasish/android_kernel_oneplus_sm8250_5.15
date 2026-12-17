@@ -1318,6 +1318,164 @@ def disable_gpu_coresight(root: DTNode) -> list[str]:
     return list(GPU_CORESIGHT_NODES)
 
 
+UNBOUND_SYNC_STATE_BASE_NODES = (
+    # Legacy 4.19 PIL TZ loader nodes (5.15 has no qcom,pil-tz-generic;
+    # video uses /soc/qcom,vidc@aa00000 and SPSS uses qcom_glink_spss).
+    "/soc/qcom,venus@aab0000",
+    "/soc/qcom,spss@1880000",
+    # CoreSight AMBA trace nodes (CONFIG_CORESIGHT is unset in 5.15).
+    "/soc/tpdm@6900000",
+    "/soc/funnel@6902000",
+    "/soc/tpdm@6c40000",
+    "/soc/tpdm@6c41000",
+    "/soc/tpdm@6c47000",
+    "/soc/funnel@6c44000",
+    # Legacy 4.19 msm-bus device (replaced by 5.15 qnoc-kona ICC).
+    "/soc/ad-hoc-bus",
+    # NPU subsystem (no 5.15 NPU driver stack).
+    "/soc/qcom,msm_npu@9800000",
+    "/soc/qcom,npucc@9980000",
+    "/soc/qcom,npu-npu-llcc-bwmon@60300",
+    "/soc/qcom,npudsp-npu-ddr-bwmon@70200",
+    # DisplayPort (no DP driver bound on SM8250 5.15).
+    "/soc/qcom,dp_display@ae90000",
+    "/soc/qcom,mdss_dp_pll@c011000",
+    # Unused / legacy peripherals with no 5.15 driver.
+    "/soc/qcom,wil6210",
+    "/soc/msm_tspp@8880000",
+    "/soc/qrng@793000",
+    "/soc/qcom,qup_uart@a90000",
+)
+
+# DTBO-introduced child nodes that have no 5.15 driver on SM8250 boards
+# (single-panel phones have no secondary DSI display or slider Hall sensors).
+UNBOUND_SYNC_STATE_DTBO_STUBS = {
+    "qcom,dsi-display-secondary": ("qcom,dsi-display",),
+    "magnachip@0C": ("oplus,hall-mxm1120",),
+    "magnachip@0D": ("oplus,hall-mxm1120",),
+}
+
+_FW_DEVLINK_EXACT_PROPS = frozenset({
+    "compatible",
+    "clocks",
+    "clock-names",
+    "power-domains",
+    "power-domain-names",
+    "interconnects",
+    "interconnect-names",
+    "pinctrl-names",
+})
+
+
+def _is_fw_devlink_prop(prop_name: str) -> bool:
+    return (
+        prop_name in _FW_DEVLINK_EXACT_PROPS
+        or prop_name.endswith("-supply")
+        or prop_name.startswith("pinctrl-")
+    )
+
+
+def _status_is_enabled(val: str | None) -> bool:
+    if not val:
+        return False
+    return val.strip().strip('"') in ("ok", "okay")
+
+
+def disable_unbound_sync_state_nodes(
+    root: DTNode, dtbo_root: DTNode | None
+) -> dict[str, list[str]]:
+    """Disable unbound 4.19 DT nodes so 5.15 fw_devlink sync_state can fire.
+
+    Works across SM8250 boards (kebab, fx3):
+    - Sets status="disabled" on known unbound base-DTB nodes.
+    - If a stock DTBO fragment explicitly re-enables one of those nodes with
+      status="ok"/"okay", strips its compatible and fw_devlink supplier
+      references while preserving its phandle so fdtoverlay merges cleanly.
+    - Pre-creates status="disabled" stubs for known unbound DTBO-only nodes
+      (e.g. secondary DSI display, slider Hall sensors) when present in DTBO.
+    """
+    frag_targets: dict[str, str] = {}
+    dtbo_reenabled: set[str] = set()
+    if dtbo_root is not None:
+        frag_targets = resolve_dtbo_fragment_targets(root, dtbo_root)
+        for frag_name, tpath in frag_targets.items():
+            frag = dtbo_root.children.get(frag_name)
+            ov = frag.children.get("__overlay__") if frag else None
+            if ov is not None and _status_is_enabled(ov.props.get("status")):
+                dtbo_reenabled.add(tpath)
+
+    base_disabled: list[str] = []
+    dtbo_re_enabled_stripped: list[str] = []
+    for path in UNBOUND_SYNC_STATE_BASE_NODES:
+        node = root.get(path)
+        if node is None:
+            continue
+        node.props["status"] = '"disabled"'
+        if path in dtbo_reenabled:
+            for k in list(node.props):
+                if _is_fw_devlink_prop(k):
+                    del node.props[k]
+            dtbo_re_enabled_stripped.append(path)
+        else:
+            base_disabled.append(path)
+
+    dtbo_stubs_disabled: list[str] = []
+    if dtbo_root is not None:
+        for frag_name, tpath in sorted(frag_targets.items()):
+            frag = dtbo_root.children.get(frag_name)
+            ov = frag.children.get("__overlay__") if frag else None
+            if ov is None:
+                continue
+            for child_name, child in ov.children.items():
+                expected_compats = UNBOUND_SYNC_STATE_DTBO_STUBS.get(child_name)
+                if not expected_compats:
+                    continue
+                if child.props.get("status") == '"disabled"':
+                    continue
+                compat_val = child.props.get("compatible", "")
+                if not any(c in compat_val for c in expected_compats):
+                    continue
+                stub_path = f"{tpath.rstrip('/')}/{child_name}"
+                stub = root.ensure(stub_path)
+                stub.props["status"] = '"disabled"'
+                if stub_path not in dtbo_stubs_disabled:
+                    dtbo_stubs_disabled.append(stub_path)
+
+    return {
+        "base_disabled": base_disabled,
+        "dtbo_re_enabled_stripped": dtbo_re_enabled_stripped,
+        "dtbo_stubs_disabled": dtbo_stubs_disabled,
+    }
+
+
+def check_unbound_sync_state_merged(
+    merged_root: DTNode, sync_report: dict[str, list[str]]
+) -> None:
+    """Verify disabled/stripped unbound nodes survived stock DTBO merge."""
+    for path in sync_report.get("base_disabled", []) + sync_report.get(
+        "dtbo_stubs_disabled", []
+    ):
+        node = merged_root.get(path)
+        if node is None:
+            raise SystemExit(f"GATE FAIL: merged DT lost sync_state node {path}")
+        if node.props.get("status") != '"disabled"':
+            raise SystemExit(
+                f"GATE FAIL: merged DT re-enabled sync_state node {path} "
+                f"(status={node.props.get('status')!r})"
+            )
+    for path in sync_report.get("dtbo_re_enabled_stripped", []):
+        node = merged_root.get(path)
+        if node is None:
+            raise SystemExit(
+                f"GATE FAIL: merged DT lost stripped sync_state node {path}"
+            )
+        leftover = [k for k in node.props if _is_fw_devlink_prop(k)]
+        if leftover:
+            raise SystemExit(
+                f"GATE FAIL: merged DT kept fw_devlink props on {path}: {leftover}"
+            )
+
+
 def disable_invalid_adc_channels(root: DTNode, dtbo_root: DTNode | None) -> list[str]:
     """Disable 4.19 DTBO ADC channels that have no PMIC5 table entry."""
     if dtbo_root is None:
@@ -1888,6 +2046,7 @@ def main() -> None:
         report["gpu_coresight_disabled"] = disable_gpu_coresight(root)
         report["kernel_config_sha256"] = sha256_file(args.kernel_config)
     report["adc_disabled"] = disable_invalid_adc_channels(root, dtbo_root)
+    report["unbound_sync_state_disabled"] = disable_unbound_sync_state_nodes(root, dtbo_root)
     report["s6e3hc3_global_hbm_injected"] = inject_s6e3hc3_global_hbm(root, dtbo_root)
     if dtbo_root is not None and "oplus,project-id" not in root.props:
         proj_prop = dtbo_root.props.get("oplus,project-id") or dtbo_root.props.get("oplus,dtsi_no")
@@ -1927,8 +2086,10 @@ def main() -> None:
         # The merged tree is what ABL actually hands to the kernel: verify the
         # disabled-channel stubs survived the stock DTBO merge, otherwise
         # vadc@3100 fails again with -EINVAL and USB stays dead.
+        sync_rep = report.get("unbound_sync_state_disabled") or {}
+        has_sync_rep = any(sync_rep.values())
         if (args.disable_gpu_coresight or report.get("adc_disabled")
-                or report.get("s6e3hc3_global_hbm_injected")):
+                or report.get("s6e3hc3_global_hbm_injected") or has_sync_rep):
             merged_root = parse_dts(
                 subprocess.check_output(
                     [dtc, "-I", "dtb", "-O", "dts", str(merged)],
@@ -1939,6 +2100,9 @@ def main() -> None:
             if args.disable_gpu_coresight:
                 check_gpu_coresight_nodes(merged_root, merged=True)
                 report["gpu_coresight_merged_check"] = "PASS"
+            if has_sync_rep:
+                check_unbound_sync_state_merged(merged_root, sync_rep)
+                report["unbound_sync_state_merged_check"] = "PASS"
             for entry in report.get("adc_disabled", []):
                 path = entry.split(" reg=")[0]
                 node = merged_root.get(path)
