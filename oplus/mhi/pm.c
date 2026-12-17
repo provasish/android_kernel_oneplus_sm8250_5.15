@@ -979,6 +979,342 @@ int mhi_pm_resume_force(struct mhi_controller *mhi_cntrl)
 }
 EXPORT_SYMBOL_GPL(mhi_pm_resume_force);
 
+#define MHI_FAST_PM_MAX_SLOTS		8
+#define MHI_FAST_PM_DEFAULT_M2_MS	50
+
+struct mhi_fast_pm_state {
+	struct mhi_controller *cntrl;
+	enum mhi_pm_state saved_pm_state;
+	enum mhi_state saved_dev_state;
+	u32 m2_timeout_ms;
+	bool saved_valid;
+	u64 m3_fast_count;
+};
+
+static DEFINE_SPINLOCK(mhi_fast_pm_lock);
+static struct mhi_fast_pm_state mhi_fast_pm_slots[MHI_FAST_PM_MAX_SLOTS];
+
+static struct mhi_fast_pm_state *
+mhi_fast_pm_find_locked(struct mhi_controller *mhi_cntrl)
+{
+	int i;
+
+	for (i = 0; i < MHI_FAST_PM_MAX_SLOTS; i++) {
+		if (mhi_fast_pm_slots[i].cntrl == mhi_cntrl)
+			return &mhi_fast_pm_slots[i];
+	}
+	return NULL;
+}
+
+void mhi_fast_pm_register(struct mhi_controller *mhi_cntrl)
+{
+	struct mhi_fast_pm_state *slot;
+	unsigned long flags;
+	int i;
+
+	spin_lock_irqsave(&mhi_fast_pm_lock, flags);
+	slot = mhi_fast_pm_find_locked(mhi_cntrl);
+	if (!slot) {
+		for (i = 0; i < MHI_FAST_PM_MAX_SLOTS; i++) {
+			if (!mhi_fast_pm_slots[i].cntrl) {
+				slot = &mhi_fast_pm_slots[i];
+				break;
+			}
+		}
+	}
+	if (slot) {
+		slot->cntrl = mhi_cntrl;
+		slot->saved_pm_state = MHI_PM_DISABLE;
+		slot->saved_dev_state = MHI_STATE_RESET;
+		slot->m2_timeout_ms = MHI_FAST_PM_DEFAULT_M2_MS;
+		slot->saved_valid = false;
+		slot->m3_fast_count = 0;
+	}
+	spin_unlock_irqrestore(&mhi_fast_pm_lock, flags);
+
+	if (!slot)
+		dev_warn(&mhi_cntrl->mhi_dev->dev,
+			 "MHI Fast PM slot table full; fast PM unavailable\n");
+}
+
+void mhi_fast_pm_reset(struct mhi_controller *mhi_cntrl)
+{
+	struct mhi_fast_pm_state *slot;
+	unsigned long flags;
+
+	spin_lock_irqsave(&mhi_fast_pm_lock, flags);
+	slot = mhi_fast_pm_find_locked(mhi_cntrl);
+	if (slot) {
+		slot->saved_pm_state = MHI_PM_DISABLE;
+		slot->saved_dev_state = MHI_STATE_RESET;
+		slot->saved_valid = false;
+	}
+	spin_unlock_irqrestore(&mhi_fast_pm_lock, flags);
+}
+
+void mhi_fast_pm_unregister(struct mhi_controller *mhi_cntrl)
+{
+	struct mhi_fast_pm_state *slot;
+	unsigned long flags;
+
+	spin_lock_irqsave(&mhi_fast_pm_lock, flags);
+	slot = mhi_fast_pm_find_locked(mhi_cntrl);
+	if (slot)
+		memset(slot, 0, sizeof(*slot));
+	spin_unlock_irqrestore(&mhi_fast_pm_lock, flags);
+}
+
+void mhi_set_m2_timeout_ms(struct mhi_controller *mhi_cntrl, u32 timeout)
+{
+	struct mhi_fast_pm_state *slot;
+	unsigned long flags;
+
+	if (!mhi_cntrl)
+		return;
+
+	spin_lock_irqsave(&mhi_fast_pm_lock, flags);
+	slot = mhi_fast_pm_find_locked(mhi_cntrl);
+	if (slot)
+		slot->m2_timeout_ms = timeout;
+	spin_unlock_irqrestore(&mhi_fast_pm_lock, flags);
+}
+EXPORT_SYMBOL_GPL(mhi_set_m2_timeout_ms);
+
+int mhi_pm_fast_suspend(struct mhi_controller *mhi_cntrl, bool notify_clients)
+{
+	struct mhi_chan *itr, *tmp;
+	struct device *dev = &mhi_cntrl->mhi_dev->dev;
+	struct mhi_fast_pm_state *slot;
+	enum mhi_pm_state prev_pm_state, new_state;
+	enum mhi_state prev_dev_state;
+	unsigned long flags;
+	u32 m2_timeout_ms;
+	int ret;
+
+	if (mhi_cntrl->pm_state == MHI_PM_DISABLE)
+		return -EINVAL;
+
+	if (MHI_PM_IN_ERROR_STATE(mhi_cntrl->pm_state))
+		return -EIO;
+
+	spin_lock_irqsave(&mhi_fast_pm_lock, flags);
+	slot = mhi_fast_pm_find_locked(mhi_cntrl);
+	m2_timeout_ms = slot ? slot->m2_timeout_ms : 0;
+	spin_unlock_irqrestore(&mhi_fast_pm_lock, flags);
+	if (!slot)
+		return -ENODEV;
+
+	/* Check if host/clients have any bus votes or packets to be sent */
+	if (atomic_read(&mhi_cntrl->pending_pkts))
+		return -EBUSY;
+
+	/* Wait for the device to attempt a low power mode (M2 entry) */
+	if (m2_timeout_ms)
+		wait_event_timeout(mhi_cntrl->state_event,
+				   mhi_cntrl->dev_state == MHI_STATE_M2,
+				   msecs_to_jiffies(m2_timeout_ms));
+
+	/* Disable primary event ring processing to prevent interference */
+	tasklet_disable(&mhi_cntrl->mhi_event->task);
+
+	write_lock_irq(&mhi_cntrl->pm_lock);
+
+	/* Re-check if host/clients have any bus votes or packets to be sent */
+	if (atomic_read(&mhi_cntrl->pending_pkts)) {
+		ret = -EBUSY;
+		goto error_suspend;
+	}
+
+	/* Re-check to make sure no error has occurred before proceeding */
+	if (MHI_PM_IN_ERROR_STATE(mhi_cntrl->pm_state)) {
+		ret = -EIO;
+		goto error_suspend;
+	}
+
+	dev_dbg(dev, "Allowing Fast M3 transition with notify: %s\n",
+		notify_clients ? "true" : "false");
+
+	prev_pm_state = mhi_cntrl->pm_state;
+	prev_dev_state = mhi_cntrl->dev_state;
+
+	/* Move from M2 to M0 as device can allow the transition but not host */
+	if (mhi_cntrl->pm_state == MHI_PM_M2) {
+		new_state = mhi_tryset_pm_state(mhi_cntrl, MHI_PM_M0);
+		if (new_state != MHI_PM_M0) {
+			dev_err(dev, "Error setting to PM state: %s from: %s\n",
+				to_mhi_pm_state_str(MHI_PM_M0),
+				to_mhi_pm_state_str(mhi_cntrl->pm_state));
+			ret = -EIO;
+			goto error_suspend;
+		}
+	}
+
+	new_state = mhi_tryset_pm_state(mhi_cntrl, MHI_PM_M3_ENTER);
+	if (new_state != MHI_PM_M3_ENTER) {
+		dev_err(dev, "Error setting to PM state: %s from: %s\n",
+			to_mhi_pm_state_str(MHI_PM_M3_ENTER),
+			to_mhi_pm_state_str(mhi_cntrl->pm_state));
+		mhi_cntrl->pm_state = prev_pm_state;
+		ret = -EIO;
+		goto error_suspend;
+	}
+
+	/* Set dev_state to M3_FAST and host pm_state to M3 */
+	new_state = mhi_tryset_pm_state(mhi_cntrl, MHI_PM_M3);
+	if (new_state != MHI_PM_M3) {
+		dev_err(dev, "Error setting to PM state: %s from: %s\n",
+			to_mhi_pm_state_str(MHI_PM_M3),
+			to_mhi_pm_state_str(mhi_cntrl->pm_state));
+		mhi_cntrl->pm_state = prev_pm_state;
+		ret = -EIO;
+		goto error_suspend;
+	}
+
+	spin_lock(&mhi_fast_pm_lock);
+	slot->saved_pm_state = prev_pm_state;
+	slot->saved_dev_state = prev_dev_state;
+	slot->saved_valid = true;
+	slot->m3_fast_count++;
+	spin_unlock(&mhi_fast_pm_lock);
+
+	mhi_cntrl->dev_state = MHI_STATE_M3_FAST;
+
+	write_unlock_irq(&mhi_cntrl->pm_lock);
+
+	/* Ensure all synchronous MHI MMIO writes complete before DRV hand-off */
+	mb();
+
+	/* Enable primary event ring processing and check for events */
+	tasklet_enable(&mhi_cntrl->mhi_event->task);
+	mhi_irq_handler(0, mhi_cntrl->mhi_event);
+
+	/* Notify clients about entering LPM */
+	if (notify_clients) {
+		list_for_each_entry_safe(itr, tmp, &mhi_cntrl->lpm_chans,
+					 node) {
+			mutex_lock(&itr->mutex);
+			if (itr->mhi_dev)
+				mhi_notify(itr->mhi_dev, MHI_CB_LPM_ENTER);
+			mutex_unlock(&itr->mutex);
+		}
+	}
+
+	return 0;
+
+error_suspend:
+	write_unlock_irq(&mhi_cntrl->pm_lock);
+
+	/* Enable primary event ring processing and check for events */
+	tasklet_enable(&mhi_cntrl->mhi_event->task);
+	mhi_irq_handler(0, mhi_cntrl->mhi_event);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mhi_pm_fast_suspend);
+
+int mhi_pm_fast_resume(struct mhi_controller *mhi_cntrl, bool notify_clients)
+{
+	struct mhi_chan *itr, *tmp;
+	struct device *dev = &mhi_cntrl->mhi_dev->dev;
+	struct mhi_fast_pm_state *slot;
+	enum mhi_pm_state saved_pm_state;
+	enum mhi_state saved_dev_state;
+	unsigned long flags;
+	bool saved_valid;
+
+	dev_dbg(dev, "Entered Fast M3 exit with notify: %s\n",
+		notify_clients ? "true" : "false");
+
+	if (mhi_cntrl->pm_state == MHI_PM_DISABLE)
+		return 0;
+
+	if (MHI_PM_IN_ERROR_STATE(mhi_cntrl->pm_state))
+		return -EIO;
+
+	read_lock_bh(&mhi_cntrl->pm_lock);
+	WARN_ON(mhi_cntrl->pm_state != MHI_PM_M3);
+	read_unlock_bh(&mhi_cntrl->pm_lock);
+
+	if (mhi_cntrl->rddm_image && mhi_get_exec_env(mhi_cntrl) == MHI_EE_RDDM &&
+	    mhi_is_active(mhi_cntrl)) {
+		mhi_cntrl->ee = MHI_EE_RDDM;
+		dev_err(dev, "RDDM event occurred during fast resume!\n");
+		mhi_fast_pm_reset(mhi_cntrl);
+		mhi_cntrl->status_cb(mhi_cntrl, MHI_CB_EE_RDDM);
+		wake_up_all(&mhi_cntrl->state_event);
+		return 0;
+	}
+
+	/* Notify clients about exiting LPM */
+	if (notify_clients) {
+		list_for_each_entry_safe(itr, tmp, &mhi_cntrl->lpm_chans,
+					 node) {
+			mutex_lock(&itr->mutex);
+			if (itr->mhi_dev)
+				mhi_notify(itr->mhi_dev, MHI_CB_LPM_EXIT);
+			mutex_unlock(&itr->mutex);
+		}
+	}
+
+	/* Disable primary event ring processing to prevent interference */
+	tasklet_disable(&mhi_cntrl->mhi_event->task);
+
+	write_lock_irq(&mhi_cntrl->pm_lock);
+
+	/* Re-check to make sure no error has occurred before proceeding */
+	if (MHI_PM_IN_ERROR_STATE(mhi_cntrl->pm_state)) {
+		write_unlock_irq(&mhi_cntrl->pm_lock);
+		tasklet_enable(&mhi_cntrl->mhi_event->task);
+		return -EIO;
+	}
+
+	spin_lock_irqsave(&mhi_fast_pm_lock, flags);
+	slot = mhi_fast_pm_find_locked(mhi_cntrl);
+	saved_valid = slot && slot->saved_valid;
+	if (saved_valid) {
+		saved_pm_state = slot->saved_pm_state;
+		saved_dev_state = slot->saved_dev_state;
+		slot->saved_valid = false;
+	}
+	spin_unlock_irqrestore(&mhi_fast_pm_lock, flags);
+
+	if (!saved_valid) {
+		write_unlock_irq(&mhi_cntrl->pm_lock);
+		tasklet_enable(&mhi_cntrl->mhi_event->task);
+		dev_err(dev, "Fast resume called without saved Fast PM state\n");
+		return -EINVAL;
+	}
+
+	/* Restore the saved states */
+	mhi_cntrl->pm_state = saved_pm_state;
+	mhi_cntrl->dev_state = saved_dev_state;
+
+	write_unlock_irq(&mhi_cntrl->pm_lock);
+
+	switch (mhi_cntrl->pm_state) {
+	case MHI_PM_M0:
+		mhi_pm_m0_transition(mhi_cntrl);
+		break;
+	case MHI_PM_M2:
+		read_lock_bh(&mhi_cntrl->pm_lock);
+		mhi_cntrl->wake_get(mhi_cntrl, true);
+		mhi_cntrl->wake_put(mhi_cntrl, true);
+		read_unlock_bh(&mhi_cntrl->pm_lock);
+		break;
+	default:
+		dev_err(dev, "Unexpected PM state: %s after fast resume\n",
+			to_mhi_pm_state_str(mhi_cntrl->pm_state));
+		break;
+	}
+
+	/* Enable primary event ring processing and check for events */
+	tasklet_enable(&mhi_cntrl->mhi_event->task);
+	mhi_irq_handler(0, mhi_cntrl->mhi_event);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mhi_pm_fast_resume);
+
 int __mhi_device_get_sync(struct mhi_controller *mhi_cntrl)
 {
 	int ret;
@@ -1183,6 +1519,7 @@ void mhi_power_down(struct mhi_controller *mhi_cntrl, bool graceful)
 	/* mark device inactive to avoid any further host processing */
 	mhi_cntrl->ee = MHI_EE_DISABLE_TRANSITION;
 	mhi_cntrl->dev_state = MHI_STATE_RESET;
+	mhi_fast_pm_reset(mhi_cntrl);
 
 	wake_up_all(&mhi_cntrl->state_event);
 

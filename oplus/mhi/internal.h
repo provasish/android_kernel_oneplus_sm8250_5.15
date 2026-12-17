@@ -622,6 +622,12 @@ void mhi_free_bhie_table(struct mhi_controller *mhi_cntrl,
 enum mhi_pm_state __must_check mhi_tryset_pm_state(
 					struct mhi_controller *mhi_cntrl,
 					enum mhi_pm_state state);
+void mhi_fast_pm_register(struct mhi_controller *mhi_cntrl);
+void mhi_fast_pm_reset(struct mhi_controller *mhi_cntrl);
+void mhi_fast_pm_unregister(struct mhi_controller *mhi_cntrl);
+int mhi_pm_fast_suspend(struct mhi_controller *mhi_cntrl, bool notify_clients);
+int mhi_pm_fast_resume(struct mhi_controller *mhi_cntrl, bool notify_clients);
+void mhi_set_m2_timeout_ms(struct mhi_controller *mhi_cntrl, u32 timeout);
 const char *to_mhi_pm_state_str(u32 state);
 int mhi_queue_state_transition(struct mhi_controller *mhi_cntrl,
 			       enum dev_st_transition state);
