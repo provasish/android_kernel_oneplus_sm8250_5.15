@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) CPUFreq, DCVS, LLCC PMU, WALT Scheduler & TSENS Thermal DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
+
+LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
+ccflags-y += -I$(src) \
+	-DCONFIG_IPC_LOGGING_MODULE=1 \
+	-DCONFIG_QCOM_SCM_MODULE=1 \
+	-DCONFIG_ARM_QCOM_CPUFREQ_HW_MODULE=1 \
+	-DCONFIG_QCOM_LLCC_PMU_MODULE=1 \
+	-DCONFIG_QCOM_PMU_LIB_MODULE=1 \
+	-DCONFIG_QCOM_DCVS_MODULE=1 \
+	-DCONFIG_SCHED_WALT_MODULE=1 \
+	-DCONFIG_MSM_PERFORMANCE_MODULE=1 \
+	-DCONFIG_THERMAL_TSENS_LEGACY_MODULE=1
+
+WALT_FLAGS := -I$(srctree)/kernel/sched -I$(srctree)/fs/proc -I$(srctree)/drivers/android
+CFLAGS_walt.o := $(WALT_FLAGS)
+CFLAGS_boost.o := $(WALT_FLAGS)
+CFLAGS_sched_avg.o := $(WALT_FLAGS)
+CFLAGS_walt_halt.o := $(WALT_FLAGS)
+CFLAGS_core_ctl.o := $(WALT_FLAGS)
+CFLAGS_trace.o := $(WALT_FLAGS)
+CFLAGS_input-boost.o := $(WALT_FLAGS)
+CFLAGS_sysctl.o := $(WALT_FLAGS)
+CFLAGS_cpufreq_walt.o := $(WALT_FLAGS)
+CFLAGS_fixup.o := $(WALT_FLAGS)
+CFLAGS_walt_lb.o := $(WALT_FLAGS)
+CFLAGS_walt_rt.o := $(WALT_FLAGS)
+CFLAGS_walt_cfs.o := $(WALT_FLAGS)
+CFLAGS_walt_tp.o := $(WALT_FLAGS)
+
+TSENS_FLAGS := -I$(srctree)/drivers/thermal
+CFLAGS_msm-tsens.o := $(TSENS_FLAGS)
+CFLAGS_tsens2xxx.o := $(TSENS_FLAGS)
+CFLAGS_tsens-dbg.o := $(TSENS_FLAGS)
+CFLAGS_tsens-calib.o := $(TSENS_FLAGS)
+CFLAGS_tsens-mtc.o := $(TSENS_FLAGS)
+CFLAGS_tsens1xxx.o := $(TSENS_FLAGS)
+
+obj-m += qcom-cpufreq-hw.o
+obj-m += qcom_llcc_pmu.o
+
+obj-m += qcom-pmu-lib.o
+qcom-pmu-lib-y := pmu_lib.o
+
+obj-m += qcom-dcvs.o
+qcom-dcvs-y := dcvs.o dcvs_icc.o dcvs_epss.o trace-dcvs.o
+
+obj-m += sched-walt.o
+sched-walt-y := \
+	walt.o boost.o sched_avg.o walt_halt.o core_ctl.o trace.o \
+	input-boost.o sysctl.o cpufreq_walt.o fixup.o walt_lb.o \
+	walt_rt.o walt_cfs.o walt_tp.o
+
+obj-m += msm_performance.o
+
+obj-m += msm-tsens-driver.o
+msm-tsens-driver-y := msm-tsens.o tsens2xxx.o tsens-dbg.o tsens-calib.o tsens-mtc.o tsens1xxx.o
