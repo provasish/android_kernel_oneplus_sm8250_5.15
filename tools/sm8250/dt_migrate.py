@@ -488,6 +488,13 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
                     pcie.props.setdefault("qcom,drv-l1ss-timeout-us", "<0x2710>")
                     pcie.props["qcom,l1ss-sleep-disable"] = "<0x01>"
                     pcie.props["qcom,gdsc-clk-drv-ss-nonvotable"] = None
+                    # 5.15 pci_msm_drv legacy_contract defaults suppressible to
+                    # [1,0,0,0,1,1,0,0,0,0,0], which inverts stock 4.19 SM8250 RC0
+                    # (where ldo/tbu/phy_refgen/ddrss_sf_tbu are suppressible=1 and
+                    # pipe/mstr_axi/slv_axi are unsuppressible=0).
+                    pcie.props["clock-suppressible"] = (
+                        "<0x00 0x00 0x00 0x00 0x00 0x00 0x01 0x00 0x01 0x01 0x01>"
+                    )
             report["pcie_fixed"].append(pcie_path)
 
     # 5.15 pci_msm_drv expects 3-cell qcom,bw-scale entries
@@ -1677,6 +1684,14 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
                         f"GATE FAIL: {pcie_path} qcom,bw-scale[{gen_idx}].cx_vreg_min "
                         f"({cx_min:#x}) > vreg-cx max_v ({cx_max_v:#x})"
                     )
+        if pcie_path == "/soc/qcom,pcie@1c00000" and pcie_gate is not None and "qcom,drv-name" in pcie_gate.props:
+            sup_cells = parse_u32_cells(pcie_gate.props.get("clock-suppressible") or "")
+            expected_sup = [0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1]
+            if sup_cells != expected_sup:
+                raise SystemExit(
+                    f"GATE FAIL: {pcie_path} clock-suppressible must match SM8250 4.19 "
+                    f"{expected_sup}, got {pcie_gate.props.get('clock-suppressible')!r}"
+                )
 
     if expect_psci_cpuidle:
         idle = root.get("/idle-states")

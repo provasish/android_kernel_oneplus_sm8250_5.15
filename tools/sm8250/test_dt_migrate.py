@@ -333,6 +333,11 @@ class PcieBwScaleMigrationTests(unittest.TestCase):
         )
         for p in ("/soc/qcom,pcie@1c00000", "/soc/qcom,pcie@1c08000", "/soc/qcom,pcie@1c10000"):
             self.assertEqual(root.get(p).props["qcom,bw-scale"], expected)
+        # RC0 DRV must get stock 4.19 clock-suppressible mask; RC1/RC2 untouched
+        expected_sup = "<0x00 0x00 0x00 0x00 0x00 0x00 0x01 0x00 0x01 0x01 0x01>"
+        self.assertEqual(root.get("/soc/qcom,pcie@1c00000").props["clock-suppressible"], expected_sup)
+        self.assertNotIn("clock-suppressible", root.get("/soc/qcom,pcie@1c08000").props)
+        self.assertNotIn("clock-suppressible", root.get("/soc/qcom,pcie@1c10000").props)
         # Disabled RC1 must not receive device_type/bus-range or DRV properties
         rc1 = root.get("/soc/qcom,pcie@1c08000")
         self.assertNotIn("device_type", rc1.props)
@@ -344,6 +349,12 @@ class PcieBwScaleMigrationTests(unittest.TestCase):
         report2 = dt_migrate.migrate_tree(root, alloc, {})
         self.assertEqual(report2["pcie_bw_scale_migrated"], [])
         self.assertEqual(root.get("/soc/qcom,pcie@1c00000").props["qcom,bw-scale"], expected)
+        self.assertEqual(root.get("/soc/qcom,pcie@1c00000").props["clock-suppressible"], expected_sup)
+        # Gate rejects missing/wrong clock-suppressible on DRV RC0
+        root.get("/soc/qcom,pcie@1c00000").props.pop("clock-suppressible")
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(root)
+        root.get("/soc/qcom,pcie@1c00000").props["clock-suppressible"] = expected_sup
         # Gate rejects legacy 6-cell format
         root.get("/soc/qcom,pcie@1c00000").props["qcom,bw-scale"] = (
             "<0x40 0x124f800 0x40 0x124f800 0x100 0x5f5e100>"
