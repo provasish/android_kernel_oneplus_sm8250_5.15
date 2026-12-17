@@ -169,6 +169,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         "pas_migrated": [],
         "glink_injected": [],
         "pcie_fixed": [],
+        "pcie_bw_scale_migrated": [],
         "allocated_phandles": {},
     }
 
@@ -474,7 +475,7 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             node.props["qcom,force-fifo-mode"] = None
             report["bt_fifo_injected"].append(path)
 
-    # --- R06: PCIe RC0/RC2 + CNSS2 QCA6390 ---
+    # --- R06: PCIe RC0/RC1/RC2 + CNSS2 QCA6390 ---
     for pcie_path in ("/soc/qcom,pcie@1c00000", "/soc/qcom,pcie@1c10000"):
         pcie = root.get(pcie_path)
         if pcie:
@@ -488,6 +489,26 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
                     pcie.props["qcom,l1ss-sleep-disable"] = "<0x01>"
                     pcie.props["qcom,gdsc-clk-drv-ss-nonvotable"] = None
             report["pcie_fixed"].append(pcie_path)
+
+    # 5.15 pci_msm_drv expects 3-cell qcom,bw-scale entries
+    # {cx_vreg_min, mx_vreg_min, rate_change_freq} whereas stock 4.19 DTs use
+    # 2-cell {cx_vreg_min, rate_change_freq} (6 cells for Gen1..3). Without
+    # inserting mx_vreg_min = 0x00 (SM8250 has no vreg-mx-supply), DRV resume
+    # reads 0x124f800 (19.2 MHz) as cx_vreg_min > max_v (0xffff) -> BUG_ON.
+    for pcie_path in (
+        "/soc/qcom,pcie@1c00000",
+        "/soc/qcom,pcie@1c08000",
+        "/soc/qcom,pcie@1c10000",
+    ):
+        pcie = root.get(pcie_path)
+        if pcie and "qcom,bw-scale" in pcie.props:
+            bw_cells = parse_u32_cells(pcie.props["qcom,bw-scale"] or "")
+            if bw_cells is not None and len(bw_cells) == 6:
+                migrated_bw: list[int] = []
+                for idx in range(0, 6, 2):
+                    migrated_bw.extend([bw_cells[idx], 0x00, bw_cells[idx + 1]])
+                pcie.props["qcom,bw-scale"] = fmt_u32_cells(migrated_bw)
+                report["pcie_bw_scale_migrated"].append(pcie_path)
 
     cnss = root.get("/soc/qcom,cnss-qca6390@b0000000")
     if cnss:
@@ -1599,6 +1620,29 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
         if bw5 is not None:
             if bw5.props.get("compatible") != '"qcom,bwmon5"' or bw5.props.get("qcom,target-dev") != dcvs.children["ddr"].props.get("phandle"):
                 raise SystemExit("GATE FAIL: bwmon@9091000 not migrated to qcom,bwmon5 -> dcvs/ddr")
+
+    for pcie_path in (
+        "/soc/qcom,pcie@1c00000",
+        "/soc/qcom,pcie@1c08000",
+        "/soc/qcom,pcie@1c10000",
+    ):
+        pcie_gate = root.get(pcie_path)
+        if pcie_gate is not None and "qcom,bw-scale" in pcie_gate.props:
+            bw_cells = parse_u32_cells(pcie_gate.props["qcom,bw-scale"] or "")
+            if bw_cells is None or len(bw_cells) != 9:
+                raise SystemExit(
+                    f"GATE FAIL: {pcie_path} qcom,bw-scale must be 9-cell 5.15 3-tuples, "
+                    f"got {pcie_gate.props['qcom,bw-scale']!r}"
+                )
+            cx_lvl = parse_u32_cells(pcie_gate.props.get("qcom,vreg-cx-voltage-level") or "")
+            cx_max_v = cx_lvl[0] if cx_lvl else 0xFFFF
+            for gen_idx in range(3):
+                cx_min = bw_cells[gen_idx * 3]
+                if cx_min > cx_max_v:
+                    raise SystemExit(
+                        f"GATE FAIL: {pcie_path} qcom,bw-scale[{gen_idx}].cx_vreg_min "
+                        f"({cx_min:#x}) > vreg-cx max_v ({cx_max_v:#x})"
+                    )
 
     if expect_psci_cpuidle:
         idle = root.get("/idle-states")

@@ -238,5 +238,70 @@ class KonaDcvsMemlatMigrationTests(unittest.TestCase):
             "<0x6c 0xe 0x6c 0x1e 0x6c 0x16 0x6c 0x15 0x16 0xa>",
         )
 
+
+class PcieBwScaleMigrationTests(unittest.TestCase):
+    def test_migrates_6cell_bw_scale_to_9cell_and_enforces_gate(self) -> None:
+        dts = (
+            '/dts-v1/;\n/ {\n'
+            '\treserved-memory {\n\t\tlinux,cma {\n\t\t\tphandle = <0x05>;\n\t\t};\n\t};\n'
+            '\tsoc {\n'
+            '\t\trsc@18200000 {\n\t\t};\n'
+            '\t\tqcom,gcc@100000 {\n\t\t\tphandle = <0x16>;\n\t\t};\n'
+            '\t\tdma_dev {\n\t\t\tcompatible = "qcom,iommu-dma";\n\t\t\tmemory-region = <0x05>;\n\t\t};\n'
+            '\t\tqcom,pcie@1c00000 {\n'
+            '\t\t\tqcom,drv-supported;\n'
+            '\t\t\tqcom,vreg-cx-voltage-level = <0xffff 0x100 0x00>;\n'
+            '\t\t\tqcom,bw-scale = <0x40 0x124f800 0x40 0x124f800 0x100 0x5f5e100>;\n'
+            '\t\t};\n'
+            '\t\tqcom,pcie@1c08000 {\n'
+            '\t\t\tstatus = "disabled";\n'
+            '\t\t\tqcom,vreg-cx-voltage-level = <0xffff 0x100 0x00>;\n'
+            '\t\t\tqcom,bw-scale = <0x40 0x124f800 0x40 0x124f800 0x100 0x5f5e100>;\n'
+            '\t\t};\n'
+            '\t\tqcom,pcie@1c10000 {\n'
+            '\t\t\tqcom,vreg-cx-voltage-level = <0xffff 0x100 0x00>;\n'
+            '\t\t\tqcom,bw-scale = <0x40 0x124f800 0x40 0x124f800 0x100 0x5f5e100>;\n'
+            '\t\t};\n'
+            '\t};\n'
+            '};\n'
+        )
+        expected = "<0x40 0x00 0x124f800 0x40 0x00 0x124f800 0x100 0x00 0x5f5e100>"
+        root = dt_migrate.parse_dts(dts)
+        alloc = dt_migrate.PhandleAllocator(dt_migrate.collect_phandles(root))
+        report = dt_migrate.migrate_tree(root, alloc, {})
+        self.assertEqual(
+            report["pcie_bw_scale_migrated"],
+            [
+                "/soc/qcom,pcie@1c00000",
+                "/soc/qcom,pcie@1c08000",
+                "/soc/qcom,pcie@1c10000",
+            ],
+        )
+        for p in ("/soc/qcom,pcie@1c00000", "/soc/qcom,pcie@1c08000", "/soc/qcom,pcie@1c10000"):
+            self.assertEqual(root.get(p).props["qcom,bw-scale"], expected)
+        # Disabled RC1 must not receive device_type/bus-range or DRV properties
+        rc1 = root.get("/soc/qcom,pcie@1c08000")
+        self.assertNotIn("device_type", rc1.props)
+        self.assertNotIn("bus-range", rc1.props)
+        self.assertNotIn("qcom,drv-name", rc1.props)
+        # Gate passes on migrated tree
+        dt_migrate.gate_migrated_dt(root)
+        # Idempotent re-migration keeps 9-cell intact
+        report2 = dt_migrate.migrate_tree(root, alloc, {})
+        self.assertEqual(report2["pcie_bw_scale_migrated"], [])
+        self.assertEqual(root.get("/soc/qcom,pcie@1c00000").props["qcom,bw-scale"], expected)
+        # Gate rejects legacy 6-cell format
+        root.get("/soc/qcom,pcie@1c00000").props["qcom,bw-scale"] = (
+            "<0x40 0x124f800 0x40 0x124f800 0x100 0x5f5e100>"
+        )
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(root)
+        # Gate rejects cx_vreg_min > max_v even with 9 cells
+        root.get("/soc/qcom,pcie@1c00000").props["qcom,bw-scale"] = (
+            "<0x40 0x00 0x124f800 0x124f800 0x00 0x124f800 0x100 0x00 0x5f5e100>"
+        )
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(root)
+
 if __name__ == "__main__":
     unittest.main()
