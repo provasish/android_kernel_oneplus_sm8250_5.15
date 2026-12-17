@@ -574,11 +574,14 @@ void qcom_icc_rpmh_sync_state(struct device *dev)
 	struct qcom_icc_provider *qp = platform_get_drvdata(pdev);
 	struct qcom_icc_bcm *bcm;
 	struct bcm_voter *voter;
+	struct device_node *np;
 	static int probe_count;
-	int num_providers;
+	int num_providers = 0;
 
-	for (num_providers = 0; oft[num_providers].data; num_providers++)
-		;
+	for_each_matching_node(np, oft) {
+		if (of_device_is_available(np))
+			num_providers++;
+	}
 
 	mutex_lock(&probe_list_lock);
 	probe_count++;
@@ -587,6 +590,9 @@ void qcom_icc_rpmh_sync_state(struct device *dev)
 		mutex_unlock(&probe_list_lock);
 		return;
 	}
+
+	pr_info("qcom_icc_rpmh: sync_state complete (%d/%d), clearing bcm_voter init\n",
+		probe_count, num_providers);
 
 	list_for_each_entry(qp, &qnoc_probe_list, probe_list) {
 		int i;
