@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) Clock Framework & Clock Controller DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
+# plus SM8250 4.19 DT compatibility (qcom,gpucc-kona) in gpucc-sm8250.c.
+
+LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
+ccflags-y += -I$(src) -I$(srctree)/drivers/clk \
+	-DCONFIG_QCOM_GDSC_REGULATOR_MODULE=1 \
+	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
+	-DCONFIG_QCOM_RPMH_MODULE=1
+
+obj-m += clk-qcom.o
+clk-qcom-y := \
+	common.o \
+	vdd-class.o \
+	clk-regmap.o \
+	clk-alpha-pll.o \
+	clk-opp.o \
+	clk-pll.o \
+	clk-rcg.o \
+	clk-rcg2.o \
+	clk-branch.o \
+	clk-regmap-divider.o \
+	clk-regmap-mux.o \
+	clk-regmap-mux-div.o \
+	clk-regmap-phy-mux.o \
+	clk-hfpll.o \
+	reset.o \
+	clk-pm.o \
+	clk-debug.o \
+	gdsc.o
+
+obj-m += clk-rpmh.o
+obj-m += gcc-sm8250.o
+obj-m += gpucc-sm8250.o
