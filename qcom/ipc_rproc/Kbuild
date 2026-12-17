@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) SMD/GLINK, Remoteproc (Q6V5 PAS), QRTR-SMD, FastRPC & MHI UCI DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
+# plus SM8250 bring-up patches (e5bi glink_probe, e5bc q6v5/pas, e5bv adsprpc/qrtr-smd, modem-r5 mhi_uci).
+
+LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
+ccflags-y += -I$(src) \
+	-DCONFIG_IPC_LOGGING_MODULE=1 \
+	-DCONFIG_QCOM_SMEM_MODULE=1 \
+	-DCONFIG_QCOM_SOCINFO_MODULE=1 \
+	-DCONFIG_QCOM_AOSS_QMP_MODULE=1 \
+	-DCONFIG_QCOM_SCM_MODULE=1 \
+	-DCONFIG_QCOM_MDT_LOADER_MODULE=1 \
+	-DCONFIG_QCOM_SECURE_BUFFER_MODULE=1 \
+	-DCONFIG_QCOM_MINIDUMP_MODULE=1 \
+	-DCONFIG_QCOM_RAMDUMP_MODULE=1 \
+	-DCONFIG_QCOM_MEM_BUF_MODULE=1 \
+	-DCONFIG_QCOM_LAZY_MAPPING_MODULE=1 \
+	-DCONFIG_QCOM_PDR_HELPERS_MODULE=1 \
+	-DCONFIG_QCOM_RPROC_COMMON_MODULE=1 \
+	-DCONFIG_RPROC_SSR_NOTIF_TIMEOUT=10000 \
+	-DCONFIG_QCOM_SYSMON_MODULE=1 \
+	-DCONFIG_RPMSG_QCOM_SMD_MODULE=1 \
+	-DCONFIG_RPMSG_QCOM_GLINK_MODULE=1 \
+	-DCONFIG_RPMSG_QCOM_GLINK_SMEM_MODULE=1 \
+	-DCONFIG_RPMSG_QCOM_GLINK_SPSS_MODULE=1 \
+	-DCONFIG_MSM_ADSPRPC_MODULE=1 \
+	-DCONFIG_MHI_BUS_MISC=1
+
+obj-m += qcom_smd.o
+obj-m += qcom_glink_smem.o
+obj-m += qcom_glink_spss.o
+obj-m += glink_probe.o
+
+obj-m += rproc_qcom_common.o
+rproc_qcom_common-y := qcom_common.o qcom_tracepoints.o
+
+obj-m += qcom_q6v5.o
+obj-m += qcom_q6v5_pas.o
+
+obj-m += qrtr-smd.o
+qrtr-smd-y := smd.o
+
+obj-m += frpc-adsprpc.o
+frpc-adsprpc-y := adsprpc.o adsprpc_rpmsg.o adsprpc_compat.o
+
+obj-m += mhi_dev_uci.o
+mhi_dev_uci-y := mhi_uci.o
