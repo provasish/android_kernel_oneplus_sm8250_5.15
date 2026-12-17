@@ -1220,6 +1220,23 @@ static bool msm_pcie_vreg_is_phy(const struct msm_pcie_vreg_info_t *info)
 	       !strcmp(info->name, "vreg-1p8");
 }
 
+static bool drv_diag = true;
+module_param(drv_diag, bool, 0644);
+MODULE_PARM_DESC(drv_diag, "Log PARF CLKREQ/LTSSM/PM state and rpmsg results around DRV hand-off");
+
+/* Only call while the RC AHB clocks are on. */
+#define MSM_PCIE_DRV_DIAG(dev, stage, ret) do {				\
+	if (drv_diag)							\
+		PCIE_INFO(dev,						\
+			"RC%d DRV %s: ret=%d seq=%u clkreq_ovr=0x%x ltssm=0x%x pm_stts=0x%x pm_stts1=0x%x\n", \
+			(dev)->rc_idx, stage, ret,			\
+			(dev)->drv_info->reply_seq,			\
+			readl_relaxed((dev)->parf + PCIE20_PARF_CLKREQ_OVERRIDE), \
+			readl_relaxed((dev)->parf + PCIE20_PARF_LTSSM),	\
+			readl_relaxed((dev)->parf + PCIE20_PARF_PM_STTS),	\
+			readl_relaxed((dev)->parf + PCIE20_PARF_PM_STTS_1)); \
+} while (0)
+
 /* GPIOs */
 static struct msm_pcie_gpio_info_t msm_pcie_gpio_info[MSM_PCIE_MAX_GPIO] = {
 	{"perst-gpio", 0, 1, 0, 0, 1},
@@ -9932,6 +9949,8 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 	PCIE_DBG(pcie_dev, "PCIe: RC%d:turn on unsuppressible clks Done.\n",
 		pcie_dev->rc_idx);
 
+	MSM_PCIE_DRV_DIAG(pcie_dev, "resume:clks_on", rpmsg_ret);
+
 	clkreq_override_en = readl_relaxed(pcie_dev->parf +
 				PCIE20_PARF_CLKREQ_OVERRIDE) &
 				PCIE20_PARF_CLKREQ_IN_ENABLE;
@@ -10016,7 +10035,9 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 
 	/* if DRV hand-off was done and DRV subsystem is powered up */
 	if (PCIE_RC_DRV_ENABLED(pcie_dev->rc_idx) && !rpmsg_ret) {
-		msm_pcie_drv_send_rpmsg(pcie_dev, &drv_info->drv_disable);
+		MSM_PCIE_DRV_DIAG(pcie_dev, "resume:pre_disable", 0);
+		ret = msm_pcie_drv_send_rpmsg(pcie_dev, &drv_info->drv_disable);
+		MSM_PCIE_DRV_DIAG(pcie_dev, "resume:drv_disable", ret);
 		clear_bit(pcie_dev->rc_idx, &pcie_drv.rc_drv_enabled);
 	}
 
@@ -10067,7 +10088,9 @@ static int msm_pcie_drv_suspend(struct msm_pcie_dev_t *pcie_dev,
 	/* disable global irq - no more linkdown/aer detection */
 	disable_irq(pcie_dev->irq[MSM_PCIE_INT_GLOBAL_INT].num);
 
+	MSM_PCIE_DRV_DIAG(pcie_dev, "suspend:pre_enable", 0);
 	ret = msm_pcie_drv_send_rpmsg(pcie_dev, &drv_info->drv_enable);
+	MSM_PCIE_DRV_DIAG(pcie_dev, "suspend:drv_enable", ret);
 	if (ret) {
 		ret = -EBUSY;
 		goto out;
