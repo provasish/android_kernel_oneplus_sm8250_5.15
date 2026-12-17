@@ -1246,6 +1246,40 @@ ADC5_PMIC_VALID_REGS = frozenset({
 })
 
 
+GPU_CORESIGHT_NODES = {
+    "/soc/tpdm@6900000": ("coresight-tpdm-gpu", 0x6900000),
+    "/soc/funnel@6902000": ("coresight-funnel-gpu", 0x6902000),
+}
+
+
+def check_gpu_coresight_config(board: str, config: Path) -> None:
+    if board != "kebab":
+        raise SystemExit("GATE FAIL: GPU CoreSight isolation is kebab-only")
+    entries = [line.strip() for line in config.read_text().splitlines()
+               if re.match(r"^(?:# )?CONFIG_CORESIGHT(?:=|\s|$)", line.strip())]
+    if entries != ["# CONFIG_CORESIGHT is not set"]:
+        raise SystemExit("GATE FAIL: require a generated kernel config with CONFIG_CORESIGHT unset")
+
+
+def check_gpu_coresight_nodes(root: DTNode, *, merged: bool) -> None:
+    for path, (name, base) in GPU_CORESIGHT_NODES.items():
+        node = root.get(path)
+        if (node is None or node.props.get("compatible") != '"arm,primecell"'
+                or node.props.get("coresight-name") != f'"{name}"'
+                or parse_u32_cells(node.props.get("reg") or "") != [base, 0x1000]):
+            raise SystemExit(f"GATE FAIL: unexpected GPU CoreSight node at {path}")
+        if merged and node.props.get("status") != '"disabled"':
+            raise SystemExit(f"GATE FAIL: merged DT re-enabled {path}")
+
+
+def disable_gpu_coresight(root: DTNode) -> list[str]:
+    # Keep graph endpoints and phandles for the stock overlay and KGSL resources.
+    check_gpu_coresight_nodes(root, merged=False)
+    for path in GPU_CORESIGHT_NODES:
+        root.get(path).props["status"] = '"disabled"'
+    return list(GPU_CORESIGHT_NODES)
+
+
 def disable_invalid_adc_channels(root: DTNode, dtbo_root: DTNode | None) -> list[str]:
     """Disable 4.19 DTBO ADC channels that have no PMIC5 table entry."""
     if dtbo_root is None:
@@ -1689,6 +1723,9 @@ def main() -> None:
     ap.add_argument("--report", type=Path)
     ap.add_argument("--dtc", type=str)
     ap.add_argument("--fdtoverlay", type=str)
+    ap.add_argument("--disable-gpu-coresight", action="store_true",
+                    help="kebab only: disable GPU TPDM and funnel (requires --kernel-config)")
+    ap.add_argument("--kernel-config", type=Path, help="generated kernel .config for GPU CoreSight isolation")
     ap.add_argument(
         "--enable-psci-cpuidle",
         action="store_true",
@@ -1701,6 +1738,10 @@ def main() -> None:
         help="override cluster-e3 arm,psci-suspend-param (requires --enable-psci-cpuidle)",
     )
     args = ap.parse_args()
+    if args.disable_gpu_coresight != (args.kernel_config is not None):
+        ap.error("--disable-gpu-coresight and --kernel-config must be supplied together")
+    if args.disable_gpu_coresight:
+        check_gpu_coresight_config(args.board, args.kernel_config)
     if args.cpuidle_apss_param is not None and not args.enable_psci_cpuidle:
         ap.error("--cpuidle-apss-param requires --enable-psci-cpuidle")
     cpuidle_apss_param = (
@@ -1730,6 +1771,12 @@ def main() -> None:
         in_dtb.resolve(),
         stock_dtbo.resolve(),
     }
+    if args.kernel_config:
+        config_path = args.kernel_config.resolve()
+        if config_path in {args.out_dtb.with_suffix(".dts").resolve(),
+                           args.out_dtb.with_suffix(".merged.dtb").resolve()}:
+            raise SystemExit("GATE FAIL: DT output aliases kernel config")
+        protected_paths.add(config_path)
     if args.out_dtb.resolve() in protected_paths:
         raise SystemExit("GATE FAIL: output DTB path aliases a stock input")
     if args.report is not None:
@@ -1775,6 +1822,9 @@ def main() -> None:
 
     alloc = PhandleAllocator(used_phandles)
     report = migrate_tree(root, alloc, gcc_map)
+    if args.disable_gpu_coresight:
+        report["gpu_coresight_disabled"] = disable_gpu_coresight(root)
+        report["kernel_config_sha256"] = sha256_file(args.kernel_config)
     report["adc_disabled"] = disable_invalid_adc_channels(root, dtbo_root)
     report["s6e3hc3_global_hbm_injected"] = inject_s6e3hc3_global_hbm(root, dtbo_root)
     if dtbo_root is not None and "oplus,project-id" not in root.props:
@@ -1815,7 +1865,8 @@ def main() -> None:
         # The merged tree is what ABL actually hands to the kernel: verify the
         # disabled-channel stubs survived the stock DTBO merge, otherwise
         # vadc@3100 fails again with -EINVAL and USB stays dead.
-        if report.get("adc_disabled") or report.get("s6e3hc3_global_hbm_injected"):
+        if (args.disable_gpu_coresight or report.get("adc_disabled")
+                or report.get("s6e3hc3_global_hbm_injected")):
             merged_root = parse_dts(
                 subprocess.check_output(
                     [dtc, "-I", "dtb", "-O", "dts", str(merged)],
@@ -1823,6 +1874,9 @@ def main() -> None:
                     text=True,
                 )
             )
+            if args.disable_gpu_coresight:
+                check_gpu_coresight_nodes(merged_root, merged=True)
+                report["gpu_coresight_merged_check"] = "PASS"
             for entry in report.get("adc_disabled", []):
                 path = entry.split(" reg=")[0]
                 node = merged_root.get(path)

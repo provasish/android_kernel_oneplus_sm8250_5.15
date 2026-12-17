@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Host-only unit tests for SM8250 4.19 -> 5.15 DT migration rules."""
 
+from pathlib import Path
+import tempfile
 import unittest
 
 import dt_migrate
@@ -24,6 +26,58 @@ def _build_minimal_dts() -> str:
         '\tpsci {\n\t\tcompatible = "arm,psci-1.0";\n\t\tmethod = "smc";\n\t};\n'
         "};\n"
     )
+
+
+class GpuCoreSightTests(unittest.TestCase):
+    def setUp(self):
+        self.root = dt_migrate.parse_dts(_build_minimal_dts())
+        self.paths = ["/soc/tpdm@6900000", "/soc/funnel@6902000"]
+        for path, name in zip(self.paths, ("coresight-tpdm-gpu", "coresight-funnel-gpu")):
+            key = path.split("/")[-1]
+            node = dt_migrate.DTNode(key)
+            node.props.update({
+                "compatible": '"arm,primecell"',
+                "coresight-name": f'"{name}"',
+                "reg": f'<0x{key.split("@")[1]} 0x1000>',
+            })
+            self.root.get("/soc").children[key] = node
+
+    def test_config_must_explicitly_disable_coresight_on_kebab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / ".config"
+            off = "# CONFIG_CORESIGHT is not set\n"
+            config.write_text(off + "CONFIG_CORESIGHT_TEST=y\n")
+            dt_migrate.check_gpu_coresight_config("kebab", config)
+            with self.assertRaises(SystemExit):
+                dt_migrate.check_gpu_coresight_config("findx3", config)
+            for text in ("", "CONFIG_CORESIGHT=y", "CONFIG_CORESIGHT=m",
+                         off + "CONFIG_CORESIGHT=y"):
+                config.write_text(text)
+                with self.subTest(text=text), self.assertRaises(SystemExit):
+                    dt_migrate.check_gpu_coresight_config("kebab", config)
+
+    def test_validate_both_before_changing_either(self):
+        node = self.root.get(self.paths[1])
+        for key in ("reg", "compatible", "coresight-name"):
+            old = node.props.pop(key)
+            with self.subTest(key=key), self.assertRaises(SystemExit):
+                dt_migrate.disable_gpu_coresight(self.root)
+            self.assertNotIn("status", self.root.get(self.paths[0]).props)
+            node.props[key] = old
+
+    def test_stock_overlay_cannot_restore_or_remove_either_node(self):
+        self.assertEqual(dt_migrate.disable_gpu_coresight(self.root), self.paths)
+        dt_migrate.check_gpu_coresight_nodes(self.root, merged=True)
+        for path in self.paths:
+            node = self.root.get(path)
+            node.props["status"] = '"okay"'
+            with self.assertRaises(SystemExit):
+                dt_migrate.check_gpu_coresight_nodes(self.root, merged=True)
+            node.props["status"] = '"disabled"'
+            del self.root.get("/soc").children[node.name]
+            with self.assertRaises(SystemExit):
+                dt_migrate.check_gpu_coresight_nodes(self.root, merged=True)
+            self.root.get("/soc").children[node.name] = node
 
 
 class PsciCpuidleMigrationTests(unittest.TestCase):
