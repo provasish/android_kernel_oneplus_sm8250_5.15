@@ -6,7 +6,7 @@
 ## 1. 基线快照与汇总统计
 
 - **主审计目标**：`kebab`（`boot` = `boot-kebab-5.15.197-g7b054ef37-sm8250-ksulkm-drv.img` `sha256:7b61e5b9c434`；`vendor` = `vendor-kebab-5.15.197-g7e958cd77-sm8250-drv.img` `sha256:f8698074a9ba`）
-- **本仓参考 HEAD**：`08f41be75b90`（`out/core/.config` 为纯 GKI 核心，tree-in `.ko` 仅 `zram.ko` + `zsmalloc.ko` 2 个）
+- **本仓参考 HEAD**：`502255420f81`（`out/core/.config` 为纯 GKI 核心，tree-in `.ko` 仅 `zram.ko` + `zsmalloc.ko` 2 个）
 - **下游参考基线**：`msm-kernel` `8b939bbf6d30` / `common` `5f6c469e916c`
 
 | 维度 | 总数 | 本仓编译 (`kernel_sm8250_5.15`) | 非本仓编译 | 非本仓占比 |
@@ -27,7 +27,7 @@
 | `common_oot` | 旧 GKI common 环境编译 / 外部 OOT (Audio/WLAN/BT/Oplus BSP) | 45 |
 | `upstream_lkm` | 独立上游 LKM (KernelSU) | 1 |
 
-- **已迁入 `qcom/` 待打包替换（5 个）**：`clk-qcom.ko`, `clk-rpmh.ko`, `gcc-sm8250.ko`, `gpucc-sm8250.ko`, `pci_msm_drv.ko`（当前固定基线镜像仍为 donor 二进制；打包新镜像并重新执行 `generate` 后将自动归类为 `this_repo_qcom`）。
+- **已迁入 `qcom/` 待打包替换（84 个）**：`clk-qcom.ko`, `clk-rpmh.ko`, `cmd-db.ko`, `crypto-qti-common.ko`, `crypto-qti-tz.ko`, `dispcc-sm8250.ko`, `eud.ko`, `frpc-adsprpc.ko`, `gcc-sm8250.ko`, `gdsc-regulator.ko`, `glink_probe.ko`, `gpucc-sm8250.ko`, `icc-bcm-voter.ko`, `icc-debug.ko`, `icc-rpmh.ko`, `iommu-logger.ko`, `llcc-qcom.ko`, `mdss-pll.ko`, `mdt_loader.ko`, `mem_buf_dev.ko`, `mhi_dev_uci.ko`, `minidump.ko`, `msm-tsens-driver.ko`, `msm_dma_iommu_mapping.ko`, `msm_geni_serial.ko`, `msm_performance.ko`, `oplus_mdmrst.ko`, `panel_event_notifier.ko`, `pci_msm_drv.ko`, `phy-generic.ko`, `phy-msm-snps-hs.ko`, `phy-msm-ssusb-qmp.ko`, `phy-qcom-ufs-qmp-v4-kona.ko`, `phy-qcom-ufs-qmp-v4.ko`, `phy-qcom-ufs.ko`, `pinctrl-kona.ko`, `pinctrl-msm.ko`, `pinctrl-spmi-gpio.ko`, `qcom-cpufreq-hw.ko`, `qcom-dcvs.ko`, `qcom-pdc.ko`, `qcom-pmu-lib.ko`, `qcom-scm.ko`, `qcom-spmi-adc5.ko`, `qcom-spmi-pmic.ko`, `qcom-vadc-common.ko`, `qcom_aoss.ko`, `qcom_dma_heaps.ko`, `qcom_glink_smem.ko`, `qcom_glink_spss.ko`, `qcom_hwspinlock.ko`, `qcom_iommu_util.ko`, `qcom_ipc_logging.ko`, `qcom_ipcc.ko`, `qcom_llcc_pmu.ko`, `qcom_pil_info.ko`, `qcom_q6v5.ko`, `qcom_q6v5_pas.ko`, `qcom_ramdump.ko`, `qcom_rpmh.ko`, `qcom_smd.ko`, `qcom_va_minidump.ko`, `qmi_helpers.ko`, `qnoc-kona.ko`, `qnoc-qos.ko`, `qpnp_power_on.ko`, `qrtr-smd.ko`, `qti-regmap-debugfs.ko`, `redriver.ko`, `refgen.ko`, `regmap-spmi.ko`, `rpmh-regulator.ko`, `rproc_qcom_common.ko`, `rtc-pm8xxx.ko`, `sched-walt.ko`, `secure_buffer.ko`, `sensors_ssc.ko`, `sg.ko`, `smem.ko`, `smp2p.ko`, `socinfo.ko`, `spmi-pmic-arb.ko`, `ufs_qcom.ko`, `ufshcd-crypto-qti.ko`（当前固定基线镜像仍为 donor 二进制；打包新镜像并重新执行 `generate` 后将自动归类为 `this_repo_qcom`）。
 
 ### Find X3 (`findx3`) 交叉对比差异
 
