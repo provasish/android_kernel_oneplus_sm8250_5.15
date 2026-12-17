@@ -3838,6 +3838,37 @@ out:
 	return ret;
 }
 
+static void cnss_pci_audit_drv_resume(struct cnss_pci_data *pci_priv,
+				      int mhi_ret)
+{
+	struct pci_dev *pci_dev = pci_priv->pci_dev;
+	struct pci_dev *rp = pcie_find_root_port(pci_dev);
+	struct mhi_controller *mhi_ctrl = pci_priv->mhi_ctrl;
+	u16 vid = 0xffff, did = 0xffff, cmd = 0xffff;
+	u16 pmcsr = 0xffff, msi_ctl = 0xffff;
+	u16 rp_cmd = 0xffff, rp_lnksta = 0xffff;
+
+	pci_read_config_word(pci_dev, PCI_VENDOR_ID, &vid);
+	pci_read_config_word(pci_dev, PCI_DEVICE_ID, &did);
+	pci_read_config_word(pci_dev, PCI_COMMAND, &cmd);
+	if (pci_dev->pm_cap)
+		pci_read_config_word(pci_dev, pci_dev->pm_cap + PCI_PM_CTRL,
+				     &pmcsr);
+	if (pci_dev->msi_cap)
+		pci_read_config_word(pci_dev, pci_dev->msi_cap + PCI_MSI_FLAGS,
+				     &msi_ctl);
+	if (rp) {
+		pci_read_config_word(rp, PCI_COMMAND, &rp_cmd);
+		pcie_capability_read_word(rp, PCI_EXP_LNKSTA, &rp_lnksta);
+	}
+
+	cnss_pr_info("DRV resume audit: ep=%04x:%04x cmd=0x%04x pmcsr=0x%04x msi=0x%04x rp_cmd=0x%04x lnksta=0x%04x mhi_ret=%d mhi(dev=%d pm=0x%x ee=%d)\n",
+		     vid, did, cmd, pmcsr, msi_ctl, rp_cmd, rp_lnksta, mhi_ret,
+		     mhi_ctrl ? (int)mhi_ctrl->dev_state : -1,
+		     mhi_ctrl ? mhi_ctrl->pm_state : 0,
+		     mhi_ctrl ? (int)mhi_ctrl->ee : -1);
+}
+
 int cnss_pci_resume_bus(struct cnss_pci_data *pci_priv)
 {
 	struct pci_dev *pci_dev = pci_priv->pci_dev;
@@ -3891,6 +3922,8 @@ skip_enable_pci:
 		cnss_pr_err("Failed to resume MHI state (%s), err = %d\n",
 			    pci_priv->drv_connected_last ? "DRV fast" : "normal",
 			    ret);
+	if (pci_priv->drv_connected_last)
+		cnss_pci_audit_drv_resume(pci_priv, ret);
 out:
 	return ret;
 }
@@ -3911,6 +3944,22 @@ static int cnss_pci_suspend(struct device *dev)
 
 	if (!cnss_is_device_powered_on(plat_priv))
 		goto out;
+
+	/*
+	 * When cnss_pm_domain overrides pci_dev_pm_ops, __device_suspend()
+	 * does not resume a runtime-suspended endpoint before invoking
+	 * cnss_pci_suspend(). Bring it back to active first so host driver
+	 * WoW suspend runs on a live link.
+	 */
+	if (plat_priv->use_pm_domain && pm_runtime_suspended(dev)) {
+		ret = pm_runtime_resume(dev);
+		if (ret < 0) {
+			cnss_pr_err("Failed to runtime-resume before system suspend, err = %d\n",
+				    ret);
+			goto out;
+		}
+		ret = 0;
+	}
 
 	/* No mhi state bit set if only finish pcie enumeration,
 	 * so test_bit is not applicable to check if it is INIT state.
@@ -7311,6 +7360,18 @@ static int cnss_pci_probe(struct pci_dev *pci_dev,
 	/* update drv support flag */
 	cnss_pci_update_drv_supported(pci_priv);
 
+	/*
+	 * On SM8250 QCA6390 with ADSP PCIe DRV enabled, bypass generic
+	 * pci_dev_pm_ops via cnss_pm_domain so the PCI core never accesses
+	 * RC0 config space while ADSP owns the link during suspend/resume.
+	 */
+	if (!plat_priv->use_pm_domain && pci_priv->drv_supported &&
+	    pci_dev->device == QCA6390_DEVICE_ID) {
+		plat_priv->use_pm_domain = 1;
+		dev->pm_domain = &cnss_pm_domain;
+		cnss_pr_info("Enabled cnss_pm_domain for QCA6390 DRV\n");
+	}
+
 	cnss_update_supported_link_info(pci_priv);
 
 	ret = cnss_reg_pci_event(pci_priv);
@@ -7393,6 +7454,8 @@ unregister_ramdump:
 unregister_subsys:
 	cnss_unregister_subsys(plat_priv);
 reset_ctx:
+	if (dev->pm_domain == &cnss_pm_domain)
+		dev->pm_domain = NULL;
 	plat_priv->bus_priv = NULL;
 out:
 	return ret;
@@ -7404,6 +7467,8 @@ static void cnss_pci_remove(struct pci_dev *pci_dev)
 	struct cnss_plat_data *plat_priv =
 		cnss_bus_dev_to_plat_priv(&pci_dev->dev);
 
+	if (pci_dev->dev.pm_domain == &cnss_pm_domain)
+		pci_dev->dev.pm_domain = NULL;
 	clear_bit(CNSS_PCI_PROBE_DONE, &plat_priv->driver_state);
 	cnss_pci_unregister_driver_hdlr(pci_priv);
 	cnss_pci_free_aux_mem(pci_priv);
