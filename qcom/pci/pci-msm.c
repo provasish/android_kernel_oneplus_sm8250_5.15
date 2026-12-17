@@ -1209,7 +1209,7 @@ static struct msm_pcie_vreg_info_t msm_pcie_vreg_info[MSM_PCIE_MAX_VREG] = {
  * SM8250 diagnostic: keep the APPS votes on the PHY analog rails across the
  * ADSP DRV hand-off instead of relying on the DRV subsystem to hold them.
  */
-static bool drv_keep_phy_vreg = true;
+static bool drv_keep_phy_vreg;
 module_param(drv_keep_phy_vreg, bool, 0644);
 MODULE_PARM_DESC(drv_keep_phy_vreg, "Keep vreg-0p9/vreg-1p2 (vreg-1p8 on legacy DT) enabled while RC is under DRV");
 
