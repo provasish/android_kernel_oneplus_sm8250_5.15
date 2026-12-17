@@ -1,28 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * SM8250 (Kona) APSS RSC PDC Wakeup Timer Programming Driver (Linux 5.15)
+ * SM8250 (Kona) APSS RSC PDC Wakeup Timer Programming Driver (v2, Linux 5.15)
  *
- * Stock SM8250 4.19 TZ firmware relies on HLOS to program the next broadcast
- * timer wakeup timestamp into APSS RSC DRV-2's write-only PDC registers
- * (RSC_PDC_DRV_DATA at +0x38/+0x40, handled in 4.19 by system_pm.c).
+ * Stock SM8250 4.19 TZ firmware expects HLOS to program APSS RSC DRV-2's
+ * write-only PDC wakeup timer registers (RSC_PDC_DRV_DATA at +0x38/+0x40)
+ * before APSS power collapse; otherwise APSS RSC falls through within ~23 us
+ * (pd_end valid=0) and blocks APSS/CXSD/AOSD power collapse.
  *
- * Linux 5.15 removed system_pm.c, leaving RSC_PDC_DRV_DATA stale; APSS RSC
- * power-down sequences consequently fall through within ~23 us (pd_end
- * valid=0) and block APSS/CXSD/AOSD power collapse.
+ * On Linux 5.15, arch_mem_timer (SPI 38) is wired directly to GICv3 rather
+ * than PDC, so allowing APSS power collapse during normal cpuidle with an
+ * infinite (~0ULL) PDC timeout risks a silent unrecoverable hang. During
+ * s2idle, however, all CPUs enter __psci_enter_domain_idle_state(..., true)
+ * with arch_mem_timer disabled (CNTV_CTL=0x0) and wake via PDC-backed IRQs
+ * (PMIC RTC, PON power key, PCIe wake, etc.).
  *
- * This driver resolves apps_rsc DRV-2 and the active arm,armv7-timer-mem
- * frame purely from Device Tree, and on last-CPU CPU_PM_ENTER (priority 0,
- * after rpmh-rsc flushes SLEEP/WAKE TCSes at INT_MAX) writes the current
- * CNTV_CVAL (or ~0ULL when broadcast timer is masked/disabled during s2idle)
- * to RSC_PDC_DRV_DATA.
+ * This driver hooks android_vh_cpuidle_psci_enter/exit to strictly separate
+ * s2idle from normal cpuidle:
+ *  - s2idle last-CPU enter: write ~0ULL (0x80ffffff / 0xffffffff) so APSS
+ *    RSC commits full power collapse (pd_end) and stays down until a PDC IRQ.
+ *  - normal cpuidle last-CPU enter: write expired CNTVCT ('now') so normal
+ *    idle never inherits a stale infinite PDC timeout.
+ *  - s2idle first-CPU exit, PM_POST_SUSPEND, reboot, and module exit: clear
+ *    RSC_PDC_DRV_DATA back to expired CNTVCT ('now').
  *
- * WARNING: Never read RSC_PDC_DRV_DATA (+0x38/+0x40); those offsets are
- * write-only under SM8250 TZ XPU policy.
+ * WARNING:
+ *  - Never read RSC_PDC_DRV_DATA (+0x38/+0x40); write-only under TZ XPU.
+ *  - Never read APSS master stats (0x0b221200) here; leave valid-bit latch
+ *    ownership exclusively to sm8250_sleep_stats.
  */
 
 #include <linux/atomic.h>
 #include <linux/bitops.h>
-#include <linux/cpu_pm.h>
+#include <linux/cpuidle.h>
 #include <linux/cpumask.h>
 #include <linux/debugfs.h>
 #include <linux/io.h>
@@ -33,18 +42,19 @@
 #include <linux/reboot.h>
 #include <linux/seq_file.h>
 #include <linux/string.h>
+#include <linux/suspend.h>
 #include <clocksource/arm_arch_timer.h>
+#include <trace/hooks/cpuidle_psci.h>
 
 /* APSS RSC DRV-2 register offsets (ver 2.7 / SM8250) */
 #define RSC_DRV2_MAP_SIZE	0x100
 #define RSC_DRV_ID_OFF		0x00
 #define RSC_SOLVER_CFG_OFF	0x04
 #define RSC_HW_SOLVER_BIT	BIT(24)
-#define RSC_PRNT_CHLD_OFF	0x0c
 #define RSC_PDC_DRV_DATA0	0x38 /* write-only: valid | upper 24b */
 #define RSC_PDC_DRV_DATA1	0x40 /* write-only: lower 32b */
 
-/* ARM memory-mapped architectural timer virtual frame offsets */
+/* Optional ARM memory-mapped timer virtual frame offsets (telemetry only) */
 #define MEM_TIMER_MIN_SIZE	0x40
 #define TMR_CNTVCT_LO		0x08
 #define TMR_CNTVCT_HI		0x0c
@@ -56,13 +66,11 @@
 
 #define PDC_TIME_VALID_BIT	BIT(31)
 #define PDC_TIME_UPPER_MASK	0x00ffffffU
-#define ARCH_TIMER_ENABLE	BIT(0)
-#define ARCH_TIMER_IMASK	BIT(1)
 
 static bool enabled = true;
 module_param(enabled, bool, 0644);
 MODULE_PARM_DESC(enabled,
-		 "Program APSS RSC PDC wakeup timer on last-CPU CPU_PM_ENTER (default=1)");
+		 "Program APSS RSC PDC wakeup timer (~0ULL) on last-CPU s2idle entry (default=1)");
 
 static void __iomem *rsc_base;
 static void __iomem *tmr_base;
@@ -72,93 +80,108 @@ static u32 rsc_drv_id;
 static u32 tmr_frame_num;
 static struct dentry *dbg_dir;
 
-static DEFINE_PER_CPU(bool, cpu_entered_pm);
-static atomic_t cpus_in_pm = ATOMIC_INIT(0);
-static atomic64_t last_cpu_entries = ATOMIC64_INIT(0);
-static atomic64_t pdc_writes = ATOMIC64_INIT(0);
-static atomic64_t pdc_writes_inf = ATOMIC64_INIT(0);
-static u32 last_cmd0;
-static u32 last_cmd1;
-static u32 last_ctl;
-static u64 last_write_now;
-static bool cpu_pm_registered;
+static DEFINE_PER_CPU(bool, cpu_in_psci);
+static atomic_t cpus_in_psci = ATOMIC_INIT(0);
+static atomic_t pdc_armed_inf = ATOMIC_INIT(0);
+
+static atomic64_t s2idle_last_entries = ATOMIC64_INIT(0);
+static atomic64_t s2idle_pdc_writes = ATOMIC64_INIT(0);
+static atomic64_t s2idle_pdc_clears = ATOMIC64_INIT(0);
+static atomic64_t normal_last_entries = ATOMIC64_INIT(0);
+static atomic64_t normal_pdc_clears = ATOMIC64_INIT(0);
+static atomic64_t post_suspend_clears = ATOMIC64_INIT(0);
+
+static u32 last_s2_ctl;
+static u64 last_s2_write_now;
+static bool hooks_registered;
+static bool pm_registered;
 static bool reboot_registered;
 
-static void read_mem_timer_cval(u32 *lo, u32 *hi, u32 *ctl_out)
+static void write_pdc_raw(u32 lo, u32 hi)
 {
-	u32 vctl = readl_relaxed(tmr_base + TMR_CNTV_CTL);
-
-	*ctl_out = vctl;
-	if ((vctl & ARCH_TIMER_ENABLE) && !(vctl & ARCH_TIMER_IMASK)) {
-		*lo = readl_relaxed(tmr_base + TMR_CNTV_CVAL_LO);
-		*hi = readl_relaxed(tmr_base + TMR_CNTV_CVAL_HI);
-	} else {
-		*lo = ~0U;
-		*hi = ~0U;
-	}
-}
-
-static void program_pdc_wakeup(void)
-{
-	u32 lo, hi, ctl, cmd0, cmd1;
-
-	read_mem_timer_cval(&lo, &hi, &ctl);
-	cmd0 = (hi & PDC_TIME_UPPER_MASK) | PDC_TIME_VALID_BIT;
-	cmd1 = lo;
+	u32 cmd0 = (hi & PDC_TIME_UPPER_MASK) | PDC_TIME_VALID_BIT;
 
 	/* Write-only RSC PDC wakeup registers; do not read back. */
 	writel_relaxed(cmd0, rsc_base + RSC_PDC_DRV_DATA0);
-	writel_relaxed(cmd1, rsc_base + RSC_PDC_DRV_DATA1);
+	writel_relaxed(lo, rsc_base + RSC_PDC_DRV_DATA1);
 	mb();
-
-	last_cmd0 = cmd0;
-	last_cmd1 = cmd1;
-	last_ctl = ctl;
-	last_write_now = __arch_counter_get_cntvct();
-	atomic64_inc(&pdc_writes);
-	if (lo == ~0U && hi == ~0U)
-		atomic64_inc(&pdc_writes_inf);
 }
 
-static int pdc_cpu_pm_cb(struct notifier_block *nb, unsigned long action,
-			 void *unused)
+static void write_pdc_expired_now(void)
 {
-	switch (action) {
-	case CPU_PM_ENTER:
-		if (!__this_cpu_read(cpu_entered_pm)) {
-			int cur = atomic_inc_return(&cpus_in_pm);
+	u64 now = __arch_counter_get_cntvct();
 
-			__this_cpu_write(cpu_entered_pm, true);
-			if (cur >= num_online_cpus()) {
-				atomic64_inc(&last_cpu_entries);
-				if (READ_ONCE(enabled))
-					program_pdc_wakeup();
-			}
-		}
-		break;
-	case CPU_PM_ENTER_FAILED:
-	case CPU_PM_EXIT:
-		if (__this_cpu_read(cpu_entered_pm)) {
-			__this_cpu_write(cpu_entered_pm, false);
-			atomic_dec(&cpus_in_pm);
-		}
-		break;
-	default:
-		break;
+	write_pdc_raw((u32)now, (u32)(now >> 32));
+	atomic_set(&pdc_armed_inf, 0);
+}
+
+static void pdc_psci_enter(void *unused, struct cpuidle_device *dev, bool s2idle)
+{
+	int cur;
+
+	if (__this_cpu_read(cpu_in_psci))
+		return;
+	__this_cpu_write(cpu_in_psci, true);
+	cur = atomic_inc_return(&cpus_in_psci);
+	if (cur < num_online_cpus())
+		return;
+
+	if (!READ_ONCE(enabled)) {
+		if (atomic_read(&pdc_armed_inf))
+			write_pdc_expired_now();
+		return;
 	}
 
-	return NOTIFY_OK;
+	if (s2idle) {
+		atomic64_inc(&s2idle_last_entries);
+		if (tmr_base)
+			last_s2_ctl = readl_relaxed(tmr_base + TMR_CNTV_CTL);
+		last_s2_write_now = __arch_counter_get_cntvct();
+		write_pdc_raw(~0U, ~0U);
+		atomic_set(&pdc_armed_inf, 1);
+		atomic64_inc(&s2idle_pdc_writes);
+	} else {
+		atomic64_inc(&normal_last_entries);
+		write_pdc_expired_now();
+		atomic64_inc(&normal_pdc_clears);
+	}
 }
 
-static struct notifier_block pdc_cpu_pm_nb = {
-	.notifier_call = pdc_cpu_pm_cb,
-	.priority = 0,
+static void pdc_psci_exit(void *unused, struct cpuidle_device *dev, bool s2idle)
+{
+	int prev;
+
+	if (!__this_cpu_read(cpu_in_psci))
+		return;
+	prev = atomic_fetch_sub(1, &cpus_in_psci);
+	__this_cpu_write(cpu_in_psci, false);
+
+	if (s2idle && prev >= num_online_cpus()) {
+		write_pdc_expired_now();
+		atomic64_inc(&s2idle_pdc_clears);
+	}
+}
+
+static int pdc_pm_cb(struct notifier_block *nb, unsigned long event,
+		     void *unused)
+{
+	if (event == PM_POST_SUSPEND) {
+		write_pdc_expired_now();
+		atomic64_inc(&post_suspend_clears);
+	}
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block pdc_pm_nb = {
+	.notifier_call = pdc_pm_cb,
 };
 
 static int pdc_reboot_cb(struct notifier_block *nb, unsigned long action,
 			 void *unused)
 {
 	WRITE_ONCE(enabled, false);
+	if (rsc_base)
+		write_pdc_expired_now();
 	return NOTIFY_DONE;
 }
 
@@ -169,31 +192,41 @@ static struct notifier_block pdc_reboot_nb = {
 static int sm8250_pdc_wakeup_show(struct seq_file *s, void *unused)
 {
 	u64 now = __arch_counter_get_cntvct();
-	u32 cnt_lo = readl_relaxed(tmr_base + TMR_CNTVCT_LO);
-	u32 cnt_hi = readl_relaxed(tmr_base + TMR_CNTVCT_HI);
-	u32 cntfrq = readl_relaxed(tmr_base + TMR_CNTFRQ);
-	u32 v_lo = readl_relaxed(tmr_base + TMR_CNTV_CVAL_LO);
-	u32 v_hi = readl_relaxed(tmr_base + TMR_CNTV_CVAL_HI);
-	u32 v_tval = readl_relaxed(tmr_base + TMR_CNTV_TVAL);
-	u32 v_ctl = readl_relaxed(tmr_base + TMR_CNTV_CTL);
 	u32 drv_id = readl_relaxed(rsc_base + RSC_DRV_ID_OFF);
 	u32 solver = readl_relaxed(rsc_base + RSC_SOLVER_CFG_OFF);
 
-	seq_printf(s, "enabled         = %d\n", READ_ONCE(enabled) ? 1 : 0);
+	seq_printf(s, "version         = v2-s2idle-only\n");
+	seq_printf(s, "enabled         = %d  armed_inf=%d\n",
+		   READ_ONCE(enabled) ? 1 : 0, atomic_read(&pdc_armed_inf));
 	seq_printf(s, "rsc_drv         = %pa (drv-%u id=0x%08x solver=0x%08x)\n",
 		   &rsc_phys, rsc_drv_id, drv_id, solver);
-	seq_printf(s, "mem_timer_frame = %pa (frame=%u cntfrq=%u)\n",
-		   &tmr_phys, tmr_frame_num, cntfrq);
-	seq_printf(s, "cntvct_now      = %llu  tmr_cntvct=%llu\n",
-		   now, (((u64)cnt_hi) << 32) | cnt_lo);
-	seq_printf(s, "tmr_cntv        : ctl=0x%08x tval=%d cval=%llu\n",
-		   v_ctl, (s32)v_tval, (((u64)v_hi) << 32) | v_lo);
-	seq_printf(s, "last_cpu_entries= %lld  pdc_writes=%lld  pdc_writes_inf=%lld\n",
-		   (long long)atomic64_read(&last_cpu_entries),
-		   (long long)atomic64_read(&pdc_writes),
-		   (long long)atomic64_read(&pdc_writes_inf));
-	seq_printf(s, "last_write      : cmd0=0x%08x cmd1=0x%08x ctl=0x%x now=%llu\n",
-		   last_cmd0, last_cmd1, last_ctl, last_write_now);
+	if (tmr_base) {
+		u32 cnt_lo = readl_relaxed(tmr_base + TMR_CNTVCT_LO);
+		u32 cnt_hi = readl_relaxed(tmr_base + TMR_CNTVCT_HI);
+		u32 cntfrq = readl_relaxed(tmr_base + TMR_CNTFRQ);
+		u32 v_lo = readl_relaxed(tmr_base + TMR_CNTV_CVAL_LO);
+		u32 v_hi = readl_relaxed(tmr_base + TMR_CNTV_CVAL_HI);
+		u32 v_tval = readl_relaxed(tmr_base + TMR_CNTV_TVAL);
+		u32 v_ctl = readl_relaxed(tmr_base + TMR_CNTV_CTL);
+
+		seq_printf(s, "mem_timer_frame = %pa (frame=%u cntfrq=%u)\n",
+			   &tmr_phys, tmr_frame_num, cntfrq);
+		seq_printf(s, "cntvct_now      = %llu  tmr_cntvct=%llu\n",
+			   now, (((u64)cnt_hi) << 32) | cnt_lo);
+		seq_printf(s, "tmr_cntv        : ctl=0x%08x tval=%d cval=%llu\n",
+			   v_ctl, (s32)v_tval, (((u64)v_hi) << 32) | v_lo);
+	} else {
+		seq_printf(s, "cntvct_now      = %llu\n", now);
+	}
+	seq_printf(s, "s2idle          : last=%lld writes=%lld clears=%lld post_susp_clears=%lld (last_ctl=0x%x now=%llu)\n",
+		   (long long)atomic64_read(&s2idle_last_entries),
+		   (long long)atomic64_read(&s2idle_pdc_writes),
+		   (long long)atomic64_read(&s2idle_pdc_clears),
+		   (long long)atomic64_read(&post_suspend_clears),
+		   last_s2_ctl, last_s2_write_now);
+	seq_printf(s, "normal_idle     : last=%lld clears=%lld\n",
+		   (long long)atomic64_read(&normal_last_entries),
+		   (long long)atomic64_read(&normal_pdc_clears));
 	return 0;
 }
 
@@ -289,12 +322,6 @@ static int __init sm8250_pdc_wakeup_init(void)
 		return ret;
 	}
 
-	ret = resolve_mem_timer_frame(&tmr_res, &tmr_frame_num);
-	if (ret) {
-		pr_err("sm8250_pdc_wakeup: armv7-timer-mem frame not found (%d)\n", ret);
-		return ret;
-	}
-
 	rsc_base = ioremap(rsc_res.start, RSC_DRV2_MAP_SIZE);
 	if (!rsc_base)
 		return -ENOMEM;
@@ -307,23 +334,33 @@ static int __init sm8250_pdc_wakeup_init(void)
 		rsc_base = NULL;
 		return -ENODEV;
 	}
+	rsc_phys = rsc_res.start;
 
-	tmr_base = ioremap(tmr_res.start, resource_size(&tmr_res));
-	if (!tmr_base) {
-		iounmap(rsc_base);
-		rsc_base = NULL;
-		return -ENOMEM;
+	if (!resolve_mem_timer_frame(&tmr_res, &tmr_frame_num)) {
+		tmr_base = ioremap(tmr_res.start, resource_size(&tmr_res));
+		if (tmr_base)
+			tmr_phys = tmr_res.start;
 	}
 
-	rsc_phys = rsc_res.start;
-	tmr_phys = tmr_res.start;
+	/* Ensure RSC_PDC_DRV_DATA starts disarmed before hooks attach. */
+	write_pdc_expired_now();
 
-	ret = cpu_pm_register_notifier(&pdc_cpu_pm_nb);
+	ret = register_trace_android_vh_cpuidle_psci_enter(pdc_psci_enter, NULL);
 	if (ret) {
-		pr_err("sm8250_pdc_wakeup: cpu_pm_register_notifier failed (%d)\n", ret);
+		pr_err("sm8250_pdc_wakeup: register psci_enter hook failed (%d)\n", ret);
 		goto err_unmap;
 	}
-	cpu_pm_registered = true;
+
+	ret = register_trace_android_vh_cpuidle_psci_exit(pdc_psci_exit, NULL);
+	if (ret) {
+		pr_err("sm8250_pdc_wakeup: register psci_exit hook failed (%d)\n", ret);
+		unregister_trace_android_vh_cpuidle_psci_enter(pdc_psci_enter, NULL);
+		goto err_unmap;
+	}
+	hooks_registered = true;
+
+	if (!register_pm_notifier(&pdc_pm_nb))
+		pm_registered = true;
 
 	if (!register_reboot_notifier(&pdc_reboot_nb))
 		reboot_registered = true;
@@ -333,14 +370,16 @@ static int __init sm8250_pdc_wakeup_init(void)
 		debugfs_create_file("status", 0444, dbg_dir, NULL,
 				    &sm8250_pdc_wakeup_fops);
 
-	pr_info("sm8250_pdc_wakeup: active (rsc=%pa drv-%u timer=%pa frame=%u enabled=%d)\n",
+	pr_info("sm8250_pdc_wakeup: v2 s2idle-only active (rsc=%pa drv-%u timer=%pa frame=%u enabled=%d)\n",
 		&rsc_phys, rsc_drv_id, &tmr_phys, tmr_frame_num,
 		enabled ? 1 : 0);
 	return 0;
 
 err_unmap:
-	iounmap(tmr_base);
-	tmr_base = NULL;
+	if (tmr_base) {
+		iounmap(tmr_base);
+		tmr_base = NULL;
+	}
 	iounmap(rsc_base);
 	rsc_base = NULL;
 	return ret;
@@ -354,24 +393,31 @@ static void __exit sm8250_pdc_wakeup_exit(void)
 		unregister_reboot_notifier(&pdc_reboot_nb);
 		reboot_registered = false;
 	}
-	if (cpu_pm_registered) {
-		cpu_pm_unregister_notifier(&pdc_cpu_pm_nb);
-		cpu_pm_registered = false;
+	if (pm_registered) {
+		unregister_pm_notifier(&pdc_pm_nb);
+		pm_registered = false;
+	}
+	if (hooks_registered) {
+		unregister_trace_android_vh_cpuidle_psci_exit(pdc_psci_exit, NULL);
+		unregister_trace_android_vh_cpuidle_psci_enter(pdc_psci_enter, NULL);
+		hooks_registered = false;
+	}
+	if (rsc_base) {
+		write_pdc_expired_now();
+		iounmap(rsc_base);
+		rsc_base = NULL;
 	}
 	if (tmr_base) {
 		iounmap(tmr_base);
 		tmr_base = NULL;
 	}
-	if (rsc_base) {
-		iounmap(rsc_base);
-		rsc_base = NULL;
-	}
-	pr_info("sm8250_pdc_wakeup: unloaded (writes=%lld inf=%lld)\n",
-		(long long)atomic64_read(&pdc_writes),
-		(long long)atomic64_read(&pdc_writes_inf));
+	pr_info("sm8250_pdc_wakeup: v2 unloaded (s2_writes=%lld s2_clears=%lld norm_clears=%lld)\n",
+		(long long)atomic64_read(&s2idle_pdc_writes),
+		(long long)atomic64_read(&s2idle_pdc_clears),
+		(long long)atomic64_read(&normal_pdc_clears));
 }
 
 module_init(sm8250_pdc_wakeup_init);
 module_exit(sm8250_pdc_wakeup_exit);
-MODULE_DESCRIPTION("SM8250 APSS RSC PDC Wakeup Timer Programming Driver");
+MODULE_DESCRIPTION("SM8250 APSS RSC PDC Wakeup Timer Programming Driver (s2idle-only v2)");
 MODULE_LICENSE("GPL v2");
