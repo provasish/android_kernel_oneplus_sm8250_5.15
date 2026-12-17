@@ -242,11 +242,11 @@ static void cnss_pci_event_cb(struct msm_pcie_notify *notify)
 		complete(&pci_priv->wake_event_complete);
 		break;
 	case MSM_PCIE_EVENT_DRV_CONNECT:
-		cnss_pr_dbg("DRV subsystem is connected\n");
+		cnss_pr_info("DRV subsystem is connected\n");
 		cnss_pci_set_drv_connected(pci_priv, 1);
 		break;
 	case MSM_PCIE_EVENT_DRV_DISCONNECT:
-		cnss_pr_dbg("DRV subsystem is disconnected\n");
+		cnss_pr_info("DRV subsystem is disconnected\n");
 		if (cnss_pci_get_auto_suspended(pci_priv))
 			cnss_pci_pm_request_resume(pci_priv);
 		cnss_pci_set_drv_connected(pci_priv, 0);
@@ -293,12 +293,28 @@ int cnss_wlan_adsp_pc_enable(struct cnss_pci_data *pci_priv,
 			     bool control)
 {
 	struct pci_dev *pci_dev = pci_priv->pci_dev;
+	struct pci_dev *root_port = pcie_find_root_port(pci_dev);
+	struct device_node *rc_node = (root_port && root_port->dev.of_node) ?
+				      root_port->dev.of_node->parent : NULL;
 	int ret = 0;
 	u32 pm_options = PM_OPTIONS_DEFAULT;
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
 	if (!cnss_pci_get_drv_supported(pci_priv))
 		return 0;
+
+	/*
+	 * SM8250 4.19 ADSP pcie_drv firmware only implements DRV ENABLE/DISABLE
+	 * (0xc0000000/0xc0000001) and does not implement extended DRV_PC_CTRL
+	 * commands (0xc0000007/0xc0000008). Skip DRV_PC_CTRL on legacy DRV
+	 * root complexes identified by SM8250 DT compatibility properties.
+	 */
+	if (rc_node &&
+	    (of_property_read_bool(rc_node, "qcom,gdsc-clk-drv-ss-nonvotable") ||
+	     of_find_property(rc_node, "qcom,l1ss-sleep-disable", NULL))) {
+		plat_priv->adsp_pc_enabled = control;
+		return 0;
+	}
 
 	if (plat_priv->adsp_pc_enabled == control) {
 		cnss_pr_dbg("ADSP power collapse already %s\n",

@@ -13,6 +13,8 @@
 #include <linux/mhi.h>
 #if IS_ENABLED(CONFIG_MHI_BUS_MISC)
 #include <linux/mhi_misc.h>
+#elif IS_ENABLED(CONFIG_CNSS2_MHI_FAST_PM)
+#include <linux/mhi_fast_pm.h>
 #endif
 #if IS_ENABLED(CONFIG_PCI_MSM)
 #include <linux/msm_pcie.h>

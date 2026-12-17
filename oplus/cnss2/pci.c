@@ -865,18 +865,29 @@ static bool cnss_mhi_scan_rddm_cookie(struct cnss_pci_data *pci_priv,
 static int cnss_mhi_pm_fast_suspend(struct cnss_pci_data *pci_priv,
 				    bool notify_clients)
 {
+#if IS_ENABLED(CONFIG_CNSS2_MHI_FAST_PM)
+	return mhi_pm_fast_suspend(pci_priv->mhi_ctrl, notify_clients);
+#else
 	return -EOPNOTSUPP;
+#endif
 }
 
 static int cnss_mhi_pm_fast_resume(struct cnss_pci_data *pci_priv,
 				   bool notify_clients)
 {
+#if IS_ENABLED(CONFIG_CNSS2_MHI_FAST_PM)
+	return mhi_pm_fast_resume(pci_priv->mhi_ctrl, notify_clients);
+#else
 	return -EOPNOTSUPP;
+#endif
 }
 
 static void cnss_mhi_set_m2_timeout_ms(struct cnss_pci_data *pci_priv,
 				       u32 timeout)
 {
+#if IS_ENABLED(CONFIG_CNSS2_MHI_FAST_PM)
+	mhi_set_m2_timeout_ms(pci_priv->mhi_ctrl, timeout);
+#endif
 }
 
 static int cnss_mhi_device_get_sync_atomic(struct cnss_pci_data *pci_priv,
@@ -3811,13 +3822,18 @@ skip_disable_pci:
 	return 0;
 
 resume_mhi:
-	if (!pci_is_enabled(pci_dev))
-		if (pci_enable_device(pci_dev))
-			cnss_pr_err("Failed to enable PCI device\n");
-	if (pci_priv->saved_state)
-		cnss_set_pci_config_space(pci_priv, RESTORE_PCI_CONFIG_SPACE);
-	pci_set_master(pci_dev);
-	cnss_pci_set_mhi_state(pci_priv, CNSS_MHI_RESUME);
+	if (!pci_priv->drv_connected_last) {
+		if (!pci_is_enabled(pci_dev))
+			if (pci_enable_device(pci_dev))
+				cnss_pr_err("Failed to enable PCI device\n");
+		if (pci_priv->saved_state)
+			cnss_set_pci_config_space(pci_priv,
+						  RESTORE_PCI_CONFIG_SPACE);
+		pci_set_master(pci_dev);
+	}
+	if (cnss_pci_set_mhi_state(pci_priv, CNSS_MHI_RESUME))
+		cnss_pr_err("Failed to roll back MHI state after bus suspend error (%s)\n",
+			    pci_priv->drv_connected_last ? "DRV fast" : "normal");
 out:
 	return ret;
 }
@@ -3870,7 +3886,11 @@ int cnss_pci_resume_bus(struct cnss_pci_data *pci_priv)
 	pci_set_master(pci_dev);
 
 skip_enable_pci:
-	cnss_pci_set_mhi_state(pci_priv, CNSS_MHI_RESUME);
+	ret = cnss_pci_set_mhi_state(pci_priv, CNSS_MHI_RESUME);
+	if (ret)
+		cnss_pr_err("Failed to resume MHI state (%s), err = %d\n",
+			    pci_priv->drv_connected_last ? "DRV fast" : "normal",
+			    ret);
 out:
 	return ret;
 }
