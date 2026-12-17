@@ -482,6 +482,11 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             pcie.props["bus-range"] = "<0x00 0x01>"
             if pcie_path == "/soc/qcom,pcie@1c00000":
                 pcie.props["qcom,config-recovery"] = None
+                if "qcom,drv-supported" in pcie.props or "qcom,drv-name" in pcie.props:
+                    pcie.props["qcom,drv-name"] = '"lpass"'
+                    pcie.props.setdefault("qcom,drv-l1ss-timeout-us", "<0x2710>")
+                    pcie.props["qcom,l1ss-sleep-disable"] = "<0x01>"
+                    pcie.props["qcom,gdsc-clk-drv-ss-nonvotable"] = None
             report["pcie_fixed"].append(pcie_path)
 
     cnss = root.get("/soc/qcom,cnss-qca6390@b0000000")
