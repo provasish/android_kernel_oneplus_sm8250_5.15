@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) SCM, Secure Memory, Minidump, IOMMU Util & DMA-Buf Heaps DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
+# plus SM8250 qcom-scm kexec/shmbridge-nodt & secure_buffer Kona DMA device patches.
+
+LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
+ccflags-y += -I$(src) \
+	-DCONFIG_QCOM_SCM_MODULE=1 \
+	-DCONFIG_QTEE_SHM_BRIDGE=1 \
+	-DCONFIG_QCOM_SECURE_BUFFER_MODULE=1 \
+	-DCONFIG_QCOM_MDT_LOADER_MODULE=1 \
+	-DCONFIG_QCOM_LLCC_MODULE=1 \
+	-DCONFIG_QCOM_SMEM_MODULE=1 \
+	-DCONFIG_QTI_CRYPTO_COMMON_MODULE=1 \
+	-DCONFIG_QCOM_MINIDUMP_MODULE=1 \
+	-DCONFIG_MINIDUMP_MAX_ENTRIES=200 \
+	-DCONFIG_QCOM_MINIDUMP_SMEM=1 \
+	-DCONFIG_QCOM_MINIDUMP_PANIC_DUMP=1 \
+	-DCONFIG_QCOM_MINIDUMP_PANIC_CPU_CONTEXT=1 \
+	-DCONFIG_QCOM_MINIDUMP_FTRACE=1 \
+	-DCONFIG_QCOM_MINIDUMP_PSTORE=1 \
+	-DCONFIG_QCOM_VA_MINIDUMP_MODULE=1 \
+	-DCONFIG_QCOM_MEM_BUF_MODULE=1 \
+	-DCONFIG_QCOM_MEM_BUF_DEV_MODULE=1 \
+	-DCONFIG_QCOM_LAZY_MAPPING_MODULE=1 \
+	-DCONFIG_QTI_IOMMU_SUPPORT_MODULE=1 \
+	-DCONFIG_QCOM_IOMMU_UTIL_MODULE=1 \
+	-DCONFIG_IOMMU_IO_PGTABLE_FAST=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_MODULE=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_SYSTEM=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_SYSTEM_SECURE=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_SYSTEM_UNCACHED=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_CMA=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_CARVEOUT=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_BITSTREAM_CONTIG=1 \
+	-DCONFIG_QCOM_DMABUF_HEAPS_PAGE_POOL_REFILL=1 \
+	-Wno-shift-count-overflow
+
+CFLAGS_minidump_log.o := -I$(srctree)/kernel/sched
+CFLAGS_minidump_memory.o := -I$(srctree)/mm
+CFLAGS_qcom-io-pgtable-arm.o := -I$(srctree)/drivers/iommu
+CFLAGS_io-pgtable-fast.o := -I$(srctree)/drivers/iommu
+CFLAGS_dma-mapping-fast.o := -I$(srctree)/drivers/iommu
+CFLAGS_qcom-dma-iommu-generic.o := -I$(srctree)/drivers/iommu
+
+obj-m += qcom-scm.o
+qcom-scm-y := qcom_scm.o qcom_scm-smc.o qcom_scm-legacy.o qtee_shmbridge.o
+
+obj-m += secure_buffer.o
+obj-m += mdt_loader.o
+obj-m += llcc-qcom.o
+obj-m += crypto-qti-tz.o
+obj-m += crypto-qti-common.o
+
+obj-m += minidump.o
+minidump-y := msm_minidump.o minidump_log.o md_stacktrace.o minidump_smem.o minidump_memory.o
+
+obj-m += qcom_va_minidump.o
+
+obj-m += mem_buf_dev.o
+mem_buf_dev-y := mem-buf-dev.o mem_buf_dma_buf.o mem-buf-ids.o
+
+obj-m += msm_dma_iommu_mapping.o
+obj-m += iommu-logger.o
+
+obj-m += qcom_iommu_util.o
+qcom_iommu_util-y := \
+	qcom-iommu-util.o \
+	qcom-dma-iommu-generic.o \
+	io-pgtable-fast.o \
+	dma-mapping-fast.o \
+	qcom-io-pgtable-arm.o \
+	qcom-io-pgtable-alloc.o
+
+obj-m += qcom_dma_heaps.o
+qcom_dma_heaps-y := \
+	qcom_dma_heap.o \
+	qcom_dt_parser.o \
+	qcom_sg_ops.o \
+	qcom_system_heap.o \
+	qcom_dynamic_page_pool.o \
+	qcom_secure_system_heap.o \
+	qcom_dma_heap_secure_utils.o \
+	qcom_cma_heap.o \
+	qcom_carveout_heap.o \
+	qcom_bitstream_contig_heap.o
