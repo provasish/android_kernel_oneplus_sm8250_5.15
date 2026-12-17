@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Qualcomm SM8250 (Kona) SPMI, PMIC, Regmap, RTC, VADC & Regulator DLKMs.
-# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
+# Qualcomm SM8250 (Kona) SPMI, PMIC, Regmap, RTC, VADC, ADC5, Power-On & Regulator DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
+# plus SM8250 qcom-spmi-adc5 v3 compatibility patch.
 
 LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
 ccflags-y += -I$(src) \
@@ -8,7 +9,8 @@ ccflags-y += -I$(src) \
 	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
 	-DCONFIG_QCOM_RPMH_MODULE=1 \
 	-DCONFIG_REGMAP_QTI_DEBUGFS_MODULE=1 \
-	-DCONFIG_SPMI_MSM_PMIC_ARB_MODULE=1
+	-DCONFIG_SPMI_MSM_PMIC_ARB_MODULE=1 \
+	-DCONFIG_INPUT_QPNP_POWER_ON_MODULE=1
 CFLAGS_regmap-spmi.o := -I$(srctree)/drivers/base/regmap
 CFLAGS_qti-regmap-debugfs.o := -I$(srctree)/drivers/base/regmap
 
@@ -17,6 +19,10 @@ obj-m += regmap-spmi.o
 obj-m += qti-regmap-debugfs.o
 obj-m += qcom-spmi-pmic.o
 obj-m += qcom-vadc-common.o
+obj-m += qcom-spmi-adc5.o
 obj-m += rtc-pm8xxx.o
 obj-m += refgen.o
 obj-m += rpmh-regulator.o
+
+obj-m += qpnp_power_on.o
+qpnp_power_on-y := qpnp-power-on.o

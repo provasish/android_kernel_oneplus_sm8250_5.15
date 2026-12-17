@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Qualcomm SM8250 (Kona) Clock Framework & Clock Controller DLKMs.
+# Qualcomm SM8250 (Kona) Clock Framework, Clock Controllers & MDSS DSI 7nm PLL DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
-# plus SM8250 4.19 DT compatibility (qcom,gpucc-kona) in gpucc-sm8250.c.
+# plus SM8250 4.19 DT compatibility in gpucc-sm8250.c, dispcc-sm8250.c, and mdss-pll.
 
 LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
 ccflags-y += -I$(src) -I$(srctree)/drivers/clk \
@@ -36,3 +36,7 @@ clk-qcom-y := \
 obj-m += clk-rpmh.o
 obj-m += gcc-sm8250.o
 obj-m += gpucc-sm8250.o
+obj-m += dispcc-sm8250.o
+
+obj-m += mdss-pll.o
+mdss-pll-y := pll_drv.o dsi_pll_7nm.o
