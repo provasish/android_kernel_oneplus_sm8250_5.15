@@ -1211,11 +1211,13 @@ static struct msm_pcie_vreg_info_t msm_pcie_vreg_info[MSM_PCIE_MAX_VREG] = {
  */
 static bool drv_keep_phy_vreg = true;
 module_param(drv_keep_phy_vreg, bool, 0644);
-MODULE_PARM_DESC(drv_keep_phy_vreg, "Keep vreg-0p9/vreg-1p2 enabled while RC is under DRV");
+MODULE_PARM_DESC(drv_keep_phy_vreg, "Keep vreg-0p9/vreg-1p2 (vreg-1p8 on legacy DT) enabled while RC is under DRV");
 
 static bool msm_pcie_vreg_is_phy(const struct msm_pcie_vreg_info_t *info)
 {
-	return !strcmp(info->name, "vreg-0p9") || !strcmp(info->name, "vreg-1p2");
+	/* legacy_contract renames the vreg-1p2 slot to vreg-1p8 */
+	return !strcmp(info->name, "vreg-0p9") || !strcmp(info->name, "vreg-1p2") ||
+	       !strcmp(info->name, "vreg-1p8");
 }
 
 /* GPIOs */
