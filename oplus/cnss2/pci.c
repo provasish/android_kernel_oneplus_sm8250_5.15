@@ -854,6 +854,7 @@ static void cnss_mhi_debug_reg_dump(struct cnss_pci_data *pci_priv)
 
 #define CNSS_MAX_RDDM_TABLE_SIZE	6
 #define CNSS_MAX_SFR_LEN		2048
+#define CNSS_SFR_HEX_LEN		128
 
 struct cnss_rddm_table_info {
 	u64 base_address;
@@ -925,7 +926,7 @@ static void cnss_mhi_dump_sfr(struct cnss_pci_data *pci_priv)
 		if (fn_len == strlen("Q6-SFR.bin") &&
 		    !strncmp(ti->file_name, "Q6-SFR.bin", fn_len)) {
 			u8 *sfr_buf;
-			u32 out_len;
+			u32 out_len, hex_len;
 
 			found = true;
 			if (!ti->size) {
@@ -965,6 +966,11 @@ static void cnss_mhi_dump_sfr(struct cnss_pci_data *pci_priv)
 				rem_seg_len -= chunk;
 			}
 emit_sfr:
+			hex_len = min_t(u64, copied, CNSS_SFR_HEX_LEN);
+			for (out_len = 0; out_len < hex_len; out_len += 32)
+				cnss_pr_err("diag: Q6-SFR hex[%03u]: %*ph\n", out_len,
+					    (int)min_t(u32, 32, hex_len - out_len),
+					    sfr_buf + out_len);
 			for (out_len = 0; out_len < copied; out_len++) {
 				u8 c = sfr_buf[out_len];
 
