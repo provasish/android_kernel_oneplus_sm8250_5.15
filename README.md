@@ -12,13 +12,21 @@ All supported SM8250 devices share **one core `Image`** and **one
 1. **Core Kernel (`arch/`, `drivers/`, `net/`, `kernel/`)**: Board-agnostic
    Linux 5.15.197 GKI base with generic SM8250 fixes only. No per-device
    `#ifdef` forks.
-2. **Feature Matrix (`OplusKernelEnvConfig.mk`)**: `OPLUS_TARGET` selects
+2. **Qualcomm SoC DLKM Tree (`qcom/`)**: Out-of-tree Qualcomm SM8250 (Kona)
+   SoC drivers (84 modules across 12 subsystems: `base`, `clk`, `icc`, `spmi`,
+   `pci`, `scm`, `usb`, `perf`, `storage`, `pinctrl`, `ipc_rproc`, `misc`)
+   built against the shared `out/core` with a minimal isolated `qcom/include/`
+   header closure, preserving core GKI headers and `vmlinux.symvers` KMI/CRC
+   compatibility. See [qcom/README.md](qcom/README.md) and
+   [tools/sm8250/MODULE_PROVENANCE.md](tools/sm8250/MODULE_PROVENANCE.md) for
+   subsystem details and shadow-source checks.
+3. **Feature Matrix (`OplusKernelEnvConfig.mk`)**: `OPLUS_TARGET` selects
    `boards/<target>/board.mk` and `OPLUS_FEATURE_*` toggles control which
    independent loadable kernel modules (`.ko`) are built and staged.
-3. **Runtime Hardware Selection**: Differences inside shared drivers (panel,
+4. **Runtime Hardware Selection**: Differences inside shared drivers (panel,
    fingerprint GPIOs, crash partition, 2S/1S fuel gauge) are resolved via
    Device Tree properties and `oplus_project`.
-4. **Enforcing Module Split**:
+5. **Enforcing Module Split**:
    - First-stage ramdisk (`/lib/modules/5.15/`): minimal early boot,
      display, GPU, audio/DSP, QSEECom, and crash capture.
    - Second-stage vendor (`/vendor/lib/modules/5.15/`): touch, fingerprint,
@@ -63,6 +71,13 @@ OPLUS_TARGET=kebab DTC=/path/to/dtc ./build.sh pack-boot \
 
 # Build the target's enabled OPLUS loadable modules against its verified core
 OPLUS_TARGET=kebab KDIR=/path/to/kernel-out ./build.sh modules
+
+# Build all 84 Qualcomm SM8250 SoC DLKMs under qcom/ against the verified core
+OPLUS_TARGET=kebab KDIR=/path/to/kernel-out ./build.sh qcom-modules
+
+# Check whether a source path is active or an uncompiled core-tree shadow file
+python3 -B tools/sm8250/module_provenance.py check \
+  drivers/clk/qcom/gcc-sm8250.c qcom/clk/gcc-sm8250.c
 ```
 
 `info` without `OPLUS_TARGET` lists the supported target identities. Passing a
@@ -146,6 +161,16 @@ ThinLTO command flags, `vermagic`, and imported CRCs against the core
 `Module.symvers`. If both `KDIR` and `KERNEL_OUT` are supplied, they must
 resolve to the same directory. The module `scmversion` is fixed from the
 module source HEAD, independent of Git metadata at the output path.
+
+`qcom-modules` applies the same isolated build and verification contract to
+the top-level `qcom/` tree (`verify_module_build.py --tree qcom`): it stages
+only git-tracked `qcom/` inputs under
+`KERNEL_OUT/qcom-modules/<core-identity>/<target>/` (override root with
+`MODULES_OUT`), builds all 12 subsystems in topological order (or a subset
+via `--modules` / `QCOM_MODULES`), automatically includes
+`qcom/external_donor.symvers` for cross-tree `oplus/` and `device_info`
+symbols, and verifies ThinLTO/CFI flags, `vermagic`, `scmversion`, AArch64
+ELF headers, and MODVERSIONS CRC closure.
 
 Stock images, proprietary firmware blobs, and build outputs are intentionally
 excluded via `.gitignore` and must never be committed. See
