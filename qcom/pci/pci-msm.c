@@ -1118,6 +1118,8 @@ struct msm_pcie_dev_t {
 	const char *drv_name;
 	bool drv_supported;
 	bool drv_phy_vreg_kept;
+	unsigned int drv_clks_kept_mask;
+	u32 drv_l1ss_saved_mask;
 	bool panic_genspeed_mismatch;
 
 	DECLARE_KFIFO(aer_fifo, struct aer_err_source, AER_ERROR_SOURCES_MAX);
@@ -1225,21 +1227,68 @@ module_param(drv_resume_419_order, bool, 0644);
 MODULE_PARM_DESC(drv_resume_419_order,
 		 "DRV resume: clear CLKREQ override unconditionally after DRV_DISABLE, as 4.19");
 
+static bool drv_disable_l12;
+module_param(drv_disable_l12, bool, 0644);
+MODULE_PARM_DESC(drv_disable_l12, "Disable L1.2 during legacy RC0 QCA6390 DRV hand-off");
+
+static bool drv_disable_l1ss;
+module_param(drv_disable_l1ss, bool, 0644);
+MODULE_PARM_DESC(drv_disable_l1ss, "Disable all L1 substates during legacy RC0 QCA6390 DRV hand-off, retaining L1");
+
 static bool drv_diag = true;
 module_param(drv_diag, bool, 0644);
 MODULE_PARM_DESC(drv_diag, "Log PARF CLKREQ/LTSSM/PM state and rpmsg results around DRV hand-off");
+
+static bool drv_kona_419_regs = true;
+module_param(drv_kona_419_regs, bool, 0644);
+MODULE_PARM_DESC(drv_kona_419_regs,
+		 "Skip 5.15-only PARF_CFG_BITS_3/LANE_SKEW_OFF/BDF_TO_SID_CFG/Gen3-PHY writes on legacy_contract RC (match 4.19 Kona)");
+
+#define DRV_KEEP_CLK_CFG_AHB	BIT(0)
+#define DRV_KEEP_CLK_MSTR_AXI	BIT(1)
+#define DRV_KEEP_CLK_SLV_AXI	BIT(2)
+#define DRV_KEEP_CLK_SLV_Q2A	BIT(3)
+#define DRV_KEEP_CLK_AUX	BIT(4)
+#define DRV_KEEP_CLK_REF	BIT(5)
+#define DRV_KEEP_CLK_PIPE	BIT(6)
+
+static unsigned int drv_keep_clks;
+module_param(drv_keep_clks, uint, 0644);
+MODULE_PARM_DESC(drv_keep_clks,
+		 "Bitmask of unsuppressible RC clocks to keep enabled during DRV (0x1=cfg_ahb,0x2=mstr_axi,0x4=slv_axi,0x8=slv_q2a,0x10=aux,0x20=ref_clk_src,0x40=legacy RC0 PIPE)");
+
+static unsigned int msm_pcie_drv_clk_bit(const struct msm_pcie_clk_info_t *info)
+{
+	if (!info || !info->name)
+		return 0;
+	if (strstr(info->name, "cfg_ahb"))
+		return DRV_KEEP_CLK_CFG_AHB;
+	if (strstr(info->name, "mstr_axi"))
+		return DRV_KEEP_CLK_MSTR_AXI;
+	if (strstr(info->name, "slv_q2a_axi"))
+		return DRV_KEEP_CLK_SLV_Q2A;
+	if (strstr(info->name, "slv_axi"))
+		return DRV_KEEP_CLK_SLV_AXI;
+	if (strstr(info->name, "aux_clk"))
+		return DRV_KEEP_CLK_AUX;
+	if (strstr(info->name, "ref_clk_src"))
+		return DRV_KEEP_CLK_REF;
+	return 0;
+}
 
 /* Only call while the RC AHB clocks are on. */
 #define MSM_PCIE_DRV_DIAG(dev, stage, ret) do {				\
 	if (drv_diag)							\
 		PCIE_INFO(dev,						\
-			"RC%d DRV %s: ret=%d seq=%u clkreq_ovr=0x%x ltssm=0x%x pm_stts=0x%x pm_stts1=0x%x\n", \
+			"RC%d DRV %s: ret=%d seq=%u clkreq_ovr=0x%x ltssm=0x%x pm_stts=0x%x pm_stts1=0x%x cfg3=0x%x pm_ctrl=0x%x\n", \
 			(dev)->rc_idx, stage, ret,			\
 			(dev)->drv_info->reply_seq,			\
 			readl_relaxed((dev)->parf + PCIE20_PARF_CLKREQ_OVERRIDE), \
 			readl_relaxed((dev)->parf + PCIE20_PARF_LTSSM),	\
 			readl_relaxed((dev)->parf + PCIE20_PARF_PM_STTS),	\
-			readl_relaxed((dev)->parf + PCIE20_PARF_PM_STTS_1)); \
+			readl_relaxed((dev)->parf + PCIE20_PARF_PM_STTS_1),	\
+			readl_relaxed((dev)->parf + PCIE20_PARF_CFG_BITS_3),	\
+			readl_relaxed((dev)->parf + PCIE20_PARF_PM_CTRL)); \
 } while (0)
 
 /* GPIOs */
@@ -4031,6 +4080,8 @@ static void msm_pcie_clk_deinit(struct msm_pcie_dev_t *dev)
 	if (!dev->core_clocks_enabled)
 		return;
 
+	dev->drv_clks_kept_mask = 0;
+
 	for (i = 0; i < dev->num_clk; i++)
 		if (dev->clk[i].hdl)
 			clk_disable_unprepare(dev->clk[i].hdl);
@@ -4759,14 +4810,48 @@ static int msm_pcie_get_bw_scale(struct msm_pcie_dev_t *pcie_dev)
 
 	of_get_property(pdev->dev.of_node, "qcom,bw-scale", &size);
 	if (size) {
-		pcie_dev->bw_scale = devm_kzalloc(&pdev->dev, size, GFP_KERNEL);
-		if (!pcie_dev->bw_scale)
-			return -ENOMEM;
+		if (pcie_dev->legacy_contract && (size % (2 * sizeof(u32)) == 0)) {
+			u32 n_entries = size / (2 * sizeof(u32));
+			u32 *raw, i;
 
-		of_property_read_u32_array(pdev->dev.of_node, "qcom,bw-scale",
-				(u32 *)pcie_dev->bw_scale, size / sizeof(u32));
+			raw = kcalloc(n_entries * 2, sizeof(u32), GFP_KERNEL);
+			if (!raw)
+				return -ENOMEM;
 
-		pcie_dev->bw_gen_max = size / sizeof(*pcie_dev->bw_scale);
+			pcie_dev->bw_scale = devm_kcalloc(&pdev->dev, n_entries,
+					sizeof(*pcie_dev->bw_scale), GFP_KERNEL);
+			if (!pcie_dev->bw_scale) {
+				kfree(raw);
+				return -ENOMEM;
+			}
+
+			of_property_read_u32_array(pdev->dev.of_node,
+					"qcom,bw-scale", raw, n_entries * 2);
+			for (i = 0; i < n_entries; i++) {
+				pcie_dev->bw_scale[i].cx_vreg_min = raw[i * 2];
+				pcie_dev->bw_scale[i].mx_vreg_min = 0;
+				pcie_dev->bw_scale[i].rate_change_freq =
+					raw[i * 2 + 1];
+			}
+			kfree(raw);
+			pcie_dev->bw_gen_max = n_entries;
+			PCIE_INFO(pcie_dev,
+				"RC%u parsed legacy 2-tuple qcom,bw-scale (%u entries)\n",
+				pcie_dev->rc_idx, n_entries);
+		} else {
+			pcie_dev->bw_scale = devm_kzalloc(&pdev->dev, size,
+							  GFP_KERNEL);
+			if (!pcie_dev->bw_scale)
+				return -ENOMEM;
+
+			of_property_read_u32_array(pdev->dev.of_node,
+					"qcom,bw-scale",
+					(u32 *)pcie_dev->bw_scale,
+					size / sizeof(u32));
+
+			pcie_dev->bw_gen_max =
+				size / sizeof(*pcie_dev->bw_scale);
+		}
 	} else {
 		PCIE_DBG(pcie_dev, "RC%d: bandwidth scaling is not supported\n",
 			pcie_dev->rc_idx);
@@ -5263,7 +5348,11 @@ static int msm_pcie_link_train(struct msm_pcie_dev_t *dev)
 		PCIE_GEN3_GEN2_CTRL, 0x1f00, 1);
 
 	/* Controller settings related to PCIe PHY */
-	msm_pcie_config_controller_phy(dev);
+	if (!(dev->legacy_contract && READ_ONCE(drv_kona_419_regs)))
+		msm_pcie_config_controller_phy(dev);
+	else
+		msm_pcie_write_mask(dev->dm_core + PCIE_GEN3_RELATED,
+				    BIT(0), 0);
 
 	/* configure PCIe preset */
 	msm_pcie_config_core_preset(dev);
@@ -5691,15 +5780,27 @@ static int msm_pcie_enable(struct msm_pcie_dev_t *dev)
 			goto link_fail;
 	}
 
-	/* Disable override for fal10_veto logic to de-assert Qactive signal */
-	msm_pcie_write_mask(dev->parf + PCIE20_PARF_CFG_BITS_3, BIT(0), 0);
+	PCIE_INFO(dev,
+		"RC%d enable hw_regs(kona419=%d): cfg3=0x%x lane_skew=0x%x bdf_sid=0x%x pm_ctrl=0x%x sys_ctrl=0x%x lnkcap_sls=%u\n",
+		dev->rc_idx, (int)(dev->legacy_contract && READ_ONCE(drv_kona_419_regs)),
+		readl_relaxed(dev->parf + PCIE20_PARF_CFG_BITS_3),
+		readl_relaxed(dev->dm_core + PCIE20_LANE_SKEW_OFF),
+		readl_relaxed(dev->parf + PCIE20_PARF_BDF_TO_SID_CFG),
+		readl_relaxed(dev->parf + PCIE20_PARF_PM_CTRL),
+		readl_relaxed(dev->parf + PCIE20_PARF_SYS_CTRL),
+		dev->link_speed_max);
 
-	/**
-	 * configure LANE_SKEW_OFF BIT-5 and PARF_CFG_BITS_3 BIT-8 to support
-	 * dynamic link width upscaling.
-	 */
-	msm_pcie_write_mask(dev->parf + PCIE20_PARF_CFG_BITS_3, 0, BIT(8));
-	msm_pcie_write_mask(dev->dm_core + PCIE20_LANE_SKEW_OFF, 0, BIT(5));
+	if (!(dev->legacy_contract && READ_ONCE(drv_kona_419_regs))) {
+		/* Disable override for fal10_veto logic to de-assert Qactive signal */
+		msm_pcie_write_mask(dev->parf + PCIE20_PARF_CFG_BITS_3, BIT(0), 0);
+
+		/**
+		 * configure LANE_SKEW_OFF BIT-5 and PARF_CFG_BITS_3 BIT-8 to support
+		 * dynamic link width upscaling.
+		 */
+		msm_pcie_write_mask(dev->parf + PCIE20_PARF_CFG_BITS_3, 0, BIT(8));
+		msm_pcie_write_mask(dev->dm_core + PCIE20_LANE_SKEW_OFF, 0, BIT(5));
+	}
 
 	/* de-assert PCIe reset link to bring EP out of reset */
 
@@ -5848,7 +5949,8 @@ static void msm_pcie_disable(struct msm_pcie_dev_t *dev)
 				BIT(0));
 
 	/* Enable override for fal10_veto logic to assert Qactive signal.*/
-	msm_pcie_write_mask(dev->parf + PCIE20_PARF_CFG_BITS_3, 0, BIT(0));
+	if (!(dev->legacy_contract && READ_ONCE(drv_kona_419_regs)))
+		msm_pcie_write_mask(dev->parf + PCIE20_PARF_CFG_BITS_3, 0, BIT(0));
 
 	msm_pcie_clk_deinit(dev);
 	msm_pcie_vreg_deinit(dev, false);
@@ -5918,7 +6020,8 @@ static void msm_pcie_config_sid(struct msm_pcie_dev_t *dev)
 		return;
 
 	/* clear BDF_TO_SID_BYPASS bit to enable BDF to SID translation */
-	msm_pcie_write_mask(dev->parf + PCIE20_PARF_BDF_TO_SID_CFG, BIT(0), 0);
+	if (!(dev->legacy_contract && READ_ONCE(drv_kona_419_regs)))
+		msm_pcie_write_mask(dev->parf + PCIE20_PARF_BDF_TO_SID_CFG, BIT(0), 0);
 
 	/* Registers need to be zero out first */
 	memset_io(bdf_to_sid_base, 0, CRC8_TABLE_SIZE * sizeof(u32));
@@ -9902,7 +10005,112 @@ out:
 	return ret;
 }
 
-static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
+/*
+ * The PCI core's cached ASPM state can differ from the RC programming.
+ * Only change a matched QCA6390 link with all four substates enabled.
+ * Serialized with the DRV hand-off by recovery_lock.
+ */
+static int msm_pcie_drv_l1ss(struct msm_pcie_dev_t *rc, struct pci_dev *ep,
+			    u32 mask, bool restore)
+{
+	struct pci_dev *rp = rc->dev;
+	u32 rctl, ectl, rcheck, echeck;
+	u16 rl, el, rlink, elink;
+	int roff, eoff, ret = -EIO;
+
+	if (!rp || !rc->legacy_contract || rc->rc_idx || ep->vendor != 0x17cb ||
+	    ep->device != 0x1101 || pci_upstream_bridge(ep) != rp)
+		return -ENODEV;
+
+	roff = pci_find_ext_capability(rp, PCI_EXT_CAP_ID_L1SS);
+	eoff = pci_find_ext_capability(ep, PCI_EXT_CAP_ID_L1SS);
+	if (!roff || !eoff)
+		return -ENODEV;
+	roff += PCI_L1SS_CTL1;
+	eoff += PCI_L1SS_CTL1;
+
+	if (pci_read_config_dword(rp, roff, &rctl) ||
+	    pci_read_config_dword(ep, eoff, &ectl) ||
+	    rctl == ~0U || ectl == ~0U ||
+	    pcie_capability_read_word(rp, PCI_EXP_LNKCTL, &rl) ||
+	    pcie_capability_read_word(ep, PCI_EXP_LNKCTL, &el) ||
+	    rl == 0xffff || el == 0xffff)
+		return -EIO;
+	if (!restore && ((rl & PCI_EXP_LNKCTL_ASPMC) != PCI_EXP_LNKCTL_ASPM_L1 ||
+			 (el & PCI_EXP_LNKCTL_ASPMC) != PCI_EXP_LNKCTL_ASPM_L1))
+		return -EINVAL;
+	if (restore) {
+		rl |= PCI_EXP_LNKCTL_ASPM_L1;
+		el |= PCI_EXP_LNKCTL_ASPM_L1;
+	}
+
+	if (!restore && ((rctl & 0xf) != 0xf || (ectl & 0xf) != 0xf))
+		return -EINVAL;
+	if (restore && ((rctl & (0xf ^ mask)) != (0xf ^ mask) ||
+			(ectl & (0xf ^ mask)) != (0xf ^ mask)))
+		return -EINVAL;
+	if (restore) {
+		PCIE_INFO(rc, "RC0 DRV L1SS before restore: ctl1=%#x/%#x\n",
+			  rctl, ectl);
+		rctl |= mask;
+		ectl |= mask;
+	} else {
+		rctl &= ~mask;
+		ectl &= ~mask;
+	}
+
+	/* Quiesce ASPM child first. Enable substates parent first. */
+	if (!restore)
+		rc->drv_l1ss_saved_mask = mask;
+	if (pcie_capability_write_word(ep, PCI_EXP_LNKCTL,
+				       el & ~PCI_EXP_LNKCTL_ASPMC) ||
+	    pcie_capability_write_word(rp, PCI_EXP_LNKCTL,
+				       rl & ~PCI_EXP_LNKCTL_ASPMC))
+		goto link;
+	if (restore) {
+		if (pci_write_config_dword(rp, roff, rctl) ||
+		    pci_write_config_dword(ep, eoff, ectl))
+			goto link;
+	} else {
+		if (pci_write_config_dword(ep, eoff, ectl) ||
+		    pci_write_config_dword(rp, roff, rctl))
+			goto link;
+	}
+	if (pci_read_config_dword(rp, roff, &rcheck) ||
+	    pci_read_config_dword(ep, eoff, &echeck) ||
+	    rcheck != rctl || echeck != ectl)
+		goto link;
+	ret = 0;
+link:
+	if (pcie_capability_write_word(rp, PCI_EXP_LNKCTL, rl))
+		ret = -EIO;
+	if (pcie_capability_write_word(ep, PCI_EXP_LNKCTL, el))
+		ret = -EIO;
+	if (pcie_capability_read_word(rp, PCI_EXP_LNKCTL, &rlink) ||
+	    pcie_capability_read_word(ep, PCI_EXP_LNKCTL, &elink) ||
+	    rlink != rl || elink != el)
+		return -EIO;
+	if (!ret)
+		PCIE_INFO(rc, "RC0 DRV L1SS %s: ctl1=%#x/%#x link=%#x/%#x\n",
+			  restore ? "restore" : "off", rcheck, echeck, rlink, elink);
+	return ret;
+}
+
+static void msm_pcie_drv_l1ss_restore(struct msm_pcie_dev_t *rc,
+				       struct pci_dev *ep)
+{
+	if (!rc->drv_l1ss_saved_mask)
+		return;
+
+	if (msm_pcie_drv_l1ss(rc, ep, rc->drv_l1ss_saved_mask, true))
+		PCIE_ERR(rc, "RC%d DRV L1SS restore failed, check link state\n",
+			 rc->rc_idx);
+	else
+		rc->drv_l1ss_saved_mask = 0;
+}
+
+static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev,
+			       struct pci_dev *ep)
 {
 	struct msm_pcie_drv_info *drv_info = pcie_dev->drv_info;
 	struct msm_pcie_clk_info_t *clk_info;
@@ -9943,7 +10151,8 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 	/* turn on all unsuppressible clocks */
 	clk_info = pcie_dev->clk;
 	for (i = 0; i < pcie_dev->num_clk; i++, clk_info++) {
-		if (clk_info->hdl && !clk_info->suppressible) {
+		if (clk_info->hdl && !clk_info->suppressible &&
+		    !(pcie_dev->drv_clks_kept_mask & msm_pcie_drv_clk_bit(clk_info))) {
 			ret = clk_prepare_enable(clk_info->hdl);
 			if (ret)
 				PCIE_DBG(pcie_dev,
@@ -9951,6 +10160,9 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 				pcie_dev->rc_idx, clk_info->name);
 		}
 	}
+	if (pcie_dev->drv_clks_kept_mask && drv_diag)
+		PCIE_INFO(pcie_dev, "RC%d DRV resume: restored with keep_clks=0x%x\n",
+			  pcie_dev->rc_idx, pcie_dev->drv_clks_kept_mask);
 
 	PCIE_DBG(pcie_dev, "PCIe: RC%d:turn on unsuppressible clks Done.\n",
 		pcie_dev->rc_idx);
@@ -10017,7 +10229,8 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 
 	clk_info = pcie_dev->pipe_clk;
 	for (i = 0; i < pcie_dev->num_pipe_clk; i++, clk_info++) {
-		if (clk_info->hdl && !clk_info->suppressible) {
+		if (clk_info->hdl && !clk_info->suppressible &&
+		    !(pcie_dev->drv_clks_kept_mask & DRV_KEEP_CLK_PIPE)) {
 			ret = clk_prepare_enable(clk_info->hdl);
 			if (ret)
 				PCIE_DBG(pcie_dev,
@@ -10026,6 +10239,7 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 		}
 	}
 
+	pcie_dev->drv_clks_kept_mask = 0;
 	PCIE_DBG(pcie_dev, "PCIe: RC%d:turn on pipe clk, Done\n",
 		pcie_dev->rc_idx);
 
@@ -10071,6 +10285,7 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 	spin_unlock_irq(&pcie_dev->cfg_lock);
 	mutex_lock(&pcie_dev->aspm_lock);
 	pcie_dev->link_status = MSM_PCIE_LINK_ENABLED;
+	msm_pcie_drv_l1ss_restore(pcie_dev, ep);
 	mutex_unlock(&pcie_dev->aspm_lock);
 
 	/* resume access to MSI register as link is resumed */
@@ -10087,10 +10302,12 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 }
 
 static int msm_pcie_drv_suspend(struct msm_pcie_dev_t *pcie_dev,
-				u32 options)
+				struct pci_dev *ep, u32 options)
 {
 	struct msm_pcie_drv_info *drv_info = pcie_dev->drv_info;
 	struct msm_pcie_clk_info_t *clk_info;
+	u32 mask = READ_ONCE(drv_disable_l1ss) ? 0xf :
+		   (READ_ONCE(drv_disable_l12) ? PCI_L1SS_CTL1_L1_2_MASK : 0);
 	int ret, i;
 
 	if (!drv_info->ep_connected) {
@@ -10104,6 +10321,21 @@ static int msm_pcie_drv_suspend(struct msm_pcie_dev_t *pcie_dev,
 
 	/* disable global irq - no more linkdown/aer detection */
 	disable_irq(pcie_dev->irq[MSM_PCIE_INT_GLOBAL_INT].num);
+
+	if (pcie_dev->legacy_contract && !pcie_dev->rc_idx &&
+	    ep->vendor == 0x17cb && ep->device == 0x1101 &&
+	    (mask || pcie_dev->drv_l1ss_saved_mask)) {
+		mutex_lock(&pcie_dev->aspm_lock);
+		if (pcie_dev->drv_l1ss_saved_mask)
+			ret = -EIO;
+		else
+			ret = msm_pcie_drv_l1ss(pcie_dev, ep, mask, false);
+		mutex_unlock(&pcie_dev->aspm_lock);
+		if (ret) {
+			PCIE_ERR(pcie_dev, "RC0 DRV L1SS gate failed: %d\n", ret);
+			goto out;
+		}
+	}
 
 	MSM_PCIE_DRV_DIAG(pcie_dev, "suspend:pre_enable", 0);
 	ret = msm_pcie_drv_send_rpmsg(pcie_dev, &drv_info->drv_enable);
@@ -10128,16 +10360,26 @@ static int msm_pcie_drv_suspend(struct msm_pcie_dev_t *pcie_dev,
 	pcie_dev->link_status = MSM_PCIE_LINK_DRV;
 	mutex_unlock(&pcie_dev->aspm_lock);
 
+	/* Snapshot once so a parameter change cannot unbalance resume. */
+	pcie_dev->drv_clks_kept_mask = READ_ONCE(drv_keep_clks);
+	if (!pcie_dev->legacy_contract || pcie_dev->rc_idx != 0)
+		pcie_dev->drv_clks_kept_mask &= ~DRV_KEEP_CLK_PIPE;
+
 	/* turn off all unsuppressible clocks */
 	clk_info = pcie_dev->pipe_clk;
 	for (i = 0; i < pcie_dev->num_pipe_clk; i++, clk_info++)
-		if (clk_info->hdl && !clk_info->suppressible)
+		if (clk_info->hdl && !clk_info->suppressible &&
+		    !(pcie_dev->drv_clks_kept_mask & DRV_KEEP_CLK_PIPE))
 			clk_disable_unprepare(clk_info->hdl);
 
 	clk_info = pcie_dev->clk;
 	for (i = 0; i < pcie_dev->num_clk; i++, clk_info++)
-		if (clk_info->hdl && !clk_info->suppressible)
+		if (clk_info->hdl && !clk_info->suppressible &&
+		    !(pcie_dev->drv_clks_kept_mask & msm_pcie_drv_clk_bit(clk_info)))
 			clk_disable_unprepare(clk_info->hdl);
+	if (pcie_dev->drv_clks_kept_mask && drv_diag)
+		PCIE_INFO(pcie_dev, "RC%d DRV suspend: kept clocks mask=0x%x\n",
+			  pcie_dev->rc_idx, pcie_dev->drv_clks_kept_mask);
 
 	qcom_pcie_icc_bw_update(pcie_dev, 0, 0);
 
@@ -10158,6 +10400,11 @@ static int msm_pcie_drv_suspend(struct msm_pcie_dev_t *pcie_dev,
 
 	return 0;
 out:
+	if (pcie_dev->drv_l1ss_saved_mask) {
+		mutex_lock(&pcie_dev->aspm_lock);
+		msm_pcie_drv_l1ss_restore(pcie_dev, ep);
+		mutex_unlock(&pcie_dev->aspm_lock);
+	}
 	enable_irq(pcie_dev->irq[MSM_PCIE_INT_GLOBAL_INT].num);
 	mutex_unlock(&pcie_dev->recovery_lock);
 	return ret;
@@ -10214,7 +10461,7 @@ int msm_pcie_pm_control(enum msm_pcie_pm_opt pm_opt, u32 busnr, void *user,
 		/* make sure disable pc is done before enabling drv */
 		flush_work(&pcie_dev->drv_disable_pc_work);
 
-		ret = msm_pcie_drv_suspend(pcie_dev, options);
+		ret = msm_pcie_drv_suspend(pcie_dev, pcidev, options);
 		break;
 	case MSM_PCIE_SUSPEND:
 		PCIE_DBG(pcie_dev,
@@ -10293,7 +10540,7 @@ int msm_pcie_pm_control(enum msm_pcie_pm_opt pm_opt, u32 busnr, void *user,
 
 		/* DRV resume */
 		if (pcie_dev->link_status == MSM_PCIE_LINK_DRV) {
-			ret = msm_pcie_drv_resume(pcie_dev);
+			ret = msm_pcie_drv_resume(pcie_dev, pcidev);
 			break;
 		}
 

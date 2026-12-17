@@ -17,6 +17,10 @@ ccflags-y += \
 	-DCONFIG_ONE_MSI_VECTOR=1 \
 	-DCONFIG_CNSS2_CONDITIONAL_POWEROFF=1
 
+ifeq ($(OPLUS_TARGET),kebab)
+CFLAGS_main.o += -DCNSS_QCA6390_RECOVERY_DEFAULT
+endif
+
 obj-m += cnss2.o
 cnss2-y := \
 	main.o \

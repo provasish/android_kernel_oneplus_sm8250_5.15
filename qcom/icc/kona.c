@@ -2306,8 +2306,8 @@ static struct qcom_icc_bcm bcm_sn11 = {
 static struct qcom_icc_bcm bcm_sn12 = {
 	.name = "SN12",
 	.voter_idx = 0,
-	.num_nodes = 1,
-	.nodes = { &qns_pcie_modem_mem_noc },
+	.num_nodes = 2,
+	.nodes = { &qns_pcie_modem_mem_noc, &qns_pcie_mem_noc },
 };
 
 static struct qcom_icc_bcm *aggre1_noc_bcms[] = {
@@ -2738,6 +2738,82 @@ static struct qcom_icc_desc kona_mmss_noc = {
 	.num_voters = ARRAY_SIZE(mmss_noc_voters),
 };
 
+static DEFINE_MUTEX(pcie0_diag_icc_lock);
+static struct device *aggre2_diag_dev;
+static struct icc_path *sn12_diag_path;
+static struct icc_path *pcie0_ddr_diag_path;
+static unsigned int sn12_diag_kbps;
+static unsigned int pcie0_ddr_diag_kbps;
+
+static int qnoc_set_diag_bw(const char *val, struct icc_path **pathp,
+			    unsigned int *cur, int src_id, int dst_id,
+			    const char *label)
+{
+	unsigned int kbps;
+	u32 avg_bw;
+	int ret;
+
+	ret = kstrtouint(val, 0, &kbps);
+	if (ret)
+		return ret;
+
+	mutex_lock(&pcie0_diag_icc_lock);
+	if (!aggre2_diag_dev) {
+		mutex_unlock(&pcie0_diag_icc_lock);
+		return -ENODEV;
+	}
+	if (!*pathp) {
+		struct icc_path *p = icc_get(aggre2_diag_dev, src_id, dst_id);
+
+		if (IS_ERR_OR_NULL(p)) {
+			ret = p ? PTR_ERR(p) : -ENODEV;
+			mutex_unlock(&pcie0_diag_icc_lock);
+			return ret;
+		}
+		*pathp = p;
+	}
+	avg_bw = kbps ? min_t(u32, kbps, 2250U) : 0;
+	ret = icc_set_bw(*pathp, avg_bw, kbps);
+	if (!ret) {
+		*cur = kbps;
+		dev_info(aggre2_diag_dev, "diag %s: avg=%u peak=%u KBps\n",
+			 label, avg_bw, kbps);
+	}
+	mutex_unlock(&pcie0_diag_icc_lock);
+	return ret;
+}
+
+static int sn12_diag_kbps_set(const char *val, const struct kernel_param *kp)
+{
+	return qnoc_set_diag_bw(val, &sn12_diag_path, &sn12_diag_kbps,
+				MASTER_PCIE_0, SLAVE_ANOC_PCIE_GEM_NOC,
+				"sn12");
+}
+
+static const struct kernel_param_ops sn12_diag_kbps_ops = {
+	.set = sn12_diag_kbps_set,
+	.get = param_get_uint,
+};
+module_param_cb(sn12_diag_kbps, &sn12_diag_kbps_ops, &sn12_diag_kbps, 0644);
+MODULE_PARM_DESC(sn12_diag_kbps,
+		 "Diagnostic ALWAYS-tag peak KBps vote on MASTER_PCIE_0->SLAVE_ANOC_PCIE_GEM_NOC (SN12 only)");
+
+static int pcie0_ddr_diag_kbps_set(const char *val,
+				   const struct kernel_param *kp)
+{
+	return qnoc_set_diag_bw(val, &pcie0_ddr_diag_path, &pcie0_ddr_diag_kbps,
+				MASTER_PCIE_0, SLAVE_EBI1, "pcie0_ddr");
+}
+
+static const struct kernel_param_ops pcie0_ddr_diag_kbps_ops = {
+	.set = pcie0_ddr_diag_kbps_set,
+	.get = param_get_uint,
+};
+module_param_cb(pcie0_ddr_diag_kbps, &pcie0_ddr_diag_kbps_ops,
+		&pcie0_ddr_diag_kbps, 0644);
+MODULE_PARM_DESC(pcie0_ddr_diag_kbps,
+		 "Diagnostic ALWAYS-tag peak KBps vote on MASTER_PCIE_0->SLAVE_EBI1 (SN12+SH0+MC0+ACV)");
+
 static int qnoc_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -2745,8 +2821,12 @@ static int qnoc_probe(struct platform_device *pdev)
 	ret = qcom_icc_rpmh_probe(pdev);
 	if (ret)
 		dev_err(&pdev->dev, "failed to register ICC provider\n");
-	else
+	else {
+		if (of_device_is_compatible(pdev->dev.of_node,
+					    "qcom,kona-aggre2_noc"))
+			aggre2_diag_dev = &pdev->dev;
 		dev_info(&pdev->dev, "Registered ICC provider\n");
+	}
 
 	return ret;
 
