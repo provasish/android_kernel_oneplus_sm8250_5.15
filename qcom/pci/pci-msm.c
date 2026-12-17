@@ -1220,6 +1220,11 @@ static bool msm_pcie_vreg_is_phy(const struct msm_pcie_vreg_info_t *info)
 	       !strcmp(info->name, "vreg-1p8");
 }
 
+static bool drv_resume_419_order;
+module_param(drv_resume_419_order, bool, 0644);
+MODULE_PARM_DESC(drv_resume_419_order,
+		 "DRV resume: clear CLKREQ override unconditionally after DRV_DISABLE, as 4.19");
+
 static bool drv_diag = true;
 module_param(drv_diag, bool, 0644);
 MODULE_PARM_DESC(drv_diag, "Log PARF CLKREQ/LTSSM/PM state and rpmsg results around DRV hand-off");
@@ -9903,6 +9908,7 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 	struct msm_pcie_clk_info_t *clk_info;
 	u32 clkreq_override_en = 0;
 	int ret, i, rpmsg_ret = 0;
+	bool order_419 = READ_ONCE(drv_resume_419_order);
 
 	mutex_lock(&pcie_dev->recovery_lock);
 	mutex_lock(&pcie_dev->setup_lock);
@@ -10023,7 +10029,7 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 	PCIE_DBG(pcie_dev, "PCIe: RC%d:turn on pipe clk, Done\n",
 		pcie_dev->rc_idx);
 
-	if (clkreq_override_en) {
+	if (clkreq_override_en && !order_419) {
 		/* remove CLKREQ override */
 		msm_pcie_write_reg_field(pcie_dev->parf,
 					PCIE20_PARF_CLKREQ_OVERRIDE,
@@ -10047,6 +10053,17 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev)
 					PCI_EXP_LNKSTA_CLS;
 
 	msm_pcie_scale_link_bandwidth(pcie_dev, pcie_dev->current_link_speed);
+
+	if (order_419) {
+		/* 4.19: always ungate CLKREQ once the DRV subsystem let go */
+		msm_pcie_write_reg_field(pcie_dev->parf,
+					PCIE20_PARF_CLKREQ_OVERRIDE,
+					PCIE20_PARF_CLKREQ_IN_ENABLE, 0);
+		msm_pcie_write_reg_field(pcie_dev->parf,
+					PCIE20_PARF_CLKREQ_OVERRIDE,
+					PCIE20_PARF_CLKREQ_IN_VALUE, 0);
+		MSM_PCIE_DRV_DIAG(pcie_dev, "resume:clkreq_ungate_419", 0);
+	}
 
 	pcie_dev->user_suspend = false;
 	spin_lock_irq(&pcie_dev->cfg_lock);
