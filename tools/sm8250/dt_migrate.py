@@ -320,6 +320,15 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         dispcc.props["clocks"] = fmt_u32_cells([gcc_phandle, 0x17, rpmhcc_ph, 0, rpmhcc_ph, 1])
         dispcc.props["clock-names"] = r'"cfg_ahb_clk\0bi_tcxo\0bi_tcxo_ao"'
 
+    # 5.15 dispcc-sm8250 (mdss_gdsc) and videocc-sm8250 (mvs* gdscs) declare
+    # .supply = "mmcx", whereas 4.19 Kona DT only provides vdd_mm-supply.
+    # Without mmcx-supply, mdss_gdsc binds to regulator-dummy so real MMCX
+    # (pm8150a_s4_level) collapses when videocc sync_state drops vdd_mm.
+    for cc_path in ("/soc/qcom,dispcc@af00000", "/soc/qcom,videocc@abf0000"):
+        cc_node = root.get(cc_path)
+        if cc_node and "vdd_mm-supply" in cc_node.props and "mmcx-supply" not in cc_node.props:
+            cc_node.props["mmcx-supply"] = cc_node.props["vdd_mm-supply"]
+
     gpucc = root.get("/soc/qcom,gpucc@3d90000")
     if gpucc and rpmhcc_ph is not None:
         gpucc.props["compatible"] = r'"qcom,gpucc-kona\0syscon"'
