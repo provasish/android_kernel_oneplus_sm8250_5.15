@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) Layer 0/1 Core SoC Base DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
+# plus Oplus mdmrst (vendor/oplus/hardware/radio/mdmrst/common/oplus_mdmrst.c).
+
+LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
+ccflags-y += -I$(src) -I$(srctree)/drivers/hwspinlock \
+	-DCONFIG_IPC_LOGGING_MODULE=1 \
+	-DCONFIG_IPC_LOG_MINIDUMP_BUFFERS=0 \
+	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
+	-DCONFIG_QCOM_SMEM_MODULE=1 \
+	-DCONFIG_QCOM_SOCINFO_MODULE=1 \
+	-DCONFIG_QCOM_RAMDUMP_MODULE=1 \
+	-DCONFIG_QCOM_AOSS_QMP_MODULE=1 \
+	-DCONFIG_QCOM_RPMH_MODULE=1
+
+obj-m += qcom_ipc_logging.o
+qcom_ipc_logging-y := ipc_logging.o ipc_logging_debug.o
+
+obj-m += cmd-db.o
+obj-m += smem.o
+obj-m += socinfo.o
+obj-m += qcom_hwspinlock.o
+obj-m += qcom_ipcc.o
+obj-m += qcom_pil_info.o
+obj-m += qcom_ramdump.o
+
+obj-m += qmi_helpers.o
+qmi_helpers-y := qmi_encdec.o qmi_interface.o
+
+obj-m += qcom_aoss.o
+
+obj-m += qcom_rpmh.o
+qcom_rpmh-y := rpmh-rsc.o rpmh.o
+
+obj-m += smp2p.o
+obj-m += oplus_mdmrst.o
