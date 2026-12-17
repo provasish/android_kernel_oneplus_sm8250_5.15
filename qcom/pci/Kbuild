@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) PCIe Root Complex Driver (pci_msm_drv.ko).
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
+# plus SM8250 4.19 DT legacy_contract adaptation, legacy clock 8..10 prefix compat,
+# and Root Port MSI pool guard (impl-msifix6).
+
+LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
+ccflags-y += -I$(src) -I$(srctree)/drivers/pci \
+	-DCONFIG_PCI_MSM_MODULE=1 -Wno-shift-count-overflow
+
+obj-m += pci_msm_drv.o
+pci_msm_drv-y := pci-msm.o pci-msm-msi.o
