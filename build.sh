@@ -30,6 +30,7 @@ Commands:
   info              List targets, or print the selected target feature matrix
   core              Build shared arm64 Image and modules in a fresh KERNEL_OUT
   modules           Build enabled oplus/ kernel modules against shared KDIR
+  qcom-modules      Build enabled qcom/ SoC DLKMs against shared KDIR
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
   dt-migrate        Migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
                     Kebab opt-in: --disable-gpu-coresight --kernel-config PATH
@@ -573,6 +574,179 @@ EOF
 	)
 }
 
+cmd_qcom_modules() {
+	local requested_modules="${QCOM_MODULES:-}"
+	local extra_symvers_list=()
+	if [[ -n "${EXTRA_SYMVERS:-}" ]]; then
+		read -r -a extra_symvers_list <<< "$EXTRA_SYMVERS"
+	fi
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--modules|--extra-symvers)
+			if [[ $# -lt 2 ]]; then
+				echo "error: $1 requires a value" >&2
+				return 2
+			fi
+			case "$1" in
+			--modules) requested_modules="$2" ;;
+			--extra-symvers) extra_symvers_list+=("$2") ;;
+			esac
+			shift 2
+			;;
+		*)
+			echo "error: unknown qcom-modules argument: $1" >&2
+			return 2
+			;;
+		esac
+	done
+	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
+		echo "error: set OPLUS_TARGET explicitly to findx3 or kebab" >&2
+		return 2
+	fi
+	local target="$REQUESTED_OPLUS_TARGET"
+	case "$target" in
+	findx3) local project_id=20061 ;;
+	kebab) local project_id=19805 ;;
+	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
+	esac
+	if [[ -z "${KDIR:-}" ]]; then
+		echo "error: KDIR must point to the verified core KERNEL_OUT" >&2
+		return 2
+	fi
+	if [[ "$KDIR" != /* || ! -d "$KDIR" ]]; then
+		echo "error: KDIR must be an existing absolute core output directory: $KDIR" >&2
+		return 2
+	fi
+	local kdir
+	kdir="$(cd "$KDIR" && pwd -P)"
+	if [[ ! "$kdir" =~ ^/[A-Za-z0-9_./+-]+$ ]]; then
+		echo "error: KDIR contains unsupported characters: $kdir" >&2
+		return 2
+	fi
+	if [[ ! "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+		echo "error: JOBS must be a positive integer: $JOBS" >&2
+		return 2
+	fi
+	local core_report core_identity clang_path kernel_release
+	core_report="$(python3 "$ROOT_DIR/tools/sm8250/verify_core_build.py" --kernel-out "$kdir")" || return $?
+	while IFS='=' read -r key value; do
+		case "$key" in
+		core_identity) core_identity="$value" ;;
+		clang_path) clang_path="$value" ;;
+		kernel_release) kernel_release="$value" ;;
+		esac
+	done <<< "$core_report"
+	if [[ -z "${core_identity:-}" || -z "${clang_path:-}" || -z "${kernel_release:-}" ]]; then
+		echo "error: core verifier returned incomplete identity data" >&2
+		return 2
+	fi
+	export PATH="$clang_path:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	local modules_root="${MODULES_OUT:-$kdir/qcom-modules}"
+	if [[ "$modules_root" != /* ]]; then
+		echo "error: MODULES_OUT must be an absolute directory: $modules_root" >&2
+		return 2
+	fi
+	mkdir -p "$modules_root"
+	modules_root="$(cd "$modules_root" && pwd -P)"
+	local module_out="$modules_root/$core_identity/$target"
+	if [[ -e "$module_out" ]]; then
+		echo "error: module output already exists (use a fresh MODULES_OUT): $module_out" >&2
+		return 2
+	fi
+	local source_copy="$module_out/source"
+	local artifacts="$module_out/artifacts"
+	mkdir -p "$source_copy" "$artifacts"
+	while IFS= read -r -d '' source_path; do
+		mkdir -p "$source_copy/$(dirname "$source_path")"
+		cp "$ROOT_DIR/$source_path" "$source_copy/$source_path"
+	done < <(git -C "$ROOT_DIR" ls-files -z -- qcom/)
+	if [[ ! -f "$source_copy/qcom/Makefile" ]]; then
+		echo "error: qcom/ is not tracked in git yet; stage/commit qcom/ or build directly via make -C qcom" >&2
+		return 2
+	fi
+	(
+		cd "$source_copy"
+		find qcom -type f -print0 | sort -z | xargs -0 sha256sum
+	) > "$module_out/source-inputs.sha256"
+	local core_commit module_source_head
+	core_commit="$(sed -n 's/^source_commit=//p' "$kdir/build-metadata.txt")"
+	module_source_head="$(git -C "$ROOT_DIR" rev-parse HEAD)"
+	local normalized_modules="${requested_modules//,/ }"
+	local resolved_subdirs
+	resolved_subdirs="$(make --no-print-directory -C "$source_copy/qcom" \
+		QCOM_MODULES="$normalized_modules" print-subdirs)"
+	local subdir_arr=()
+	read -r -a subdir_arr <<< "$resolved_subdirs"
+	if [[ "${#subdir_arr[@]}" -eq 0 ]]; then
+		echo "error: no QCOM external modules selected" >&2
+		return 2
+	fi
+	if [[ -f "$source_copy/qcom/external_donor.symvers" ]]; then
+		extra_symvers_list+=("$source_copy/qcom/external_donor.symvers")
+	fi
+	local extra_symvers_canonical=()
+	local extra_symvers_verify_args=()
+	local sym_arg sym_abs
+	for sym_arg in "${extra_symvers_list[@]}"; do
+		if [[ "$sym_arg" != /* || -L "$sym_arg" || ! -f "$sym_arg" ]]; then
+			echo "error: extra symvers must be an existing absolute regular file: $sym_arg" >&2
+			return 2
+		fi
+		sym_abs="$(cd "$(dirname "$sym_arg")" && pwd -P)/$(basename "$sym_arg")"
+		extra_symvers_canonical+=("$sym_abs")
+		extra_symvers_verify_args+=(--extra-symvers "$sym_abs")
+	done
+	local extra_symvers_joined="${extra_symvers_canonical[*]:-}"
+	local module_scmversion="g${module_source_head:0:12}"
+	local selection_csv=""
+	local sub
+	for sub in "${subdir_arr[@]}"; do
+		if [[ ! "$sub" =~ ^[A-Za-z0-9_.-]+$ || ! -d "$source_copy/qcom/$sub" ]]; then
+			echo "error: invalid or missing QCOM module subdir: $sub" >&2
+			return 2
+		fi
+		printf '%s\n' "-$module_scmversion" > "$source_copy/qcom/$sub/.scmversion"
+		selection_csv="${selection_csv:+$selection_csv,}qcom/$sub"
+	done
+	cat > "$module_out/build-metadata.txt" <<EOF
+target=$target
+project_id=$project_id
+core_identity=$core_identity
+core_commit=$core_commit
+module_source_head=$module_source_head
+module_scmversion=$module_scmversion
+kernel_out=$kdir
+kernel_release=$kernel_release
+source_root=$ROOT_DIR
+source_copy=$source_copy
+clang_path=$clang_path
+module_selection=$selection_csv
+extra_symvers=$extra_symvers_joined
+EOF
+	exec > >(tee "$module_out/build.log") 2>&1
+	echo "=== SM8250 isolated QCOM module build ==="
+	(
+		cd "$kdir"
+		sha256sum -c SHA256SUMS
+	)
+	make --no-print-directory -C "$source_copy/qcom" \
+		KDIR="$kdir" CORE_SRC="$ROOT_DIR" OUT_MODS="$artifacts" \
+		QCOM_MODULES="${subdir_arr[*]}" \
+		EXTRA_SYMVERS="$extra_symvers_joined" \
+		ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+		CROSS_COMPILE=aarch64-linux-gnu- -j"$JOBS" all
+	python3 "$ROOT_DIR/tools/sm8250/verify_module_build.py" \
+		--tree qcom \
+		--kernel-out "$kdir" --module-out "$module_out" \
+		--source-copy "$source_copy" --target "$target" \
+		--core-identity "$core_identity" --clang-path "$clang_path" \
+		"${extra_symvers_verify_args[@]}"
+	(
+		cd "$kdir"
+		sha256sum -c SHA256SUMS
+	)
+}
+
 cmd_extract_stock() {
 	local boot_img=""
 	local dtbo_img=""
@@ -765,6 +939,7 @@ case "$cmd" in
 info)          cmd_info "$@" ;;
 core)          cmd_core "$@" ;;
 modules)       cmd_modules "$@" ;;
+qcom-modules)  cmd_qcom_modules "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;
 dt-migrate)    cmd_dt_migrate "$@" ;;
 pack-boot)     cmd_pack_boot "$@" ;;

@@ -83,6 +83,7 @@ def main():
     parser.add_argument("--target", choices=("findx3", "kebab"), required=True)
     parser.add_argument("--core-identity", required=True)
     parser.add_argument("--clang-path", required=True)
+    parser.add_argument("--tree", choices=("oplus", "qcom"), default="oplus")
     parser.add_argument("--extra-symvers", action="append", default=[])
     args = parser.parse_args()
 
@@ -137,8 +138,9 @@ def main():
     ]
     if not selection:
         fail("module_selection is empty")
+    tree_prefix = args.tree + "/"
     for sel in selection:
-        if not sel.startswith("oplus/") or ".." in Path(sel).parts:
+        if not sel.startswith(tree_prefix) or ".." in Path(sel).parts:
             fail("invalid module_selection entry: {!r}".format(sel))
 
     source_manifest = module_out / "source-inputs.sha256"
@@ -160,9 +162,12 @@ def main():
             fail("invalid module source manifest row: {!r}".format(line))
         digest, relative = match.groups()
         source_entries[relative] = digest
-    tracked = run(
-        ["git", "-C", str(root), "ls-files", "--", "OplusKernelEnvConfig.mk", "boards/", "oplus/"]
-    ).splitlines()
+    ls_paths = (
+        ["OplusKernelEnvConfig.mk", "boards/", "oplus/"]
+        if args.tree == "oplus"
+        else ["qcom/"]
+    )
+    tracked = run(["git", "-C", str(root), "ls-files", "--", *ls_paths]).splitlines()
     if set(source_entries) != set(tracked):
         fail("temporary source copy does not contain exactly the tracked module inputs")
     for relative, expected in source_entries.items():

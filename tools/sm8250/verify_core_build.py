@@ -28,6 +28,7 @@ ALLOWED_POST_CORE_PATHS = {
 }
 ALLOWED_POST_CORE_PREFIXES = (
     "oplus/",
+    "qcom/",
     "boards/",
     "tools/sm8250/",
 )
