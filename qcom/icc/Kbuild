@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm SM8250 (Kona) Interconnect (NoC) DLKMs.
+# Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30).
+
+LINUXINCLUDE := -I$(src)/../include $(LINUXINCLUDE)
+ccflags-y += -I$(src) -I$(srctree)/drivers/interconnect \
+	-DCONFIG_QCOM_COMMAND_DB_MODULE=1 \
+	-DCONFIG_QCOM_RPMH_MODULE=1 \
+	-DCONFIG_QCOM_SOCINFO_MODULE=1
+
+obj-m += icc-debug.o
+obj-m += qnoc-qos.o
+
+obj-m += icc-bcm-voter.o
+icc-bcm-voter-y := bcm-voter.o
+
+obj-m += icc-rpmh.o
+
+obj-m += qnoc-kona.o
+qnoc-kona-y := kona.o
