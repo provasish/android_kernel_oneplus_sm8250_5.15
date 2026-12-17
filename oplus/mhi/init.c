@@ -1017,6 +1017,7 @@ int mhi_register_controller(struct mhi_controller *mhi_cntrl,
 
 	mhi_cntrl->mhi_dev = mhi_dev;
 
+	mhi_fast_pm_register(mhi_cntrl);
 	mhi_create_debugfs(mhi_cntrl);
 
 	return 0;
@@ -1044,6 +1045,7 @@ void mhi_unregister_controller(struct mhi_controller *mhi_cntrl)
 	unsigned int i;
 
 	mhi_destroy_debugfs(mhi_cntrl);
+	mhi_fast_pm_unregister(mhi_cntrl);
 
 	destroy_workqueue(mhi_cntrl->hiprio_wq);
 	kfree(mhi_cntrl->mhi_cmd);
