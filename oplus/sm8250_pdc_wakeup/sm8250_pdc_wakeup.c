@@ -15,13 +15,17 @@
  * (PMIC RTC, PON power key, PCIe wake, etc.).
  *
  * This driver hooks android_vh_cpuidle_psci_enter/exit to strictly separate
- * s2idle from normal cpuidle:
- *  - s2idle last-CPU enter: write ~0ULL (0x80ffffff / 0xffffffff) so APSS
- *    RSC commits full power collapse (pd_end) and stays down until a PDC IRQ.
+ * s2idle from normal cpuidle, with all state tracking and two-register MMIO
+ * updates serialized under a single raw_spinlock_t (pdc_lock):
+ *  - s2idle last-CPU enter (only when all online CPUs are in s2idle): write
+ *    ~0ULL (0x80ffffff / 0xffffffff) so APSS RSC commits full power collapse
+ *    (pd_end) and stays down until a PDC IRQ.
  *  - normal cpuidle last-CPU enter: write expired CNTVCT ('now') so normal
  *    idle never inherits a stale infinite PDC timeout.
- *  - s2idle first-CPU exit, PM_POST_SUSPEND, reboot, and module exit: clear
- *    RSC_PDC_DRV_DATA back to expired CNTVCT ('now').
+ *  - first CPU exit while armed, PM_POST_SUSPEND, reboot, and module exit:
+ *    clear RSC_PDC_DRV_DATA back to expired CNTVCT ('now').
+ *  - module exit / init rollback: call tracepoint_synchronize_unregister()
+ *    after unregistering vendor hooks before iounmap().
  *
  * WARNING:
  *  - Never read RSC_PDC_DRV_DATA (+0x38/+0x40); write-only under TZ XPU.
@@ -38,11 +42,12 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
-#include <linux/percpu.h>
 #include <linux/reboot.h>
 #include <linux/seq_file.h>
+#include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/suspend.h>
+#include <linux/tracepoint.h>
 #include <clocksource/arm_arch_timer.h>
 #include <trace/hooks/cpuidle_psci.h>
 
@@ -80,9 +85,14 @@ static u32 rsc_drv_id;
 static u32 tmr_frame_num;
 static struct dentry *dbg_dir;
 
-static DEFINE_PER_CPU(bool, cpu_in_psci);
-static atomic_t cpus_in_psci = ATOMIC_INIT(0);
-static atomic_t pdc_armed_inf = ATOMIC_INIT(0);
+/* Serializes CPU enter/exit masks, armed state, and two-register PDC MMIO. */
+static DEFINE_RAW_SPINLOCK(pdc_lock);
+static cpumask_t psci_cpus;
+static cpumask_t s2idle_cpus;
+static bool pdc_active;
+static bool pdc_armed_inf;
+static u32 last_s2_ctl;
+static u64 last_s2_write_now;
 
 static atomic64_t s2idle_last_entries = ATOMIC64_INIT(0);
 static atomic64_t s2idle_pdc_writes = ATOMIC64_INIT(0);
@@ -91,13 +101,12 @@ static atomic64_t normal_last_entries = ATOMIC64_INIT(0);
 static atomic64_t normal_pdc_clears = ATOMIC64_INIT(0);
 static atomic64_t post_suspend_clears = ATOMIC64_INIT(0);
 
-static u32 last_s2_ctl;
-static u64 last_s2_write_now;
-static bool hooks_registered;
+static bool exit_hook_registered;
+static bool enter_hook_registered;
 static bool pm_registered;
 static bool reboot_registered;
 
-static void write_pdc_raw(u32 lo, u32 hi)
+static void write_pdc_raw_locked(u32 lo, u32 hi)
 {
 	u32 cmd0 = (hi & PDC_TIME_UPPER_MASK) | PDC_TIME_VALID_BIT;
 
@@ -107,67 +116,100 @@ static void write_pdc_raw(u32 lo, u32 hi)
 	mb();
 }
 
-static void write_pdc_expired_now(void)
+static void write_pdc_expired_now_locked(void)
 {
 	u64 now = __arch_counter_get_cntvct();
 
-	write_pdc_raw((u32)now, (u32)(now >> 32));
-	atomic_set(&pdc_armed_inf, 0);
+	write_pdc_raw_locked((u32)now, (u32)(now >> 32));
+	pdc_armed_inf = false;
 }
 
 static void pdc_psci_enter(void *unused, struct cpuidle_device *dev, bool s2idle)
 {
-	int cur;
+	unsigned long flags;
+	int cpu = smp_processor_id();
 
-	if (__this_cpu_read(cpu_in_psci))
-		return;
-	__this_cpu_write(cpu_in_psci, true);
-	cur = atomic_inc_return(&cpus_in_psci);
-	if (cur < num_online_cpus())
-		return;
+	raw_spin_lock_irqsave(&pdc_lock, flags);
+
+	if (!pdc_active)
+		goto out_unlock;
+
+	cpumask_set_cpu(cpu, &psci_cpus);
+	if (s2idle)
+		cpumask_set_cpu(cpu, &s2idle_cpus);
+	else
+		cpumask_clear_cpu(cpu, &s2idle_cpus);
 
 	if (!READ_ONCE(enabled)) {
-		if (atomic_read(&pdc_armed_inf))
-			write_pdc_expired_now();
-		return;
+		if (pdc_armed_inf)
+			write_pdc_expired_now_locked();
+		goto out_unlock;
 	}
 
 	if (s2idle) {
-		atomic64_inc(&s2idle_last_entries);
-		if (tmr_base)
-			last_s2_ctl = readl_relaxed(tmr_base + TMR_CNTV_CTL);
-		last_s2_write_now = __arch_counter_get_cntvct();
-		write_pdc_raw(~0U, ~0U);
-		atomic_set(&pdc_armed_inf, 1);
-		atomic64_inc(&s2idle_pdc_writes);
+		/*
+		 * Only arm ~0ULL when every online CPU has explicitly entered
+		 * the s2idle path, preventing mixed normal-idle + s2idle
+		 * transitions from latching an infinite PDC timeout.
+		 */
+		if (cpumask_subset(cpu_online_mask, &s2idle_cpus)) {
+			atomic64_inc(&s2idle_last_entries);
+			if (tmr_base)
+				last_s2_ctl = readl_relaxed(tmr_base + TMR_CNTV_CTL);
+			last_s2_write_now = __arch_counter_get_cntvct();
+			write_pdc_raw_locked(~0U, ~0U);
+			pdc_armed_inf = true;
+			atomic64_inc(&s2idle_pdc_writes);
+		}
 	} else {
-		atomic64_inc(&normal_last_entries);
-		write_pdc_expired_now();
-		atomic64_inc(&normal_pdc_clears);
+		/*
+		 * Never let normal cpuidle inherit an armed infinite timeout.
+		 * Also disarm on last-CPU normal entry to keep PDC expired.
+		 */
+		if (pdc_armed_inf || cpumask_subset(cpu_online_mask, &psci_cpus)) {
+			if (cpumask_subset(cpu_online_mask, &psci_cpus))
+				atomic64_inc(&normal_last_entries);
+			write_pdc_expired_now_locked();
+			atomic64_inc(&normal_pdc_clears);
+		}
 	}
+
+out_unlock:
+	raw_spin_unlock_irqrestore(&pdc_lock, flags);
 }
 
 static void pdc_psci_exit(void *unused, struct cpuidle_device *dev, bool s2idle)
 {
-	int prev;
+	unsigned long flags;
+	int cpu = smp_processor_id();
+	bool was_in_psci;
+	bool was_in_s2idle;
 
-	if (!__this_cpu_read(cpu_in_psci))
-		return;
-	prev = atomic_fetch_sub(1, &cpus_in_psci);
-	__this_cpu_write(cpu_in_psci, false);
+	raw_spin_lock_irqsave(&pdc_lock, flags);
 
-	if (s2idle && prev >= num_online_cpus()) {
-		write_pdc_expired_now();
+	was_in_psci = cpumask_test_and_clear_cpu(cpu, &psci_cpus);
+	was_in_s2idle = cpumask_test_and_clear_cpu(cpu, &s2idle_cpus);
+
+	if (pdc_active && pdc_armed_inf && (was_in_s2idle || was_in_psci || s2idle)) {
+		write_pdc_expired_now_locked();
 		atomic64_inc(&s2idle_pdc_clears);
 	}
+
+	raw_spin_unlock_irqrestore(&pdc_lock, flags);
 }
 
 static int pdc_pm_cb(struct notifier_block *nb, unsigned long event,
 		     void *unused)
 {
 	if (event == PM_POST_SUSPEND) {
-		write_pdc_expired_now();
-		atomic64_inc(&post_suspend_clears);
+		unsigned long flags;
+
+		raw_spin_lock_irqsave(&pdc_lock, flags);
+		if (pdc_active) {
+			write_pdc_expired_now_locked();
+			atomic64_inc(&post_suspend_clears);
+		}
+		raw_spin_unlock_irqrestore(&pdc_lock, flags);
 	}
 	return NOTIFY_DONE;
 }
@@ -179,9 +221,14 @@ static struct notifier_block pdc_pm_nb = {
 static int pdc_reboot_cb(struct notifier_block *nb, unsigned long action,
 			 void *unused)
 {
+	unsigned long flags;
+
 	WRITE_ONCE(enabled, false);
+	raw_spin_lock_irqsave(&pdc_lock, flags);
+	pdc_active = false;
 	if (rsc_base)
-		write_pdc_expired_now();
+		write_pdc_expired_now_locked();
+	raw_spin_unlock_irqrestore(&pdc_lock, flags);
 	return NOTIFY_DONE;
 }
 
@@ -191,13 +238,28 @@ static struct notifier_block pdc_reboot_nb = {
 
 static int sm8250_pdc_wakeup_show(struct seq_file *s, void *unused)
 {
+	unsigned long flags;
 	u64 now = __arch_counter_get_cntvct();
 	u32 drv_id = readl_relaxed(rsc_base + RSC_DRV_ID_OFF);
 	u32 solver = readl_relaxed(rsc_base + RSC_SOLVER_CFG_OFF);
+	bool armed_snap, active_snap;
+	unsigned int psci_cnt, s2_cnt;
+	u32 s2_ctl_snap;
+	u64 s2_now_snap;
 
-	seq_printf(s, "version         = v2-s2idle-only\n");
-	seq_printf(s, "enabled         = %d  armed_inf=%d\n",
-		   READ_ONCE(enabled) ? 1 : 0, atomic_read(&pdc_armed_inf));
+	raw_spin_lock_irqsave(&pdc_lock, flags);
+	active_snap = pdc_active;
+	armed_snap = pdc_armed_inf;
+	psci_cnt = cpumask_weight(&psci_cpus);
+	s2_cnt = cpumask_weight(&s2idle_cpus);
+	s2_ctl_snap = last_s2_ctl;
+	s2_now_snap = last_s2_write_now;
+	raw_spin_unlock_irqrestore(&pdc_lock, flags);
+
+	seq_printf(s, "version         = v2-s2idle-only-locked\n");
+	seq_printf(s, "enabled         = %d  active=%d  armed_inf=%d  in_psci=%u  in_s2idle=%u\n",
+		   READ_ONCE(enabled) ? 1 : 0, active_snap ? 1 : 0,
+		   armed_snap ? 1 : 0, psci_cnt, s2_cnt);
 	seq_printf(s, "rsc_drv         = %pa (drv-%u id=0x%08x solver=0x%08x)\n",
 		   &rsc_phys, rsc_drv_id, drv_id, solver);
 	if (tmr_base) {
@@ -223,7 +285,7 @@ static int sm8250_pdc_wakeup_show(struct seq_file *s, void *unused)
 		   (long long)atomic64_read(&s2idle_pdc_writes),
 		   (long long)atomic64_read(&s2idle_pdc_clears),
 		   (long long)atomic64_read(&post_suspend_clears),
-		   last_s2_ctl, last_s2_write_now);
+		   s2_ctl_snap, s2_now_snap);
 	seq_printf(s, "normal_idle     : last=%lld clears=%lld\n",
 		   (long long)atomic64_read(&normal_last_entries),
 		   (long long)atomic64_read(&normal_pdc_clears));
@@ -313,6 +375,7 @@ static int resolve_mem_timer_frame(struct resource *res_out, u32 *frame_num_out)
 static int __init sm8250_pdc_wakeup_init(void)
 {
 	struct resource rsc_res, tmr_res;
+	unsigned long flags;
 	u32 solver_cfg;
 	int ret;
 
@@ -342,22 +405,34 @@ static int __init sm8250_pdc_wakeup_init(void)
 			tmr_phys = tmr_res.start;
 	}
 
-	/* Ensure RSC_PDC_DRV_DATA starts disarmed before hooks attach. */
-	write_pdc_expired_now();
+	/* Ensure state and RSC_PDC_DRV_DATA start disarmed before hooks attach. */
+	raw_spin_lock_irqsave(&pdc_lock, flags);
+	cpumask_clear(&psci_cpus);
+	cpumask_clear(&s2idle_cpus);
+	pdc_active = false;
+	write_pdc_expired_now_locked();
+	raw_spin_unlock_irqrestore(&pdc_lock, flags);
+
+	/*
+	 * Register exit hook before enter hook so no enter event can ever be
+	 * observed without its matching exit handler attached.
+	 */
+	ret = register_trace_android_vh_cpuidle_psci_exit(pdc_psci_exit, NULL);
+	if (ret) {
+		pr_err("sm8250_pdc_wakeup: register psci_exit hook failed (%d)\n", ret);
+		goto err_unmap;
+	}
+	exit_hook_registered = true;
 
 	ret = register_trace_android_vh_cpuidle_psci_enter(pdc_psci_enter, NULL);
 	if (ret) {
 		pr_err("sm8250_pdc_wakeup: register psci_enter hook failed (%d)\n", ret);
+		unregister_trace_android_vh_cpuidle_psci_exit(pdc_psci_exit, NULL);
+		exit_hook_registered = false;
+		tracepoint_synchronize_unregister();
 		goto err_unmap;
 	}
-
-	ret = register_trace_android_vh_cpuidle_psci_exit(pdc_psci_exit, NULL);
-	if (ret) {
-		pr_err("sm8250_pdc_wakeup: register psci_exit hook failed (%d)\n", ret);
-		unregister_trace_android_vh_cpuidle_psci_enter(pdc_psci_enter, NULL);
-		goto err_unmap;
-	}
-	hooks_registered = true;
+	enter_hook_registered = true;
 
 	if (!register_pm_notifier(&pdc_pm_nb))
 		pm_registered = true;
@@ -370,7 +445,14 @@ static int __init sm8250_pdc_wakeup_init(void)
 		debugfs_create_file("status", 0444, dbg_dir, NULL,
 				    &sm8250_pdc_wakeup_fops);
 
-	pr_info("sm8250_pdc_wakeup: v2 s2idle-only active (rsc=%pa drv-%u timer=%pa frame=%u enabled=%d)\n",
+	/* Activate programming only after all hooks and notifiers are ready. */
+	raw_spin_lock_irqsave(&pdc_lock, flags);
+	cpumask_clear(&psci_cpus);
+	cpumask_clear(&s2idle_cpus);
+	pdc_active = true;
+	raw_spin_unlock_irqrestore(&pdc_lock, flags);
+
+	pr_info("sm8250_pdc_wakeup: v2 s2idle-only-locked active (rsc=%pa drv-%u timer=%pa frame=%u enabled=%d)\n",
 		&rsc_phys, rsc_drv_id, &tmr_phys, tmr_frame_num,
 		enabled ? 1 : 0);
 	return 0;
@@ -387,7 +469,15 @@ err_unmap:
 
 static void __exit sm8250_pdc_wakeup_exit(void)
 {
+	unsigned long flags;
+
 	WRITE_ONCE(enabled, false);
+	raw_spin_lock_irqsave(&pdc_lock, flags);
+	pdc_active = false;
+	if (rsc_base)
+		write_pdc_expired_now_locked();
+	raw_spin_unlock_irqrestore(&pdc_lock, flags);
+
 	debugfs_remove_recursive(dbg_dir);
 	if (reboot_registered) {
 		unregister_reboot_notifier(&pdc_reboot_nb);
@@ -397,13 +487,24 @@ static void __exit sm8250_pdc_wakeup_exit(void)
 		unregister_pm_notifier(&pdc_pm_nb);
 		pm_registered = false;
 	}
-	if (hooks_registered) {
-		unregister_trace_android_vh_cpuidle_psci_exit(pdc_psci_exit, NULL);
+
+	/* Unregister enter before exit, then wait for all in-flight callbacks. */
+	if (enter_hook_registered) {
 		unregister_trace_android_vh_cpuidle_psci_enter(pdc_psci_enter, NULL);
-		hooks_registered = false;
+		enter_hook_registered = false;
 	}
+	if (exit_hook_registered) {
+		unregister_trace_android_vh_cpuidle_psci_exit(pdc_psci_exit, NULL);
+		exit_hook_registered = false;
+	}
+	tracepoint_synchronize_unregister();
+
 	if (rsc_base) {
-		write_pdc_expired_now();
+		raw_spin_lock_irqsave(&pdc_lock, flags);
+		write_pdc_expired_now_locked();
+		cpumask_clear(&psci_cpus);
+		cpumask_clear(&s2idle_cpus);
+		raw_spin_unlock_irqrestore(&pdc_lock, flags);
 		iounmap(rsc_base);
 		rsc_base = NULL;
 	}
