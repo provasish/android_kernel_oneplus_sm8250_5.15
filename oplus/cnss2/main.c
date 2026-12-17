@@ -1997,9 +1997,15 @@ void cnss_recovery_handler(struct cnss_plat_data *plat_priv)
 	int ret;
 
 	set_bit(CNSS_DRIVER_RECOVERY, &plat_priv->driver_state);
+	cnss_pr_err("diag: cnss_recovery_handler enter: recovery_enabled=%u driver_state=0x%lx -> %s\n",
+		    plat_priv->recovery_enabled, plat_priv->driver_state,
+		    plat_priv->recovery_enabled ? "shutdown/ramdump/powerup" : "panic");
 
-	if (!plat_priv->recovery_enabled)
+	if (!plat_priv->recovery_enabled) {
+		/* Let oplus_kmsg_wb (500ms loop) persist diagnostic/SFR logs before smp_send_stop */
+		msleep(600);
 		panic("subsys-restart: Resetting the SoC wlan crashed\n");
+	}
 
 	cnss_bus_dev_shutdown(plat_priv);
 	cnss_bus_dev_ramdump(plat_priv);
@@ -2080,6 +2086,12 @@ static int cnss_do_recovery(struct cnss_plat_data *plat_priv,
 			    enum cnss_recovery_reason reason)
 {
 	plat_priv->recovery_count++;
+	cnss_pr_err("diag: cnss_do_recovery enter: reason=%s(%d) recovery_enabled=%u pcss=%u driver_state=0x%lx count=%u\n",
+		    cnss_recovery_reason_to_str(reason), reason,
+		    plat_priv->recovery_enabled,
+		    plat_priv->recovery_pcss_enabled,
+		    plat_priv->driver_state,
+		    plat_priv->recovery_count);
 
 	if (plat_priv->device_id == QCA6174_DEVICE_ID)
 		goto self_recovery;
