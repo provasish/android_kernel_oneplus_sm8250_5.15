@@ -50,6 +50,14 @@ DEFAULT_OPLUS_SUBDIRS += task_overload
 
 DEFAULT_OPLUS_SUBDIRS += game_opt
 
+DEFAULT_OPLUS_SUBDIRS += binder_strategy
+
+DEFAULT_OPLUS_SUBDIRS += locking_strategy
+
+DEFAULT_OPLUS_SUBDIRS += task_sched
+
+DEFAULT_OPLUS_SUBDIRS += qos_sched
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else
