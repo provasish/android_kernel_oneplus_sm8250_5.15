@@ -702,13 +702,17 @@ static int __init oplus_kmsg_wb_init(void)
 	if (err)
 		pr_warn(OPRKL_TAG "reboot_notifier register err=%d\n", err);
 
-	wb_tsk = kthread_run(reserve_log_main, NULL, "op_kernel_log");
+	wb_tsk = kthread_create(reserve_log_main, NULL, "op_kernel_log");
 	if (IS_ERR(wb_tsk)) {
 		err = PTR_ERR(wb_tsk);
 		wb_tsk = NULL;
 		unregister_reboot_notifier(&oplus_reboot_nb);
 		return err;
 	}
+
+	/* The writer may exit on a missing partition or an I/O error. */
+	get_task_struct(wb_tsk);
+	wake_up_process(wb_tsk);
 
 	kernel_param_lock(THIS_MODULE);
 	diag_ready = true;
@@ -730,6 +734,7 @@ static void __exit oplus_kmsg_wb_exit(void)
 	unregister_reboot_notifier(&oplus_reboot_nb);
 	if (wb_tsk) {
 		kthread_stop(wb_tsk);
+		put_task_struct(wb_tsk);
 		wb_tsk = NULL;
 	}
 }
