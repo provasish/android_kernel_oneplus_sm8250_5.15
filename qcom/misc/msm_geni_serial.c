@@ -341,7 +341,7 @@ struct msm_geni_serial_port {
 	bool port_setup;
 	unsigned int *rx_fifo;
 	unsigned int rx_fifo_cap;
-	bool fifo_tx_pm_held;
+	atomic_t fifo_tx_pm_held;
 	bool diag_first_get_logged;
 	bool diag_first_tx_logged;
 	bool diag_first_rx_logged;
@@ -967,7 +967,8 @@ static bool check_transfers_inflight(struct uart_port *uport)
 		rx_fifo_status =
 			geni_read_reg(uport->membase, SE_DMA_RX_LEN_IN);
 	} else {
-		tx_fifo_status = geni_read_reg(uport->membase,
+		if (uart_console(uport) || m_cmd_active)
+			tx_fifo_status = geni_read_reg(uport->membase,
 						SE_GENI_TX_FIFO_STATUS);
 		rx_fifo_status = geni_read_reg(uport->membase,
 						SE_GENI_RX_FIFO_STATUS);
@@ -2279,6 +2280,16 @@ static inline bool fx3_bt_fifo_port(struct uart_port *uport)
 	return !uart_console(uport) && uport->mapbase == 0x998000;
 }
 
+static void msm_geni_fifo_tx_pm_put(struct uart_port *uport)
+{
+	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
+
+	if (atomic_xchg(&port->fifo_tx_pm_held, 0)) {
+		pm_runtime_mark_last_busy(uport->dev);
+		pm_runtime_put_autosuspend(uport->dev);
+	}
+}
+
 static void msm_geni_serial_start_tx(struct uart_port *uport)
 {
 	unsigned int geni_m_irq_en;
@@ -2296,13 +2307,29 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 
 	/* Guarded FIFO HS path: require active explicit GET, track single PM vote */
 	if (!uart_console(uport) && msm_port->xfer_mode == GENI_SE_FIFO) {
-		if (uart_circ_empty(&uport->state->xmit))
+		struct circ_buf *xmit = &uport->state->xmit;
+		u32 tx_fifo_status;
+
+		if (uart_circ_empty(xmit))
 			return;
 
 		if (atomic_read(&msm_port->flush_buffers))
 			atomic_set(&msm_port->flush_buffers, 0);
 
-		if (!msm_port->fifo_tx_pm_held) {
+		geni_status = geni_read_reg(uport->membase, SE_GENI_STATUS);
+		if (geni_status & M_GENI_CMD_ACTIVE) {
+			geni_m_irq_en = geni_read_reg(uport->membase,
+						      SE_GENI_M_IRQ_EN);
+			if (!(geni_m_irq_en & M_CMD_DONE_EN)) {
+				geni_m_irq_en |= M_CMD_DONE_EN;
+				geni_write_reg(geni_m_irq_en, uport->membase,
+					       SE_GENI_M_IRQ_EN);
+				mb();
+			}
+			return;
+		}
+
+		if (!atomic_read(&msm_port->fifo_tx_pm_held)) {
 			int pm_ret = pm_runtime_get_if_in_use(uport->dev);
 
 			if (pm_ret <= 0) {
@@ -2311,18 +2338,55 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 					pm_ret);
 				return;
 			}
-			msm_port->fifo_tx_pm_held = true;
+			atomic_set(&msm_port->fifo_tx_pm_held, 1);
 		}
-
-		geni_status = geni_read_reg(uport->membase, SE_GENI_STATUS);
-		if ((geni_status & M_GENI_CMD_ACTIVE) ||
-		    !msm_geni_serial_tx_empty(uport))
-			return;
 
 		if (!msm_port->diag_first_tx_logged) {
 			msm_port->diag_first_tx_logged = true;
 			dev_info(uport->dev, "fx3-diag: first FIFO start_tx pending=%zu\n",
-				 uart_circ_chars_pending(&uport->state->xmit));
+				 uart_circ_chars_pending(xmit));
+		}
+
+		tx_fifo_status = geni_read_reg(uport->membase,
+					       SE_GENI_TX_FIFO_STATUS);
+		if (tx_fifo_status) {
+			/*
+			 * GENI SE does not clear TX FIFO words on M_CMD cancel.
+			 * If stale words remain above tx_wm, the watermark IRQ
+			 * will never fire. Per upstream qcom_geni_serial
+			 * (947cc4ecc06c), start a 1-byte UART_START_TX so HW
+			 * discards the stale FIFO contents and fires M_CMD_DONE
+			 * to resume normal IRQ-driven TX for remaining bytes.
+			 */
+			u32 first_byte = (u8)xmit->buf[xmit->tail];
+
+			xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);
+			uport->icount.tx++;
+			msm_port->cur_tx_remaining = 0;
+
+			geni_write_reg(M_CMD_DONE_EN, uport->membase,
+				       SE_GENI_M_IRQ_CLEAR);
+			geni_m_irq_en = geni_read_reg(uport->membase,
+						      SE_GENI_M_IRQ_EN);
+			geni_m_irq_en &= ~M_TX_FIFO_WATERMARK_EN;
+			geni_m_irq_en |= M_CMD_DONE_EN;
+			geni_write_reg(msm_port->tx_wm, uport->membase,
+				       SE_GENI_TX_WATERMARK_REG);
+			geni_write_reg(geni_m_irq_en, uport->membase,
+				       SE_GENI_M_IRQ_EN);
+
+			msm_geni_serial_setup_tx(uport, 1);
+			geni_write_reg(first_byte, uport->membase,
+				       SE_GENI_TX_FIFOn);
+			wmb();
+
+			UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev,
+				     "%s: recovered stale TX FIFO (0x%x) with 1-byte kickoff\n",
+				     __func__, tx_fifo_status);
+			dev_info_ratelimited(uport->dev,
+				"fx3-diag: recovered stale TX FIFO (0x%x) with 1-byte kickoff\n",
+				tx_fifo_status);
+			return;
 		}
 
 		geni_m_irq_en = geni_read_reg(uport->membase, SE_GENI_M_IRQ_EN);
@@ -2417,11 +2481,25 @@ static void stop_tx_sequencer(struct uart_port *uport)
 		queue_work(port->tx_wq, &port->tx_cancel_work);
 		return;
 	}
+
+	if (!uart_console(uport) && port->xfer_mode == GENI_SE_FIFO) {
+		u32 irq_en = geni_read_reg(uport->membase, SE_GENI_M_IRQ_EN);
+
+		irq_en &= ~(M_TX_FIFO_WATERMARK_EN | M_CMD_DONE_EN);
+		geni_write_reg(0, uport->membase, SE_GENI_TX_WATERMARK_REG);
+		geni_write_reg(irq_en, uport->membase, SE_GENI_M_IRQ_EN);
+	}
+
 	geni_status = geni_read_reg(uport->membase, SE_GENI_STATUS);
 
 	/* Possible stop tx is called multiple times. */
-	if (!(geni_status & M_GENI_CMD_ACTIVE))
+	if (!(geni_status & M_GENI_CMD_ACTIVE)) {
+		if (!uart_console(uport) && port->xfer_mode == GENI_SE_FIFO) {
+			port->cur_tx_remaining = 0;
+			msm_geni_fifo_tx_pm_put(uport);
+		}
 		return;
+	}
 
 	UART_LOG_DBG(port->ipc_log_misc, uport->dev,
 		    "%s: Start GENI: 0x%x\n", __func__, geni_status);
@@ -2508,11 +2586,7 @@ static void stop_tx_sequencer(struct uart_port *uport)
 	if (!uart_console(uport)) {
 		if (port->xfer_mode == GENI_SE_FIFO) {
 			port->cur_tx_remaining = 0;
-			if (port->fifo_tx_pm_held) {
-				port->fifo_tx_pm_held = false;
-				pm_runtime_mark_last_busy(uport->dev);
-				pm_runtime_put_autosuspend(uport->dev);
-			}
+			msm_geni_fifo_tx_pm_put(uport);
 		} else {
 			UART_LOG_DBG(port->ipc_log_misc, uport->dev, "%s:Removing vote\n", __func__);
 			msm_geni_serial_power_off(uport);
@@ -3018,11 +3092,14 @@ static int msm_geni_serial_handle_tx(struct uart_port *uport, bool done,
 				uart_circ_chars_pending(xmit);
 
 	/* All data has been transmitted and acknowledged as received */
-	if (!pending && !tx_fifo_status && done)
+	if (!pending && done && (uart_console(uport) ? !tx_fifo_status : true))
 		goto exit_handle_tx;
 
-	avail_fifo_bytes = msm_port->tx_fifo_depth - (tx_fifo_status &
-								TX_FIFO_WC);
+	if (active)
+		avail_fifo_bytes = msm_port->tx_fifo_depth -
+					(tx_fifo_status & TX_FIFO_WC);
+	else
+		avail_fifo_bytes = msm_port->tx_fifo_depth;
 	avail_fifo_bytes *= fifo_width_bytes;
 	if (avail_fifo_bytes < 0)
 		avail_fifo_bytes = 0;
@@ -3078,19 +3155,21 @@ static int msm_geni_serial_handle_tx(struct uart_port *uport, bool done,
 
 exit_handle_tx:
 	irq_en = geni_read_reg(uport->membase, SE_GENI_M_IRQ_EN);
-	if (!msm_port->cur_tx_remaining)
-		/* Clear WM interrupt post each transfer completion */
-		geni_write_reg(irq_en & ~M_TX_FIFO_WATERMARK_EN,
+	if (!msm_port->cur_tx_remaining) {
+		u32 clear_mask = M_TX_FIFO_WATERMARK_EN;
+
+		if (!uart_console(uport) && msm_port->xfer_mode == GENI_SE_FIFO &&
+		    (done || !active) && !pending && uart_circ_empty(xmit))
+			clear_mask |= M_CMD_DONE_EN;
+		/* Clear WM (and idle CMD_DONE) interrupt post transfer completion */
+		geni_write_reg(irq_en & ~clear_mask,
 					uport->membase, SE_GENI_M_IRQ_EN);
+	}
 
 	if (!uart_console(uport) && msm_port->xfer_mode == GENI_SE_FIFO &&
-	    msm_port->fifo_tx_pm_held && done && !pending &&
-	    !(tx_fifo_status & TX_FIFO_WC) && !msm_port->cur_tx_remaining &&
-	    uart_circ_empty(xmit)) {
-		msm_port->fifo_tx_pm_held = false;
-		pm_runtime_mark_last_busy(uport->dev);
-		pm_runtime_put_autosuspend(uport->dev);
-	}
+	    (done || !active) && !pending && !msm_port->cur_tx_remaining &&
+	    uart_circ_empty(xmit))
+		msm_geni_fifo_tx_pm_put(uport);
 
 	if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS)
 		uart_write_wakeup(uport);
@@ -3812,6 +3891,11 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 			msm_port->ioctl_count = 0;
 		}
 
+		if (msm_port->xfer_mode == GENI_SE_FIFO) {
+			msm_port->cur_tx_remaining = 0;
+			msm_geni_fifo_tx_pm_put(uport);
+		}
+
 		if (pm_runtime_enabled(uport->dev)) {
 			ret = pm_runtime_put_sync_suspend(uport->dev);
 			if (ret)
@@ -4292,6 +4376,10 @@ static unsigned int msm_geni_serial_tx_empty(struct uart_port *uport)
 
 	if (port->xfer_mode == GENI_SE_DMA)
 		tx_fifo_status = port->tx_dma ? 1 : 0;
+	else if (!uart_console(uport) &&
+		 !(geni_read_reg(uport->membase, SE_GENI_STATUS) & M_GENI_CMD_ACTIVE))
+		/* Stale FIFO words after a cancelled TX command are not active TX */
+		tx_fifo_status = 0;
 	else
 		tx_fifo_status = geni_read_reg(uport->membase,
 						SE_GENI_TX_FIFO_STATUS);
