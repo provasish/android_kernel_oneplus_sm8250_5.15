@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -DCONFIG_OPLUS_FEATURE_MIDAS_GKI_MODULE=1 \
+             -DCONFIG_OPLUS_FEATURE_BINDER_STATS_ENABLE=1
+
+obj-m += oplus_bsp_midas.o
+oplus_bsp_midas-y := \
+	binder_stats_dev.o \
+	midas_dev.o \
+	midas_ioctl.o \
+	midas_module.o
