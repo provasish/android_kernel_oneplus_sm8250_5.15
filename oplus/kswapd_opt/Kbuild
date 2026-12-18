@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(srctree) -I$(src)/../mm_osvelte \
+	-DCONFIG_OPLUS_FEATURE_KSWAPD_OPT_MODULE=1
+
+obj-m += oplus_bsp_kswapd_opt.o
+oplus_bsp_kswapd_opt-y := kswapd_opt.o
