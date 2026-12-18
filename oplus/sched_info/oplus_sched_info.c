@@ -89,28 +89,6 @@ static int jank_register_hook(void)
 	return ret;
 }
 
-static int jank_unregister_hook(void)
-{
-	int ret = 0;
-
-#ifdef CONFIG_IRQ_TIME_ACCOUNTING
-	UNREGISTER_TRACE_VH(android_vh_irqtime_account_process_tick,
-			android_vh_irqtime_account_process_tick_handler);
-#else
-	UNREGISTER_TRACE_VH(android_vh_account_task_time,
-			android_vh_account_task_time_handler);
-#endif
-
-	UNREGISTER_TRACE_VH(android_vh_cpufreq_resolve_freq,
-			android_vh_cpufreq_resolve_freq_handler);
-	UNREGISTER_TRACE_VH(android_vh_cpufreq_fast_switch,
-			android_vh_cpufreq_fast_switch_handler);
-	UNREGISTER_TRACE_VH(android_vh_cpufreq_target,
-			android_vh_cpufreq_target_handler);
-
-	return ret;
-}
-
 #define JANK_INFO_DIR				"jank_info"
 #define JANK_INFO_PROC_NODE			"cpu_jank_info"
 
@@ -184,11 +162,15 @@ static int __init jank_info_init(void)
 	osi_amu_init(d_cpu_jank_info);
 #endif
 	osi_freq_init(d_cpu_jank_info);
-	jank_register_hook();
+	if (jank_register_hook())
+		pr_warn("sched_info: incomplete accounting hooks\n");
 	tasktrack_init();
 	jank_calcload_init();
-	oplus_long_preempt_init(d_cpu_jank_info);
 	oplus_healthinfo_proc_fs_init();
+
+	/* No failure return is safe once restricted hooks are installed. */
+	if (oplus_long_preempt_init(d_cpu_jank_info))
+		pr_warn("sched_info: IRQ/preempt monitoring disabled\n");
 
 	return 0;
 
@@ -198,32 +180,8 @@ fail:
 	return -ENOMEM;
 }
 
-void __exit __maybe_unused jank_info_exit(void)
-{
-	jank_unregister_hook();
-	tasktrack_deinit();
-	jank_calcload_exit();
-
-	jank_calcload_proc_deinit(d_cpu_jank_info);
-	jank_version_proc_deinit(d_cpu_jank_info);
-	jank_cpuload_proc_deinit(d_cpu_jank_info);
-	osi_hotthread_proc_deinit(d_cpu_jank_info);
-#if IS_ENABLED(CONFIG_ARM64_AMU_EXTN)
-	osi_amu_exit(d_cpu_jank_info);
-#endif
-	osi_freq_exit(d_cpu_jank_info);
-	jank_tasktrack_proc_deinit(d_cpu_jank_info);
-	jank_debug_proc_deinit(d_cpu_jank_info);
-	jank_enable_proc_deinit(d_cpu_jank_info);
-
-	remove_proc_entry(JANK_INFO_PROC_NODE, d_task_info);
-	remove_proc_entry(JANK_INFO_DIR, NULL);
-	oplus_long_preempt_exit();
-	oplus_healthinfo_proc_fs_exit();
-}
-
+/* Restricted IRQ/preempt callbacks cannot be detached. Stay resident. */
 module_init(jank_info_init);
-module_exit(jank_info_exit);
 
 MODULE_DESCRIPTION("oplus_schedinfo");
 MODULE_LICENSE("GPL v2");

@@ -22,6 +22,7 @@
 #define  PREEMPT_OFF_NS              (2000000)
 #define  IRQ_OFF_NS                  (10000000)
 
+static bool preemptirq_ready __read_mostly;
 static DEFINE_PER_CPU(u64, irq_disabled_ts);
 static DEFINE_PER_CPU(u64, preempt_disabled_ts);
 
@@ -36,7 +37,7 @@ static DEFINE_PER_CPU(struct preemptirq_store, irq_ps);
 
 static void irq_disable_begin(void *u1, unsigned long u2, unsigned long u3)
 {
-	if (is_idle_task(current))
+	if (!READ_ONCE(preemptirq_ready) || is_idle_task(current))
 		return;
 	this_cpu_write(irq_disabled_ts, sched_clock());
 }
@@ -66,7 +67,8 @@ static void irq_disable_end(void *u1, unsigned long ip, unsigned long parent_ip)
 
 static void preempt_disable_begin(void *u1, unsigned long u2, unsigned long u3)
 {
-	this_cpu_write(preempt_disabled_ts, sched_clock());
+	if (READ_ONCE(preemptirq_ready))
+		this_cpu_write(preempt_disabled_ts, sched_clock());
 }
 
 static void preempt_disable_end(void *u1, unsigned long ip, unsigned long parent_ip)
@@ -123,17 +125,6 @@ static const struct proc_ops proc_osi_preemptirq_operations = {
 	.proc_release   =	single_release,
 };
 
-static void osi_preemptirq_proc_init(struct proc_dir_entry *pde)
-{
-	struct proc_dir_entry *entry = NULL;
-	entry = proc_create("osi_preemptirq", S_IRUGO | S_IWUGO,
-				pde, &proc_osi_preemptirq_operations);
-	if (!entry) {
-		osi_err("create osi_preemptirq fail\n");
-		return;
-	}
-}
-
 static int register_long_preempt_vendor_hooks(void)
 {
 	int ret = 0;
@@ -148,14 +139,19 @@ static int register_long_preempt_vendor_hooks(void)
 
 int oplus_long_preempt_init(struct proc_dir_entry *pde)
 {
-	int ret = 0;
+	struct proc_dir_entry *entry;
+	int ret;
 
-	register_long_preempt_vendor_hooks();
-	osi_preemptirq_proc_init(pde);
-	return ret;
-}
+	entry = proc_create("osi_preemptirq", S_IRUGO, pde, &proc_osi_preemptirq_operations);
+	if (!entry)
+		return -ENOMEM;
 
-int oplus_long_preempt_exit(void)
-{
+	/* Leave the begin callbacks inert if any matching end hook is missing. */
+	ret = register_long_preempt_vendor_hooks();
+	if (ret) {
+		proc_remove(entry);
+		return ret;
+	}
+	WRITE_ONCE(preemptirq_ready, true);
 	return 0;
 }
