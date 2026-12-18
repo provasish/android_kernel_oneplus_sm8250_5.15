@@ -66,35 +66,11 @@ service sm8250_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/mod
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-# Native event-driven SDX55M modem bring-up (replaces shell polling and the
-# sys.boot_completed + 5s gate):
-# - qcom_esoc pre-boots SDX55M on ESOC_REQ_ENG_ON (as soon as mdm_helper
-#   attaches) and holds rproc_boot() until MHI AMSS channels + rmnet_mhi0
-#   are bound.
-# - Start vendor.qcrild/qcrild2 natively as soon as the baseband daemon
-#   dependencies are running; keep a boot_completed fallback in case an
-#   optional dependency service is absent.
-on property:ro.baseband=mdm && property:init.svc.vendor.per_mgr=running && property:init.svc.vendor.per_proxy=running && property:init.svc.vendor.mdm_helper=running && property:init.svc.vendor.qrtr-ns=running && property:init.svc.vendor.tftp_server=running
-    start vendor.qcrild
-    start vendor.qcrild2
-
-on property:ro.baseband=mdm2 && property:init.svc.vendor.per_mgr=running && property:init.svc.vendor.per_proxy=running && property:init.svc.vendor.mdm_helper=running && property:init.svc.vendor.qrtr-ns=running && property:init.svc.vendor.tftp_server=running
-    start vendor.qcrild
-    start vendor.qcrild2
-
-on property:ro.baseband=mdm && property:sys.boot_completed=1
-    start vendor.qcrild
-    start vendor.qcrild2
-
-on property:ro.baseband=mdm2 && property:sys.boot_completed=1
-    start vendor.qcrild
-    start vendor.qcrild2
-
-on property:ro.baseband=mdm && property:vendor.radio.qcril_pre_init_lock_held=0
-    start vendor.ims_rtp_daemon
-
-on property:ro.baseband=mdm2 && property:vendor.radio.qcril_pre_init_lock_held=0
-    start vendor.ims_rtp_daemon
+# SDX55M bring-up uses the stock vendor order: qcom_esoc pre-boots the modem
+# on ESOC_REQ_ENG_ON (mdm_helper attach), and the stock init.class_main.sh /
+# qcrild.rc / ims_*.rc start QCRIL and IMS unchanged. The SM8250 5.15 qrtr /
+# qrtr_mhi modules must tolerate QCRIL starting before AMSS, so this file
+# carries no qcrild/IMS sequencing.
 
 # Stage 6: shutdown-time cpuidle deep-state gate (zero standby cost)
 # Runs via vendor_qti_init_shell because vendor_init lacks file write on

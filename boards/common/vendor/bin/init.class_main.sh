@@ -27,36 +27,6 @@
 # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-# Unified SM8250 (OnePlus 8T KB2000 & OPPO Find X3 PEDM00) 5.15 guard.
-# On Linux 5.15 external SDX55M (mdm/mdm2), defer class_main qcrild start
-# only while baseband daemon dependencies are still coming up; native init
-# compound property triggers start qcrild/qcrild2 immediately once all 5
-# dependencies reach running. Pure sh, zero awk, zero AVC.
-sm8250_defer_qcrild() {
-    if [ -d /sys/module/sm8250_esoc_subsys_shim ]; then
-        :
-    else
-        case "$(uname -r 2>/dev/null)" in
-            5.15.*) ;;
-            *) return 1 ;;
-        esac
-    fi
-
-    case "$baseband" in
-        mdm|mdm2) ;;
-        *) return 1 ;;
-    esac
-
-    if [ "$(/vendor/bin/getprop init.svc.vendor.per_mgr)" = "running" ] && \
-       [ "$(/vendor/bin/getprop init.svc.vendor.per_proxy)" = "running" ] && \
-       [ "$(/vendor/bin/getprop init.svc.vendor.mdm_helper)" = "running" ] && \
-       [ "$(/vendor/bin/getprop init.svc.vendor.qrtr-ns)" = "running" ] && \
-       [ "$(/vendor/bin/getprop init.svc.vendor.tftp_server)" = "running" ]; then
-        return 1
-    fi
-    return 0
-}
-
 #
 # start ril-daemon only for targets on which radio is present
 #
@@ -113,18 +83,12 @@ case "$baseband" in
         fi
     fi
 
-    sm8250_deferred=0
-    if sm8250_defer_qcrild; then
-        sm8250_deferred=1
-        /vendor/bin/log -p i -t sm8250_modem "class_main: deferring qcrild until baseband daemons are running (baseband=$baseband)"
-    fi
-
     wifionly=`getprop ro.carrier`
     if [ "$qcrild_status" = "true" ]; then
         # Make sure both rild, qcrild are not running at same time.
         # This is possible with vanilla aosp system image.
         stop vendor.ril-daemon
-        if [ "$wifionly" != "wifi-only" ] && [ "$sm8250_deferred" != "1" ]; then
+        if [ "$wifionly" != "wifi-only" ]; then
                 start vendor.qcrild
         fi
     else
@@ -148,15 +112,13 @@ case "$baseband" in
 
     if [ "$multisim" = "dsds" ] || [ "$multisim" = "dsda" ]; then
         if [ "$qcrild_status" = "true" ]; then
-          if [ "$sm8250_deferred" != "1" ]; then
-            start vendor.qcrild2
-          fi
+          start vendor.qcrild2
         else
           start vendor.ril-daemon2
         fi
     elif [ "$multisim" = "tsts" ]; then
         if [ "$qcrild_status" = "true" ]; then
-            if [ "$wifionly" != "wifi-only" ] && [ "$sm8250_deferred" != "1" ]; then
+            if [ "$wifionly" != "wifi-only" ]; then
                 start vendor.qcrild2
                 start vendor.qcrild3
             fi
