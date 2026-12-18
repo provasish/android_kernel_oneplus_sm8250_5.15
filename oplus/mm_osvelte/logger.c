@@ -44,6 +44,7 @@
 #include "proc-memstat.h"
 #include "lowmem-dbg.h"
 #include "mm-config.h"
+#include "oplus_mem_proc.h"
 
 /**
  * struct logger_log - represents a specific log, such as 'main' or 'radio'
@@ -76,6 +77,13 @@ struct logger_log {
 
 static LIST_HEAD(log_list);
 struct kobject *oplus_mm_kobj;
+static struct proc_dir_entry *oplus_mem_root;
+
+struct proc_dir_entry *oplus_mem_proc_root(void)
+{
+	return oplus_mem_root;
+}
+EXPORT_SYMBOL_GPL(oplus_mem_proc_root);
 
 static inline void current_kernel_time(struct timespec64 *ts)
 {
@@ -884,6 +892,14 @@ static int __init logger_init(void)
 		goto out;
 	}
 
+	/* own shared /proc/oplus_mem root for Phase 6+ memory modules */
+	oplus_mem_root = proc_mkdir("oplus_mem", NULL);
+	if (!oplus_mem_root) {
+		pr_err("create oplus_mem proc dir failed\n");
+		ret = -ENOMEM;
+		goto remove_procfs;
+	}
+
 	/* move proc to sysfs */
 	oplus_mm_kobj = kobject_create_and_add("oplus_mm", kernel_kobj);
 	if (!oplus_mm_kobj) {
@@ -931,6 +947,10 @@ static int __init logger_init(void)
 		goto remove_procfs;
 	return 0;
 remove_procfs:
+	if (oplus_mem_root) {
+		proc_remove(oplus_mem_root);
+		oplus_mem_root = NULL;
+	}
 	remove_proc_subtree(DEV_NAME, NULL);
 out:
 	return ret;
@@ -949,6 +969,10 @@ static void __exit logger_exit(void)
 		kfree(current_log);
 	}
 
+	if (oplus_mem_root) {
+		proc_remove(oplus_mem_root);
+		oplus_mem_root = NULL;
+	}
 	remove_proc_subtree(DEV_NAME, NULL);
 	osvelte_lowmem_dbg_exit();
 	sys_memstat_exit();
