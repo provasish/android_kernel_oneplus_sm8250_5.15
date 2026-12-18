@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Touchscreen v2 core + Synaptics (S3908 TCM oncell) external modules
+# for SM8250 (OPPO Find X3 / OnePlus 8T) Linux 5.15 GKI.
+
+ccflags-y += \
+	-I$(src) \
+	-I$(src)/include \
+	-DCONFIG_TOUCHPANEL_OPLUS_MODULE \
+	-DCONFIG_TOUCHPANEL_SYNAPTICS_MODULE \
+	-DCONFIG_TOUCHPANEL_SYNAPTICS_TCM_ONCELL_MODULE \
+	-DOPLUS_FEATURE_TP_BASIC \
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1 \
+	-DOPLUS_FEATURE_DISPLAY
+
+obj-m += oplus_bsp_tp_comon.o
+oplus_bsp_tp_comon-y := \
+	util_interface/touch_interfaces.o \
+	touch_comon_api/touch_comon_api.o \
+	touchpanel_healthinfo/touchpanel_healthinfo.o \
+	touchpanel_healthinfo/touchpanel_exception.o \
+	touchpanel_autotest/touchpanel_autotest.o \
+	touchpanel_prevention/touchpanel_prevention.o \
+	touchpanel_common_driver.o \
+	touchpanel_proc.o \
+	tp_ioctl.o \
+	message_list.o \
+	touch_pen/touch_pen_core.o \
+	touch_pen/touch_pen_algo.o \
+	touchpanel_tui_support/touchpanel_tui_support.o
+
+obj-m += oplus_bsp_tp_syna_comnon.o
+oplus_bsp_tp_syna_comnon-y := \
+	Synaptics/synaptics_touch_panel_remote.o \
+	Synaptics/synaptics_common.o
+
+obj-m += oplus_bsp_tp_tcm_oncell.o
+oplus_bsp_tp_tcm_oncell-y := \
+	Synaptics/Syna_tcm_oncell/synaptics_tcm_oncell.o \
+	Synaptics/Syna_tcm_oncell/synaptics_tcm_device.o
