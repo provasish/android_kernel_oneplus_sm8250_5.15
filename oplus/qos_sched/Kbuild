@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) -I$(src) -I$(src)/../sched_assist
+
+obj-m += oplus_bsp_qos_sched.o
+oplus_bsp_qos_sched-y := \
+	qos_sched.o \
+	qos_sched_lut.o \
+	qos_sched_ux_adapt.o
