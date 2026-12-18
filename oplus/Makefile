@@ -36,6 +36,12 @@ DEFAULT_OPLUS_SUBDIRS += freqqos_monitor
 
 DEFAULT_OPLUS_SUBDIRS += task_cpustats
 
+DEFAULT_OPLUS_SUBDIRS += sched_assist
+
+DEFAULT_OPLUS_SUBDIRS += sched_info
+
+DEFAULT_OPLUS_SUBDIRS += task_load
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else

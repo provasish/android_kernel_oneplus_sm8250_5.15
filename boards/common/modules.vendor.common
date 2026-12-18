@@ -32,6 +32,11 @@ oplus_procs_load.ko
 oplus_freqqos_monitor.ko
 oplus_bsp_task_cpustats.ko
 
+# OPLUS scheduler base (Phase 3)
+oplus_bsp_sched_assist.ko
+oplus_schedinfo.ko
+oplus_bsp_task_load.ko
+
 # PCIe / CNSS / Wi-Fi (QCA6390) / SDX55M Baseband (ESOC + MHI + QMAP rmnet)
 pci_msm_drv.ko
 cnss_prealloc.ko
