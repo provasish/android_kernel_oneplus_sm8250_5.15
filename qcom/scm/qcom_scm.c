@@ -83,6 +83,7 @@ struct qcom_scm {
 	bool restart_nb_registered;
 	bool reboot_nb_registered;
 	bool skip_poweroff_actions_once;
+	bool oem_power_reboot;
 };
 
 enum qcom_scm_custom_reset_type qcom_scm_custom_reset_type;
@@ -2994,8 +2995,8 @@ static int qcom_scm_do_restart(struct notifier_block *this, unsigned long event,
 {
 	struct qcom_scm *scm = container_of(this, struct qcom_scm, restart_nb);
 
-	if (reboot_mode == REBOOT_WARM &&
-		qcom_scm_custom_reset_type == QCOM_SCM_RST_NONE)
+	if (reboot_mode == REBOOT_WARM && scm->oem_power_reboot &&
+	    qcom_scm_custom_reset_type == QCOM_SCM_RST_NONE)
 		qcom_scm_reboot(scm->dev);
 
 	if (qcom_scm_custom_reset_type > QCOM_SCM_RST_NONE &&
@@ -3403,6 +3404,8 @@ static int qcom_scm_probe(struct platform_device *pdev)
 
 	__qcom_scm_init();
 
+	scm->oem_power_reboot = of_property_read_bool(pdev->dev.of_node,
+						      "qcom,oem-power-reboot");
 	scm->restart_nb.notifier_call = qcom_scm_do_restart;
 	scm->restart_nb.priority = 130;
 	ret = register_restart_handler(&scm->restart_nb);
