@@ -5,3 +5,6 @@ ccflags-y += -I$(src)/include -I$(src) \
 	-DCONFIG_IPC_LOGGING=1 \
 	-DCONFIG_QRTR_NODE_ID=1 \
 	-DCONFIG_QRTR_WAKEUP_MS=0
+
+obj-m += qrtr_mhi.o
+qrtr_mhi-y := mhi.o
