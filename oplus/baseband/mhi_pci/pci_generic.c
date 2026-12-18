@@ -2056,7 +2056,9 @@ static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
 	}
 
 	if (test_and_clear_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status))
-		mhi_power_down(mhi_cntrl, false);
+		mhi_power_down(mhi_cntrl, !crashed &&
+			       !atomic_read(&esoc_mdm_crashed) &&
+			       pci_device_is_present(pdev));
 
 	if (test_and_clear_bit(MHI_PCI_DEV_PREPARED, &mhi_pdev->status))
 		mhi_unprepare_after_power_down(mhi_cntrl);
