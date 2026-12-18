@@ -299,6 +299,8 @@ extern migrate_task_callback_t fbg_migrate_task_callback;
 typedef void (*android_rvh_schedule_handler_t)(struct task_struct *prev,
 	struct task_struct *next, struct rq *rq);
 extern android_rvh_schedule_handler_t fbg_android_rvh_schedule_callback;
+typedef void (*wake_up_new_task_callback_t)(struct task_struct *new);
+extern wake_up_new_task_callback_t qos_wake_up_new_task_callback;
 
 #define ots_to_ts(ots)	(ots->task)
 #define OTS_IDX			0
