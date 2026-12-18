@@ -74,11 +74,19 @@ static void set_ux_to_task(struct task_struct *new) {
 	}
 }
 
+wake_up_new_task_callback_t qos_wake_up_new_task_callback;
+EXPORT_SYMBOL_GPL(qos_wake_up_new_task_callback);
+
 static void android_rvh_wake_up_new_task_handler(void *unused, struct task_struct *new) {
+	wake_up_new_task_callback_t qos_cb;
+
 	set_ux_to_task(new);
 #if IS_ENABLED(CONFIG_OPLUS_SCHED_GROUP_OPT)
 	oplus_sg_wake_up_new_task(new);
 #endif
+	qos_cb = READ_ONCE(qos_wake_up_new_task_callback);
+	if (qos_cb)
+		qos_cb(new);
 }
 
 static int register_scheduler_vendor_hooks(void)
