@@ -874,26 +874,49 @@ void hwbinder_systrace_c(unsigned int cpu, int flag)
 	}
 }
 
-void sched_assist_init_oplus_rq(void)
+/* Only used before any scheduler callbacks can access the runqueues. */
+void __init sched_assist_free_oplus_rq(void)
+{
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct rq *rq = cpu_rq(cpu);
+		struct oplus_rq *orq = (void *)rq->android_oem_data1[ORQ_IDX];
+
+		if (!orq)
+			continue;
+		WRITE_ONCE(rq->android_oem_data1[ORQ_IDX], 0);
+#if IS_ENABLED(CONFIG_LOCKING_PROTECT)
+		kfree(orq->locking_list_lock);
+#endif
+		kfree(orq->ux_list_lock);
+		kfree(orq);
+	}
+}
+
+int __init sched_assist_init_oplus_rq(void)
 {
 	int cpu;
 	struct oplus_rq *orq;
 
 	for_each_possible_cpu(cpu) {
+		if (READ_ONCE(cpu_rq(cpu)->android_oem_data1[ORQ_IDX]))
+			return -EBUSY;
+	}
+
+	for_each_possible_cpu(cpu) {
 		struct rq *rq = cpu_rq(cpu);
 
-		if (!rq) {
-			ux_err("failed to init oplus rq(%d)", cpu);
-			continue;
-		}
 		orq = kzalloc_node(sizeof(struct oplus_rq), GFP_KERNEL, cpu_to_node(cpu));
-		if (!orq) {
-			pr_err("alloc oplus_rq%d failed %lu\n", cpu, sizeof(struct oplus_rq));
-			continue;
-		}
+		if (!orq)
+			goto fail;
 		orq->ux_list = RB_ROOT_CACHED;
 		orq->exec_timeline = RB_ROOT_CACHED;
 		orq->ux_list_lock = kmalloc(sizeof(spinlock_t), GFP_KERNEL);
+		if (!orq->ux_list_lock) {
+			kfree(orq);
+			goto fail;
+		}
 		spin_lock_init(orq->ux_list_lock);
 		orq->nr_running = 0;
 		orq->min_vruntime = 0;
@@ -907,6 +930,11 @@ void sched_assist_init_oplus_rq(void)
 #if IS_ENABLED(CONFIG_LOCKING_PROTECT)
 		INIT_LIST_HEAD(&orq->locking_thread_list);
 		orq->locking_list_lock = kmalloc(sizeof(spinlock_t), GFP_KERNEL);
+		if (!orq->locking_list_lock) {
+			kfree(orq->ux_list_lock);
+			kfree(orq);
+			goto fail;
+		}
 		spin_lock_init(orq->locking_list_lock);
 		orq->rq_locking_task = 0;
 #endif
@@ -932,6 +960,11 @@ void sched_assist_init_oplus_rq(void)
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_SPREAD)
 	cpumask_clear(&nr_mask);
 #endif /* CONFIG_OPLUS_FEATURE_SCHED_SPREAD */
+	return 0;
+
+fail:
+	sched_assist_free_oplus_rq();
+	return -ENOMEM;
 }
 
 bool is_task_util_over(struct task_struct *tsk, int threshold)

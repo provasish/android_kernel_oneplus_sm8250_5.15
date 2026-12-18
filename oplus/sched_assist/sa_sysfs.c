@@ -750,7 +750,15 @@ static long proc_ux_task_compat_ioctl(struct file *file, unsigned int cmd, unsig
 }
 #endif
 
+static bool sa_ready __read_mostly;
+
+static int sa_proc_open(struct inode *inode, struct file *file)
+{
+	return smp_load_acquire(&sa_ready) ? 0 : -EAGAIN;
+}
+
 static const struct proc_ops proc_debug_enabled_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_debug_enabled_write,
 	.proc_read		= proc_debug_enabled_read,
 	.proc_lseek		= default_llseek,
@@ -1093,42 +1101,49 @@ static ssize_t proc_sched_impt_task_read(struct file *file, char __user *buf,
 }
 
 static const struct proc_ops proc_sched_assist_enabled_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_sched_assist_enabled_write,
 	.proc_read		= proc_sched_assist_enabled_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_sched_group_enabled_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_sched_group_enabled_write,
 	.proc_read		= proc_sched_group_enabled_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_sched_ddl_enabled_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_sched_ddl_enabled_write,
 	.proc_read		= proc_sched_ddl_enabled_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_sched_disable_camera_ux_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_sched_disable_camera_ux_write,
 	.proc_read		= proc_sched_disable_camera_ux_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_sched_control_ux_select_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_sched_control_ux_select_write,
 	.proc_read		= proc_sched_control_ux_select_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_sched_assist_scene_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_sched_assist_scene_write,
 	.proc_read		= proc_sched_assist_scene_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_ux_task_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_ux_task_write,
 	.proc_read		= proc_ux_task_read,
 	.proc_lseek		= default_llseek,
@@ -1139,6 +1154,7 @@ static const struct proc_ops proc_ux_task_fops = {
 };
 
 static const struct proc_ops proc_ux_task_app_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= NULL,
 	.proc_read		= NULL,
 	.proc_lseek		= NULL,
@@ -1149,24 +1165,28 @@ static const struct proc_ops proc_ux_task_app_fops = {
 };
 
 static const struct proc_ops proc_im_flag_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_im_flag_write,
 	.proc_read		= proc_im_flag_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_im_flag_app_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_im_flag_app_write,
 	.proc_read		= proc_im_flag_app_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_sched_impt_task_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_sched_impt_task_write,
 	.proc_read		= proc_sched_impt_task_read,
 	.proc_lseek		= default_llseek,
 };
 
 static const struct proc_ops proc_lowend_plat_opt_fops = {
+	.proc_open		= sa_proc_open,
 	.proc_write		= proc_lowend_plat_opt_write,
 	.proc_read		= proc_lowend_plat_opt_read,
 	.proc_lseek		= default_llseek,
@@ -1184,93 +1204,109 @@ int oplus_sched_assist_proc_init(void)
 	d_oplus_scheduler = proc_mkdir(OPLUS_SCHEDULER_PROC_DIR, NULL);
 	if (!d_oplus_scheduler) {
 		ux_err("failed to create proc dir oplus_scheduler\n");
-		goto err_creat_d_oplus_scheduler;
+		return -ENOMEM;
 	}
 
 	d_sched_assist = proc_mkdir(OPLUS_SCHEDASSIST_PROC_DIR, d_oplus_scheduler);
 	if (!d_sched_assist) {
 		ux_err("failed to create proc dir sched_assist\n");
-		goto err_creat_d_sched_assist;
+		goto fail;
 	}
 
 	proc_node = proc_create("debug_enabled", 0666, d_sched_assist, &proc_debug_enabled_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node debug_enabled\n");
-		goto err_creat_debug_enabled;
+		goto fail;
 	}
 
 	proc_node = proc_create("lowend_plat_opt", 0666, d_sched_assist, &proc_lowend_plat_opt_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node lowend_plat_opt\n");
-		remove_proc_entry("lowend_plat_opt", d_sched_assist);
+		goto fail;
 	}
 
 	proc_node = proc_create("sched_assist_enabled", 0666, d_sched_assist, &proc_sched_assist_enabled_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node sched_assist_enabled\n");
-		goto err_creat_sched_assist_enabled;
+		goto fail;
 	}
 
 	proc_node = proc_create("sched_disable_camera_ux", 0666, d_sched_assist, &proc_sched_disable_camera_ux_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node sched_disable_camera_ux\n");
-		goto err_creat_sched_disable_camera_ux;
+		goto fail;
 	}
 
 	proc_node = proc_create("sched_control_ux_select", 0666, d_sched_assist, &proc_sched_control_ux_select_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node sched_control_ux_select\n");
-		goto err_creat_sched_control_ux_select;
+		goto fail;
 	}
 
 	proc_node = proc_create("sched_assist_scene", 0666, d_sched_assist, &proc_sched_assist_scene_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node sched_assist_scene\n");
-		goto err_creat_sched_assist_scene;
+		goto fail;
 	}
 
 	proc_node = proc_create("sched_group_enabled", 0666, d_sched_assist, &proc_sched_group_enabled_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node sched_group_enabled\n");
-		remove_proc_entry("sched_group_enabled", d_sched_assist);
+		goto fail;
 	}
 
 	proc_node = proc_create("sched_ddl_enabled", 0666, d_sched_assist, &proc_sched_ddl_enabled_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node sched_ddl_enabled\n");
-		remove_proc_entry("sched_ddl_enabled", d_sched_assist);
+		goto fail;
 	}
 
 	proc_node = proc_create("ux_task", 0666, d_sched_assist, &proc_ux_task_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node ux_task\n");
-		goto err_creat_ux_task;
+		goto fail;
 	}
 
 	proc_node = proc_create("ux_task_app", 0666, d_sched_assist, &proc_ux_task_app_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node ux_task_app\n");
-		goto err_creat_ux_task;
+		goto fail;
 	}
 
 	proc_node = proc_create("im_flag", 0666, d_sched_assist, &proc_im_flag_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node im_flag\n");
-		remove_proc_entry("im_flag", d_sched_assist);
+		goto fail;
 	}
 
 	proc_node = proc_create("im_flag_app", 0666, d_sched_assist, &proc_im_flag_app_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node im_flag_app\n");
-		remove_proc_entry("im_flag_app", d_sched_assist);
+		goto fail;
 	}
 
 	proc_node = proc_create("sched_impt_task", 0666, d_sched_assist, &proc_sched_impt_task_fops);
 	if (!proc_node) {
 		ux_err("failed to create proc node sched_impt_task\n");
-		remove_proc_entry("sched_impt_task", d_sched_assist);
+		goto fail;
 	}
 
+	return 0;
+
+fail:
+	oplus_sched_assist_proc_deinit();
+	return -ENOMEM;
+}
+
+void __init oplus_sched_assist_proc_deinit(void)
+{
+	proc_remove(d_oplus_scheduler);
+	d_oplus_scheduler = NULL;
+	d_sched_assist = NULL;
+}
+
+void __init oplus_sched_assist_proc_ready(void)
+{
 #ifdef CONFIG_OPLUS_SCHED_GROUP_OPT
 	oplus_sched_group_init(d_sched_assist);
 #endif
@@ -1291,48 +1327,5 @@ int oplus_sched_assist_proc_init(void)
 	oplus_sched_ddl_init(d_sched_assist);
 #endif
 
-	return 0;
-
-err_creat_ux_task:
-	remove_proc_entry("sched_assist_scene", d_sched_assist);
-
-err_creat_sched_assist_scene:
-	remove_proc_entry("sched_assist_enabled", d_sched_assist);
-
-err_creat_sched_disable_camera_ux:
-	remove_proc_entry("sched_disable_camera_ux", d_sched_assist);
-
-err_creat_sched_control_ux_select:
-	remove_proc_entry("sched_control_ux_select", d_sched_assist);
-
-err_creat_sched_assist_enabled:
-	remove_proc_entry("debug_enabled", d_sched_assist);
-
-err_creat_debug_enabled:
-	remove_proc_entry(OPLUS_SCHEDASSIST_PROC_DIR, d_oplus_scheduler);
-
-err_creat_d_sched_assist:
-	remove_proc_entry(OPLUS_SCHEDULER_PROC_DIR, NULL);
-
-err_creat_d_oplus_scheduler:
-	return -ENOENT;
+	smp_store_release(&sa_ready, true);
 }
-
-void oplus_sched_assist_proc_deinit(void)
-{
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_LOADBALANCE)
-	oplus_lb_proc_deinit(d_sched_assist);
-#endif
-
-	remove_proc_entry("ux_task", d_sched_assist);
-	remove_proc_entry("lowend_plat_opt", d_sched_assist);
-	remove_proc_entry("sched_assist_scene", d_sched_assist);
-	remove_proc_entry("sched_assist_enabled", d_sched_assist);
-	remove_proc_entry("sched_control_ux_select", d_sched_assist);
-	remove_proc_entry("sched_disable_camera_ux", d_sched_assist);
-	remove_proc_entry("sched_group_enabled", d_sched_assist);
-	remove_proc_entry("sched_ddl_enabled", d_sched_assist);
-	remove_proc_entry(OPLUS_SCHEDASSIST_PROC_DIR, d_oplus_scheduler);
-	remove_proc_entry(OPLUS_SCHEDULER_PROC_DIR, NULL);
-}
-
