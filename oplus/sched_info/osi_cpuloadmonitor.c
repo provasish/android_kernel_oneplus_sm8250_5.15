@@ -1634,66 +1634,50 @@ struct proc_dir_entry *jank_calcload_proc_init(
 				pde, &proc_clm_enable_operations);
 	if (!entry) {
 		osi_debug("create clm_enable fail\n");
-		goto err_clm_enable;
+		return NULL;
 	}
 
 	entry = proc_create("clm_highload_all", S_IRUGO | S_IWUGO,
 				pde, &proc_clm_highload_all_operations);
 	if (!entry) {
 		osi_debug("create clm_highload_all fail\n");
-		goto err_clm_highload_all;
+		return NULL;
 	}
 
 	entry = proc_create("clm_highload_grp", S_IRUGO | S_IWUGO,
 				pde, &proc_clm_highload_grp_operations);
 	if (!entry) {
 		osi_debug("create clm_highload_grp fail\n");
-		goto err_clm_highload_grp;
+		return NULL;
 	}
 
 	entry = proc_create("clm_report_threshold", S_IRUGO | S_IWUGO,
 				pde, &proc_clm_report_threshold_operations);
 	if (!entry) {
 		osi_debug("create clm_report_threshold fail\n");
-		goto err_clm_report_threshold;
+		return NULL;
 	}
 
 	entry = proc_create("clm_lowload_grp", S_IRUGO | S_IWUGO,
 				pde, &proc_clm_lowload_grp_operations);
 	if (!entry) {
 		osi_debug("create clm_lowload_grp fail\n");
-		goto err_clm_lowload_grp;
+		return NULL;
 	}
 	entry = proc_create("bg_dstat_percent", S_IRUGO | S_IWUGO,
 				pde, &proc_bg_dstat_percent_operations);
 	if (!entry) {
 		osi_debug("create bg_dstat_percent fail\n");
-		goto err_bg_dstat_percent;
+		return NULL;
 	}
 	entry = proc_create("clm_mux_switch", S_IRUGO | S_IWUGO,
 				pde, &proc_clm_mux_switch_operations);
 	if (!entry) {
 		osi_debug("create clm_mux_switch fail\n");
-		goto err_clm_mux_switch;
+		return NULL;
 	}
 
 	return entry;
-
-err_clm_lowload_grp:
-	remove_proc_entry("clm_lowload_grp", pde);
-err_clm_highload_grp:
-	remove_proc_entry("clm_highload_grp", pde);
-err_clm_report_threshold:
-	remove_proc_entry("clm_report_threshold", pde);
-err_clm_highload_all:
-	remove_proc_entry("clm_highload_all", pde);
-err_clm_enable:
-	remove_proc_entry("clm_enable", pde);
-err_bg_dstat_percent:
-	remove_proc_entry("bg_dstat_percent", pde);
-err_clm_mux_switch:
-	remove_proc_entry("clm_mux_switch", pde);
-	return NULL;
 }
 
 void jank_calcload_proc_deinit(struct proc_dir_entry *pde)

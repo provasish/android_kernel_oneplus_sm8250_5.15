@@ -1368,63 +1368,45 @@ struct proc_dir_entry *jank_tasktrack_proc_init(
 				pde, &proc_task_track_operations);
 	if (!entry) {
 		pr_err("create task_track fail\n");
-		goto err_task_track;
+		return NULL;
 	}
 
 	entry = proc_create("task_track_enable", S_IRUGO | S_IWUGO,
 				pde, &proc_task_track_enable_operations);
 	if (!entry) {
 		pr_err("create task_track_neable fail\n");
-		goto err_task_track_enable;
+		return NULL;
 	}
 
 	entry = proc_create("callstack", S_IRUGO,
 				pde, &proc_callstack_operations);
 	if (!entry) {
 		pr_err("create callstack fail\n");
-		goto err_callstack_sig;
+		return NULL;
 	}
 
 	entry = proc_create("sched_latency", S_IRUGO,
 		pde, &proc_sched_latency_operations);
 	if (!entry) {
 		pr_err("create sched_latency fail\n");
-		goto err_sched_latency;
+		return NULL;
 	}
 
 	entry = proc_create("sched_iowait", S_IRUGO,
 		pde, &proc_sched_iowait_operations);
 	if (!entry) {
 		pr_err("create sched_iowait fail\n");
-		goto err_sched_iowait;
+		return NULL;
 	}
 
 	entry = proc_create("ux_throttle", S_IRUGO,
 				pde, &proc_ux_throttle_operations);
 	if (!entry) {
 		pr_err("create ux_throttle fail\n");
-		goto err_ux_throttle;
+		return NULL;
 	}
 
 	return entry;
-
-err_callstack_sig:
-	remove_proc_entry("task_track_enable", pde);
-
-err_sched_latency:
-	remove_proc_entry("sched_latency", pde);
-
-err_task_track_enable:
-	remove_proc_entry("task_track", pde);
-
-err_sched_iowait:
-	remove_proc_entry("sched_iowait", pde);
-
-err_ux_throttle:
-	remove_proc_entry("ux_throttle", pde);
-
-err_task_track:
-	return NULL;
 }
 
 void jank_tasktrack_proc_deinit(struct proc_dir_entry *pde)
