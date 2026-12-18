@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) \
+	-I$(srctree)/mm \
+	-I$(src)/../sched_assist \
+	-I$(src)/../sched_info \
+	-DCONFIG_OPLUS_FEATURE_DYNAMIC_READAHEAD_MODULE=1
+
+obj-m += oplus_bsp_dynamic_readahead.o
+oplus_bsp_dynamic_readahead-y := dynamic_readahead.o
