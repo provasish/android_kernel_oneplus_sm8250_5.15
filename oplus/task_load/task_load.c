@@ -23,7 +23,6 @@
 
 #define TARGET_PROCESS_NUM 3
 static atomic64_t target_process_runtime[TARGET_PROCESS_NUM] = {ATOMIC64_INIT(0)};
-static u64 target_process_pid[TARGET_PROCESS_NUM] = {0};
 static int target_pid_num = -1;
 
 static unsigned int monitor_status;
@@ -54,17 +53,23 @@ static inline u64 scale_exec_time(u64 delta, struct rq *rq)
 }
 #endif /* defined(CONFIG_SCHED_WALT) && defined(CONFIG_OPLUS_SYSTEM_KERNEL_QCOM) */
 
-static void is_target_process(int tgid, struct oplus_task_struct *ots_p)
+/* Keep the process classification with the leader, including across PID reuse. */
+static void account_target_runtime(struct task_struct *task,
+				   struct oplus_task_struct *ots, u64 delta)
 {
-	int num = 0;
+	int index = READ_ONCE(ots->target_process);
 
-	for (num = 0; num < TARGET_PROCESS_NUM; num++) {
-		if (tgid == target_process_pid[num]) {
-			ots_p->target_process = num;
-			return;
-		}
+	if (index < 0 && !thread_group_leader(task)) {
+		struct oplus_task_struct *leader;
+
+		rcu_read_lock();
+		leader = get_oplus_task_struct(READ_ONCE(task->group_leader));
+		if (leader)
+			index = READ_ONCE(leader->target_process);
+		rcu_read_unlock();
 	}
-	ots_p->target_process = TARGET_PROCESS_NUM;
+	if (index >= 0 && index < TARGET_PROCESS_NUM)
+		atomic64_add(delta, &target_process_runtime[index]);
 }
 
 static int proc_target_process_show(struct seq_file *m, void *v)
@@ -430,11 +435,7 @@ static void account_normalize_runtime_handler(void *data, struct rq *rq)
 		atomic64_add(delta, &all_running_time);
 		atomic64_add(normalize_delta, &normalize_all_running_time);
 
-		if (ots_cur->target_process == -1)
-			is_target_process(curr->tgid, ots_cur);
-
-		if (ots_cur->target_process < TARGET_PROCESS_NUM)
-			atomic64_add(delta, &target_process_runtime[ots_cur->target_process]);
+		account_target_runtime(curr, ots_cur, delta);
 
 		ots_cur->exec_calc_runtime = curr->se.sum_exec_runtime;
 	}
@@ -472,11 +473,7 @@ static void update_runtime_handler(void *data, bool preempt, struct task_struct 
 			atomic64_add(delta, &all_running_time);
 			atomic64_add(normalize_delta, &normalize_all_running_time);
 
-			if (ots_prev->target_process == -1)
-				is_target_process(prev->tgid, ots_prev);
-
-			if (ots_prev->target_process < TARGET_PROCESS_NUM)
-				atomic64_add(delta, &target_process_runtime[ots_prev->target_process]);
+			account_target_runtime(prev, ots_prev, delta);
 		}
 		ots_prev->exec_calc_runtime = 0;
 		clear_bit(IS_UPDATE_RUNTIME_BIT, &ots_prev->common_flags);
@@ -488,44 +485,41 @@ static void update_runtime_handler(void *data, bool preempt, struct task_struct 
 
 static void get_target_process_handler(void *data, struct task_struct *task, const char *comm)
 {
-	struct task_struct *grp;
-	struct oplus_task_struct *ots_task = get_oplus_task_struct(task);
+	struct oplus_task_struct *ots = get_oplus_task_struct(task);
+	int index = -1;
 
-	if (IS_ERR_OR_NULL(ots_task))
+	if (!ots)
 		return;
 
-	if (strstr(task->comm, "om.oplus.camera")) {
-		target_process_pid[CAMERA] = task->pid;
-		ots_task->target_process = CAMERA;
-		return;
-	}
-
-	grp = task->group_leader;
-
-	if (!grp)
-		return;
-
-	if (strstr(grp->comm, "cameraserver")) {
-		target_process_pid[CAMERASERVER] = grp->pid;
-		ots_task->target_process = CAMERASERVER;
-		return;
-	}
-
+	/* On rename, task->comm still contains the old name under task_lock. */
+	if (strstr(comm, "om.oplus.camera"))
+		index = CAMERA;
+	else if (thread_group_leader(task)) {
+		if (strstr(comm, "cameraserver"))
+			index = CAMERASERVER;
 #ifdef CONFIG_OPLUS_SYSTEM_KERNEL_QCOM
-	if (strstr(grp->comm, "vendor.qti.came")) {
-		target_process_pid[CAMERAPROVIDER] = grp->pid;
-		ots_task->target_process = CAMERAPROVIDER;
-		return;
-	}
+		else if (strstr(comm, "vendor.qti.came"))
 #else
-	if (strstr(grp->comm, "camerahalserver")) {
-		target_process_pid[CAMERAPROVIDER] = grp->pid;
-		ots_task->target_process = CAMERAPROVIDER;
-		return;
-	}
+		else if (strstr(comm, "camerahalserver"))
 #endif
+			index = CAMERAPROVIDER;
+	}
+	WRITE_ONCE(ots->target_process, index);
 }
 
+static void __init classify_existing_leaders(void)
+{
+	struct task_struct *task;
+
+	/* Serialize with __set_task_comm() after the rename hook is installed. */
+	rcu_read_lock();
+	for_each_process(task) {
+		task_lock(task);
+		get_target_process_handler(NULL, task, task->comm);
+		task_unlock(task);
+	}
+	rcu_read_unlock();
+}
 
 static int __init oplus_task_load_init(void)
 {
@@ -543,6 +537,7 @@ static int __init oplus_task_load_init(void)
 	if (rc)
 		goto unregister_tick;
 
+	classify_existing_leaders();
 	rc = proc_task_load_init();
 	if (!rc)
 		return 0;
