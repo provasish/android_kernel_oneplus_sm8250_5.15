@@ -5,7 +5,6 @@
 oplus_project.ko
 oplusboot.ko
 buildvariant.ko
-panel_event_notifier.ko
 oplus_bsp_fw_update.ko
 oplus_bsp_tp_comon.ko
 oplus_bsp_tp_custom.ko
