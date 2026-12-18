@@ -24,8 +24,8 @@ def capacity(slot):
     return PAGES - int(slot == SLOTS - 1)
 
 
-def scan(stream):
-    stream.seek(HEAD)
+def scan(stream, head=HEAD):
+    stream.seek(head)
     header = stream.read(PAGE)
     active = None
     if header[8:18] == b"PHOENIX2.0":
@@ -33,7 +33,7 @@ def scan(stream):
     groups = {}
     rejected = 0
     for slot in range(SLOTS):
-        stream.seek(BASE + slot * PAGES * PAGE)
+        stream.seek(head + PAGE + slot * PAGES * PAGE)
         for index in range(capacity(slot)):
             page = stream.read(PAGE)
             if not page:
