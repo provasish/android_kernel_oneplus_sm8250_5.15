@@ -6,6 +6,7 @@
 pinctrl-spmi-gpio.ko
 
 # Display & GPU
+panel_event_notifier.ko
 msm_drm.ko
 msm_kgsl.ko
 
