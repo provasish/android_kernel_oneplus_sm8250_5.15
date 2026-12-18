@@ -275,12 +275,6 @@ void jank_hotthread_update_tick(struct task_struct *p, u64 now)
 	}
 }
 
-static void init_hot_thread_struct(void *ptr)
-{
-	struct hot_thread_node *hot_thread_node = ptr;
-	memset(hot_thread_node, 0, sizeof(struct hot_thread_node));
-}
-
 void hotthread_show(struct seq_file *m, u32 win_idx, u64 now)
 {
 	u32 i, now_index, idx;
@@ -351,11 +345,14 @@ int osi_hotthread_proc_init(struct proc_dir_entry *pde)
 		osi_err("create top_hotthread fail\n");
 		return -1;
 	}
+	/* kmem_cache_zalloc() zeroes every object; avoid SLAB ctor + __GFP_ZERO WARN. */
 	hot_thread_struct_cachep = kmem_cache_create("hot_thread_node",
 			sizeof(struct hot_thread_node), 0,
-			SLAB_PANIC|SLAB_ACCOUNT, init_hot_thread_struct);
-	if (!hot_thread_struct_cachep)
+			SLAB_ACCOUNT, NULL);
+	if (!hot_thread_struct_cachep) {
+		remove_proc_entry("top_hotthread", pde);
 		return -ENOMEM;
+	}
 
 	INIT_WORK(&rqlen_notify_work, notify_rqlen_fn);
 	return 0;
