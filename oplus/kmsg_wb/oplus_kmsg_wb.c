@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * OPLUS continuous kernel kmsg writeback + panic flush driver.
+ * OPLUS continuous kernel kmsg writeback driver.
  *
  * Writes kmsg continuously (O_DSYNC) into an 8-slot PHOENIX2.0 ring buffer
- * starting at 4 MiB inside a dedicated crash partition, and flushes on panic.
+ * starting at 4 MiB inside a dedicated crash partition.
  * Supports OPPO (oplusreserve5 / opporeserve5) and OnePlus (kernel_log) GPT
  * layouts via automatic runtime detection or the part_name module parameter.
  */
@@ -21,7 +21,6 @@
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/notifier.h>
-#include <linux/panic_notifier.h>
 #include <linux/reboot.h>
 #include <linux/random.h>
 #include <linux/slab.h>
@@ -34,8 +33,6 @@
 #define RETRY_GET_DEVICE	1200
 #define WAIT_GET_DEVICE_MS	100
 #define PER_LOOP_MSEC		500
-#define PANIC_FLUSH_POLL_MS	10
-#define PANIC_FLUSH_TIMEOUT_MS	1500
 #define REBOOT_FLUSH_TIMEOUT_MS	1000
 
 #define BUF_SIZE_OF_LINE	2048
@@ -74,14 +71,8 @@ struct kernel_log_thread_header {
 };
 
 static struct task_struct *wb_tsk;
-static struct task_struct *panic_tsk;
-static struct block_device *wb_bdev;
-static fmode_t wb_bdev_mode;
 static DECLARE_WAIT_QUEUE_HEAD(wb_wq);
-static DECLARE_WAIT_QUEUE_HEAD(flush_wq);
 static DECLARE_WAIT_QUEUE_HEAD(flush_done_wq);
-static atomic_t flush_issuing = ATOMIC_INIT(0);
-static atomic_t flush_issued = ATOMIC_INIT(0);
 static atomic_t force_flush_req = ATOMIC_INIT(0);
 static atomic_t flush_done_seq = ATOMIC_INIT(0);
 static atomic_t wb_ready = ATOMIC_INIT(0);
@@ -482,54 +473,6 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 	return 0;
 }
 
-static int panic_flush_thread(void *data)
-{
-	while (!kthread_should_stop()) {
-		wait_event_interruptible(flush_wq,
-			kthread_should_stop() || atomic_read(&flush_issuing) > 0);
-		if (kthread_should_stop())
-			break;
-		if (atomic_read(&flush_issuing) > 0) {
-			if (wb_bdev) {
-				int rc = blkdev_issue_flush(wb_bdev);
-
-				pr_emerg(OPRKL_TAG "panic_flush blkdev_issue_flush rc=%d\n",
-					 rc);
-			}
-			atomic_inc(&flush_issued);
-			atomic_dec(&flush_issuing);
-		}
-	}
-	return 0;
-}
-
-static int oplus_panic_notifier_cb(struct notifier_block *nb,
-				   unsigned long event, void *data)
-{
-	int timeout = PANIC_FLUSH_TIMEOUT_MS;
-
-	pr_emerg(OPRKL_TAG "panic notifier triggered, requesting flush\n");
-	atomic_set(&force_flush_req, 1);
-	wake_up_interruptible(&wb_wq);
-
-	if (atomic_inc_return(&flush_issuing) == 1) {
-		atomic_set(&flush_issued, 0);
-		wake_up_interruptible(&flush_wq);
-		while (timeout > 0 && atomic_read(&flush_issued) == 0) {
-			mdelay(PANIC_FLUSH_POLL_MS);
-			timeout -= PANIC_FLUSH_POLL_MS;
-		}
-		pr_emerg(OPRKL_TAG "panic_flush wait finished, remaining=%dms\n",
-			 timeout);
-	}
-	return NOTIFY_DONE;
-}
-
-static struct notifier_block oplus_panic_nb = {
-	.notifier_call = oplus_panic_notifier_cb,
-	.priority = INT_MAX,
-};
-
 static int oplus_reboot_notifier_cb(struct notifier_block *nb,
 				    unsigned long event, void *data)
 {
@@ -565,6 +508,8 @@ static struct notifier_block oplus_reboot_nb = {
 static int reserve_log_main(void *arg)
 {
 	struct kernel_log_thread_header head;
+	struct block_device *wb_bdev;
+	fmode_t wb_bdev_mode;
 	struct log_ring ring = {};
 	bool framed = false;
 	char *data_buf;
@@ -603,12 +548,7 @@ static int reserve_log_main(void *arg)
 out_free:
 	kfree(line_buf);
 	kfree(data_buf);
-	if (wb_bdev) {
-		struct block_device *bdev = wb_bdev;
-
-		wb_bdev = NULL;
-		blkdev_put(bdev, wb_bdev_mode);
-	}
+	blkdev_put(wb_bdev, wb_bdev_mode);
 	return 0;
 }
 
@@ -619,32 +559,15 @@ static int __init oplus_kmsg_wb_init(void)
 	pr_info(OPRKL_TAG "init enter part_name=%s continuous=%d\n",
 		part_name ? part_name : "null", continuous);
 
-	err = atomic_notifier_chain_register(&panic_notifier_list, &oplus_panic_nb);
-	if (err)
-		pr_warn(OPRKL_TAG "panic_notifier_list register err=%d\n", err);
-
 	err = register_reboot_notifier(&oplus_reboot_nb);
 	if (err)
 		pr_warn(OPRKL_TAG "reboot_notifier register err=%d\n", err);
-
-	panic_tsk = kthread_run(panic_flush_thread, NULL, "panic_flush");
-	if (IS_ERR(panic_tsk)) {
-		pr_warn(OPRKL_TAG "panic_flush thread err=%ld\n",
-			PTR_ERR(panic_tsk));
-		panic_tsk = NULL;
-	}
 
 	wb_tsk = kthread_run(reserve_log_main, NULL, "op_kernel_log");
 	if (IS_ERR(wb_tsk)) {
 		err = PTR_ERR(wb_tsk);
 		wb_tsk = NULL;
-		if (panic_tsk) {
-			kthread_stop(panic_tsk);
-			panic_tsk = NULL;
-		}
 		unregister_reboot_notifier(&oplus_reboot_nb);
-		atomic_notifier_chain_unregister(&panic_notifier_list,
-						 &oplus_panic_nb);
 		return err;
 	}
 
@@ -654,18 +577,13 @@ static int __init oplus_kmsg_wb_init(void)
 static void __exit oplus_kmsg_wb_exit(void)
 {
 	unregister_reboot_notifier(&oplus_reboot_nb);
-	atomic_notifier_chain_unregister(&panic_notifier_list, &oplus_panic_nb);
 	if (wb_tsk) {
 		kthread_stop(wb_tsk);
 		wb_tsk = NULL;
-	}
-	if (panic_tsk) {
-		kthread_stop(panic_tsk);
-		panic_tsk = NULL;
 	}
 }
 
 module_init(oplus_kmsg_wb_init);
 module_exit(oplus_kmsg_wb_exit);
-MODULE_DESCRIPTION("OPLUS continuous kmsg writeback and panic flush");
+MODULE_DESCRIPTION("OPLUS continuous kmsg writeback");
 MODULE_LICENSE("GPL v2");
