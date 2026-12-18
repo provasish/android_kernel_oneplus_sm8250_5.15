@@ -43,6 +43,12 @@ ua_cpu_ioctl.ko
 task_overload.ko
 game_opt.ko
 
+# OPLUS binder, locking, task_sched & QoS scheduling (Phase 5A)
+oplus_binder_strategy.ko
+oplus_locking_strategy.ko
+oplus_bsp_task_sched.ko
+oplus_bsp_qos_sched.ko
+
 # PCIe / CNSS / Wi-Fi (QCA6390) / SDX55M Baseband (ESOC + MHI + QMAP rmnet)
 pci_msm_drv.ko
 cnss_prealloc.ko
