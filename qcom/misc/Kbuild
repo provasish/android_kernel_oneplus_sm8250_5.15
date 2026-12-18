@@ -6,7 +6,8 @@
 
 LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
 ccflags-y += -I$(src) \
-	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1 \
+	-DOPLUS_FEATURE_DISPLAY
 CFLAGS_msm_geni_serial.o := -D__DISABLE_TRACE_MMIO__
 
 obj-m += msm_geni_serial.o
