@@ -21,15 +21,6 @@
 #include "../sched_assist/sa_common.h"
 
 
-#define REGISTER_TRACE_VH(vender_hook, handler) \
-({ \
-		rc = register_##vender_hook(handler, NULL); \
-		if (rc) { \
-			task_load_err("TaskLoad:register_"#vender_hook", ret=%d\n", rc); \
-			return rc; \
-		} \
-})
-
 #define TARGET_PROCESS_NUM 3
 static atomic64_t target_process_runtime[TARGET_PROCESS_NUM] = {ATOMIC64_INIT(0)};
 static u64 target_process_pid[TARGET_PROCESS_NUM] = {0};
@@ -341,20 +332,17 @@ static void task_load_info_init(void)
 #define RUNTIME_DIR "task_info"
 #define TASK_LOAD_NODE "task_load_info"
 #define TASK_LOAD_EXIST_NODE "task_info/task_load_info"
-static struct proc_dir_entry *task_load_info;
 
 static int __init proc_task_load_init(void)
 {
-	struct proc_dir_entry *proc_entry, *task_runtime;
-
-	task_load_info = NULL;
+	struct proc_dir_entry *proc_entry, *task_runtime, *parent = NULL;
 
 	/* Prefer existing /proc/task_info (created by oplus_bsp_task_cpustats) to avoid proc_register WARN(1). */
 	task_runtime = proc_mkdir(TASK_LOAD_EXIST_NODE, NULL);
 	if (!task_runtime) {
-		task_load_info = proc_mkdir(RUNTIME_DIR, NULL);
-		if (task_load_info)
-			task_runtime = proc_mkdir(TASK_LOAD_NODE, task_load_info);
+		parent = proc_mkdir(RUNTIME_DIR, NULL);
+		if (parent)
+			task_runtime = proc_mkdir(TASK_LOAD_NODE, parent);
 	}
 
 	if (!task_runtime) {
@@ -407,8 +395,9 @@ static int __init proc_task_load_init(void)
 	return 0;
 
 ERROR_INIT_VERSION:
-	remove_proc_entry(TASK_LOAD_NODE, NULL);
-	return -ENOENT;
+	/* Leave the shared /proc/task_info parent available to task_cpustats. */
+	proc_remove(task_runtime);
+	return -ENOMEM;
 }
 
 static void account_normalize_runtime_handler(void *data, struct rq *rq)
@@ -529,31 +518,32 @@ static void get_target_process_handler(void *data, struct task_struct *task, con
 }
 
 
-int register_task_load_vendor_hooks(void)
-{
-	int rc = 0;
-
-	REGISTER_TRACE_VH(trace_sched_switch, update_runtime_handler);
-	REGISTER_TRACE_VH(trace_android_vh_scheduler_tick, account_normalize_runtime_handler);
-	REGISTER_TRACE_VH(trace_task_rename, get_target_process_handler);
-
-	return rc;
-}
-
 static int __init oplus_task_load_init(void)
 {
 	int rc;
 
 	task_load_info_init();
 
-	rc = register_task_load_vendor_hooks();
-	if (rc != 0)
+	rc = register_trace_sched_switch(update_runtime_handler, NULL);
+	if (rc)
 		return rc;
+	rc = register_trace_android_vh_scheduler_tick(account_normalize_runtime_handler, NULL);
+	if (rc)
+		goto unregister_switch;
+	rc = register_trace_task_rename(get_target_process_handler, NULL);
+	if (rc)
+		goto unregister_tick;
 
 	rc = proc_task_load_init();
-	if (rc != 0)
-		return rc;
+	if (!rc)
+		return 0;
 
+	unregister_trace_task_rename(get_target_process_handler, NULL);
+unregister_tick:
+	unregister_trace_android_vh_scheduler_tick(account_normalize_runtime_handler, NULL);
+unregister_switch:
+	unregister_trace_sched_switch(update_runtime_handler, NULL);
+	tracepoint_synchronize_unregister();
 	return rc;
 }
 
