@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ccflags-y += -I$(src) -I$(src)/include -DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1
+ccflags-y += -I$(src) -I$(src)/include -DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1 -DOPLUS_FEATURE_DISPLAY
 
 obj-m += oplus_bsp_tri_key.o
 oplus_bsp_tri_key-y := \
