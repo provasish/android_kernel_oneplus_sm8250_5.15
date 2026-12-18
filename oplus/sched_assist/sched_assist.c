@@ -94,8 +94,9 @@ static int register_scheduler_vendor_hooks(void)
 #endif
 	/* REGISTER_TRACE_RVH(android_rvh_select_task_rq_fair, android_rvh_select_task_rq_fair_handler); */
 	/* REGISTER_TRACE_RVH(android_rvh_find_energy_efficient_cpu, android_rvh_find_energy_efficient_cpu_handler); */
-	REGISTER_TRACE_RVH(android_rvh_enqueue_entity, android_rvh_enqueue_entity_handler);
+	/* Install removal before insertion in case registration stops early. */
 	REGISTER_TRACE_RVH(android_rvh_dequeue_entity, android_rvh_dequeue_entity_handler);
+	REGISTER_TRACE_RVH(android_rvh_enqueue_entity, android_rvh_enqueue_entity_handler);
 
 #ifndef CONFIG_OPLUS_SYSTEM_KERNEL_QCOM
 	REGISTER_TRACE_RVH(android_rvh_check_preempt_wakeup, android_rvh_check_preempt_wakeup_handler);
@@ -115,8 +116,8 @@ static int register_scheduler_vendor_hooks(void)
 	REGISTER_TRACE_RVH(android_rvh_schedule, android_rvh_schedule_handler);
 	REGISTER_TRACE_RVH(android_vh_scheduler_tick, android_vh_scheduler_tick_handler);
 #ifdef CONFIG_OPLUS_SYSTEM_KERNEL_QCOM
-	REGISTER_TRACE_RVH(android_rvh_enqueue_task, android_rvh_enqueue_task_handler);
 	REGISTER_TRACE_RVH(android_rvh_dequeue_task, android_rvh_dequeue_task_handler);
+	REGISTER_TRACE_RVH(android_rvh_enqueue_task, android_rvh_enqueue_task_handler);
 #endif
 
 #if IS_ENABLED(CONFIG_OPLUS_SCHED_GROUP_OPT)
@@ -153,8 +154,13 @@ static int register_scheduler_vendor_hooks(void)
 	return 0;
 }
 
+static bool hooks_ready __read_mostly;
+
 void enable_sched_assist(int step) {
 	static int ux_hooks = 0;
+
+	if (!smp_load_acquire(&hooks_ready))
+		return;
 	ux_hooks |= step;
 
 	if (OPLUS_UX_HOOK_MASK == ux_hooks) {
@@ -170,34 +176,53 @@ static int __init oplus_sched_assist_init(void)
 {
 	int ret;
 
-	ret = sa_oemdata_init();
-	if (ret != 0)
+	/* Keep proc operations gated until the complete hook set is live. */
+	ret = oplus_sched_assist_proc_init();
+	if (ret)
 		return ret;
 
-	sched_assist_init_oplus_rq();
+	ret = sched_assist_init_oplus_rq();
+	if (ret)
+		goto remove_proc;
 	update_ux_sched_cputopo();
 
-	ret = register_scheduler_vendor_hooks();
-	if (ret != 0)
-		return ret;
+	ret = sa_oemdata_init();
+	if (ret) {
+		sched_assist_free_oplus_rq();
+		goto remove_proc;
+	}
 
-	ret = oplus_sched_assist_proc_init();
-	if (ret != 0)
-		return ret;
+	/*
+	 * OEM data is published and restricted hooks cannot be detached.
+	 * Never return an init error past this point, even on partial registration.
+	 */
+	ret = register_scheduler_vendor_hooks();
+	if (ret) {
+		pr_err("sched_assist: incomplete hooks (%d), resident with UX disabled\n", ret);
+		oplus_sched_assist_proc_deinit();
+		return 0;
+	}
 
 	/* register a notifier directly (avoids kprobe indirect call CFI fault) */
 	ret = profile_event_register(PROFILE_TASK_EXIT, &process_exit_notifier_block);
 	if (ret)
 		pr_warn("sched_assist: profile_event_register failed (%d)\n", ret);
 
+	smp_store_release(&hooks_ready, true);
 #ifdef CONFIG_OPLUS_SYSTEM_KERNEL_QCOM
 	enable_sched_assist(OPLUS_UX_HOOK_MASK);
 #endif
 
+	oplus_sched_assist_proc_ready();
 	ux_debug("sched assist init succeed!\n");
 	return 0;
+
+remove_proc:
+	oplus_sched_assist_proc_deinit();
+	return ret;
 }
 
+/* No module_exit: restricted scheduler hooks are permanent. */
 module_init(oplus_sched_assist_init);
 
 MODULE_DESCRIPTION("Oplus Sched Assist Vender Hooks Driver");

@@ -103,22 +103,6 @@ void android_vh_free_task_handler(void *unused, struct task_struct *tsk)
 	free_oplus_task_struct(ots);
 }
 
-static int register_oemdata_hooks(void)
-{
-	int ret = 0;
-
-	REGISTER_TRACE_VH(android_vh_dup_task_struct, android_vh_dup_task_struct_handler);
-	REGISTER_TRACE_VH(android_vh_free_task, android_vh_free_task_handler);
-
-	return ret;
-}
-
-static void unregister_oemdata_hooks(void)
-{
-	UNREGISTER_TRACE_VH(android_vh_dup_task_struct, android_vh_dup_task_struct_handler);
-	UNREGISTER_TRACE_VH(android_vh_free_task, android_vh_free_task_handler);
-}
-
 /*
  * NOTE:
  * Initialize the oplus_task_struct here.
@@ -252,23 +236,30 @@ static void alloc_ots_mem_for_all_threads(void)
 
 int sa_oemdata_init(void)
 {
-	oplus_task_struct_cachep = kmem_cache_create("oplus_task_struct",
-			sizeof(struct oplus_task_struct), 0,
-			SLAB_PANIC | SLAB_ACCOUNT, NULL);
+	int ret;
 
+	oplus_task_struct_cachep = kmem_cache_create("oplus_task_struct",
+			sizeof(struct oplus_task_struct), 0, SLAB_ACCOUNT, NULL);
 	if (!oplus_task_struct_cachep)
 		return -ENOMEM;
 
+	/* No task can own a new allocation until its free hook is installed. */
+	ret = register_trace_android_vh_free_task(android_vh_free_task_handler, NULL);
+	if (ret)
+		goto destroy_cache;
+
+	ret = register_trace_android_vh_dup_task_struct(android_vh_dup_task_struct_handler, NULL);
+	if (ret) {
+		unregister_trace_android_vh_free_task(android_vh_free_task_handler, NULL);
+		tracepoint_synchronize_unregister();
+		goto destroy_cache;
+	}
+
+	/* Once tasks own OEM data the module and both hooks must stay live. */
 	alloc_ots_mem_for_all_threads();
-
-	register_oemdata_hooks();
-
 	return 0;
-}
 
-void __maybe_unused sa_oemdata_deinit(void)
-{
-	unregister_oemdata_hooks();
+destroy_cache:
 	kmem_cache_destroy(oplus_task_struct_cachep);
+	return ret;
 }
-
