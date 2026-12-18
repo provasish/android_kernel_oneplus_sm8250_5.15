@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) \
+	-DCONFIG_UA_KERNEL_CPU_IOCTL_MODULE=1 \
+	-I$(src) \
+	-I$(src)/../sched_assist \
+	-I$(src)/../frame_boost
+
+obj-m += ua_cpu_ioctl.o
+ua_cpu_ioctl-y := \
+	ua_ioctl_common.o \
+	frame_ioctl_V1.o \
+	touch_ioctl.o
