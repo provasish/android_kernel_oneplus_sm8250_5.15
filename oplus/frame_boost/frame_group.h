@@ -57,6 +57,7 @@ bool is_fbg_task(struct task_struct *p);
 int frame_group_init(void);
 u64 fbg_ktime_get_ns(void);
 void fbg_add_update_freq_hook(void (*func)(struct rq *rq, unsigned int flags));
+int fbg_add_request_freq_hook(bool (*func)(struct rq *rq, unsigned int flags));
 void register_frame_group_vendor_hooks(void);
 int rollover_frame_group_window(int group_id);
 void set_frame_group_window_size(unsigned int window);

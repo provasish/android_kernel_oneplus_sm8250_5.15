@@ -1664,6 +1664,26 @@ static inline void cpufreq_update_util_wrap(struct rq *rq, unsigned int flags)
 	raw_spin_unlock_irqrestore(&freq_protect_lock, lock_flags);
 }
 
+static inline void fbg_request_cpufreq_update(struct rq *rq, unsigned int flags)
+{
+	bool (*req_fn)(struct rq *rq, unsigned int flags) =
+		smp_load_acquire(&fbg_hook.request_freq);
+	void (*legacy_fn)(struct rq *rq, unsigned int flags);
+
+	if (req_fn) {
+		if (req_fn(rq, flags))
+			return;
+		cpufreq_update_util_wrap(rq, flags);
+		return;
+	}
+
+	legacy_fn = smp_load_acquire(&fbg_hook.update_freq);
+	if (legacy_fn)
+		legacy_fn(rq, flags);
+	else
+		cpufreq_update_util_wrap(rq, flags);
+}
+
 bool default_group_update_cpufreq(void)
 {
 	struct frame_group *grp = &default_frame_boost_group;
@@ -1711,18 +1731,12 @@ unlock:
 
 	if (need_update_prev_freq) {
 		rq = cpu_rq(prev_cpu);
-		if (fbg_hook.update_freq)
-			fbg_hook.update_freq(rq, SCHED_CPUFREQ_DEF_FRAMEBOOST);
-		else
-			cpufreq_update_util_wrap(rq, SCHED_CPUFREQ_DEF_FRAMEBOOST);
+		fbg_request_cpufreq_update(rq, SCHED_CPUFREQ_DEF_FRAMEBOOST);
 	}
 
 	if (need_update_next_freq) {
 		rq = cpu_rq(next_cpu);
-		if (fbg_hook.update_freq)
-			fbg_hook.update_freq(rq, SCHED_CPUFREQ_DEF_FRAMEBOOST);
-		else
-			cpufreq_update_util_wrap(rq, SCHED_CPUFREQ_DEF_FRAMEBOOST);
+		fbg_request_cpufreq_update(rq, SCHED_CPUFREQ_DEF_FRAMEBOOST);
 	}
 
 	return ret;
@@ -1755,10 +1769,7 @@ unlock:
 
 	if (need_update) {
 		rq = task_rq(tsk);
-		if (fbg_hook.update_freq)
-			fbg_hook.update_freq(rq, SCHED_CPUFREQ_SF_FRAMEBOOST);
-		else
-			cpufreq_update_util_wrap(rq, SCHED_CPUFREQ_SF_FRAMEBOOST);
+		fbg_request_cpufreq_update(rq, SCHED_CPUFREQ_SF_FRAMEBOOST);
 	}
 
 	return ret;
@@ -1792,10 +1803,7 @@ unlock:
 
 	if (need_update) {
 		rq = task_rq(tsk);
-		if (fbg_hook.update_freq)
-			fbg_hook.update_freq(rq, SCHED_CPUFREQ_IMS_FRAMEBOOST);
-		else
-			cpufreq_update_util_wrap(rq, SCHED_CPUFREQ_IMS_FRAMEBOOST);
+		fbg_request_cpufreq_update(rq, SCHED_CPUFREQ_IMS_FRAMEBOOST);
 	}
 }
 EXPORT_SYMBOL_GPL(inputmethod_update_cpufreq);
@@ -2698,10 +2706,21 @@ static void fbg_sched_fork_hook(void *unused, struct task_struct *tsk)
 
 void fbg_add_update_freq_hook(void (*func)(struct rq *rq, unsigned int flags))
 {
-	if (fbg_hook.update_freq == NULL)
-		fbg_hook.update_freq = func;
+	if (!func)
+		return;
+	cmpxchg_release(&fbg_hook.update_freq, NULL, func);
 }
 EXPORT_SYMBOL_GPL(fbg_add_update_freq_hook);
+
+int fbg_add_request_freq_hook(bool (*func)(struct rq *rq, unsigned int flags))
+{
+	if (!func)
+		return -EINVAL;
+	if (cmpxchg_release(&fbg_hook.request_freq, NULL, func) != NULL)
+		return -EEXIST;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(fbg_add_request_freq_hook);
 
 void fbg_game_set_ed_info(int ed_duration, int ed_user_pid)
 {
@@ -2871,13 +2890,20 @@ static void fbg_update_freq_hook(void *unused, bool preempt, struct task_struct 
 {
 	u64 fbg_wall_clock = fbg_ktime_get_ns();
 	struct rq *rq = NULL;
+	bool (*req_fn)(struct rq *rq, unsigned int flags) =
+		smp_load_acquire(&fbg_hook.request_freq);
+	void (*legacy_fn)(struct rq *rq, unsigned int flags) =
+		smp_load_acquire(&fbg_hook.update_freq);
 
-	if (unlikely(fbg_hook.update_freq == NULL))
+	if (unlikely(!req_fn && !legacy_fn))
 		return;
 
 	if (fbg_is_ed_task(next, fbg_wall_clock)) {
 		rq = cpu_rq(prev->cpu);
-		fbg_hook.update_freq(rq, SCHED_CPUFREQ_EARLY_DET);
+		if (req_fn)
+			req_fn(rq, SCHED_CPUFREQ_EARLY_DET);
+		else
+			legacy_fn(rq, SCHED_CPUFREQ_EARLY_DET);
 	}
 }
 

@@ -41,6 +41,7 @@ enum STUNE_BOOST_TYPE {
 
 struct fbg_vendor_hook {
 	void (*update_freq)(struct rq *rq, unsigned int flags);
+	bool (*request_freq)(struct rq *rq, unsigned int flags);
 };
 
 extern int sysctl_frame_boost_enable;
