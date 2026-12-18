@@ -156,7 +156,8 @@ static int __init jank_info_init(void)
 	}
 #endif
 
-	osi_hotthread_proc_init(d_cpu_jank_info);
+	if (osi_hotthread_proc_init(d_cpu_jank_info))
+		goto fail;
 	osi_base_proc_init(d_cpu_jank_info);
 #if IS_ENABLED(CONFIG_ARM64_AMU_EXTN)
 	osi_amu_init(d_cpu_jank_info);
