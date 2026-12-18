@@ -70,13 +70,15 @@ static void is_target_process(int tgid, struct oplus_task_struct *ots_p)
 static int proc_target_process_show(struct seq_file *m, void *v)
 {
 	u64 show_target_process_runtime;
-	if (!monitor_status)
+	int index = READ_ONCE(target_pid_num);
+
+	if (!READ_ONCE(monitor_status))
 		return -EFAULT;
-	if (target_pid_num == -1 || target_pid_num >= TARGET_PROCESS_NUM) {
+	if (index < 0 || index >= TARGET_PROCESS_NUM) {
 		task_load_err("get target pid fail\n");
 		goto ERROR_INFO;
 	}
-	show_target_process_runtime = atomic64_read(&target_process_runtime[target_pid_num]);
+	show_target_process_runtime = atomic64_read(&target_process_runtime[index]);
 	seq_printf(m, "%llu\n", show_target_process_runtime >> 20);
 
 	return 0;
@@ -94,12 +96,13 @@ static int proc_target_process_open(struct inode *inode, struct file *file)
 static ssize_t proc_target_process_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 {
 	char buffer[PROC_NUMBUF];
-	int err, target_process_num;
+	unsigned int target_process_num;
+	int err;
 
 	memset(buffer, 0, sizeof(buffer));
 
 	if (count > sizeof(buffer) - 1)
-		count = sizeof(buffer) - 1;
+		return -EINVAL;
 
 	if (copy_from_user(buffer, buf, count))
 		return -EFAULT;
@@ -108,7 +111,10 @@ static ssize_t proc_target_process_write(struct file *file, const char __user *b
 	if (err)
 		return err;
 
-	target_pid_num = target_process_num;
+	if (target_process_num >= TARGET_PROCESS_NUM)
+		return -EINVAL;
+
+	WRITE_ONCE(target_pid_num, target_process_num);
 
 	return count;
 }
@@ -125,7 +131,7 @@ static const struct proc_ops proc_target_process_operations = {
 static int proc_running_time_show(struct seq_file *m, void *v)
 {
 	u64 show_all_running_time;
-	if (!monitor_status)
+	if (!READ_ONCE(monitor_status))
 		return -EFAULT;
 
 	show_all_running_time = atomic64_read(&all_running_time);
@@ -149,7 +155,7 @@ static const struct proc_ops proc_running_time_operations = {
 static int proc_normalize_running_time_show(struct seq_file *m, void *v)
 {
 	u64 show_normalize_all_running_time;
-	if (!monitor_status)
+	if (!READ_ONCE(monitor_status))
 		return -EFAULT;
 
 	show_normalize_all_running_time = atomic64_read(&normalize_all_running_time);
@@ -176,7 +182,7 @@ static int proc_real_time_show(struct seq_file *m, void *v)
 	u64 wall_time;
 	u64 show_realtime_base;
 
-	if (!monitor_status)
+	if (!READ_ONCE(monitor_status))
 		return -EFAULT;
 
 	show_realtime_base = atomic64_read(&realtime_base);
@@ -207,7 +213,7 @@ static int proc_normalize_real_time_show(struct seq_file *m, void *v)
 	u64 normalize_wall_time = 0;
 	u64 show_realtime_base;
 
-	if (!monitor_status)
+	if (!READ_ONCE(monitor_status))
 		return -EFAULT;
 
 	show_realtime_base = atomic64_read(&realtime_base);
@@ -272,7 +278,8 @@ static const struct proc_ops proc_max_rt_runtime_operations = {
 static ssize_t proc_monitor_status_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 {
 	char buffer[PROC_NUMBUF];
-	int err, enable;
+	unsigned int enable;
+	int err;
 	struct timespec64 ts;
 	int num = 0;
 
@@ -289,10 +296,10 @@ static ssize_t proc_monitor_status_write(struct file *file, const char __user *b
 		return err;
 
 	ktime_get_real_ts64(&ts);
-	monitor_status = enable;
+	WRITE_ONCE(monitor_status, enable);
 	atomic64_set(&realtime_base, (u64)ts.tv_sec * (u64)NSEC_PER_SEC + (u64)ts.tv_nsec);
 
-	if (!monitor_status) {
+	if (!enable) {
 		for (num = 0; num < TARGET_PROCESS_NUM; num++)
 			atomic64_set(&target_process_runtime[num], 0);
 
@@ -309,7 +316,7 @@ static ssize_t proc_monitor_status_read(struct file *file, char __user *buf, siz
 
 	size_t len = 0;
 
-	len = snprintf(buffer, sizeof(buffer), "%d\n", monitor_status);
+	len = snprintf(buffer, sizeof(buffer), "%u\n", READ_ONCE(monitor_status));
 
 	return simple_read_from_buffer(buf, count, ppos, buffer, len);
 }
@@ -350,47 +357,49 @@ static int __init proc_task_load_init(void)
 		goto ERROR_INIT_VERSION;
 	}
 
-	proc_entry = proc_create("monitor_status", 0666, task_runtime, &proc_monitor_status_operations);
+	proc_entry = proc_create("monitor_status", 0664, task_runtime, &proc_monitor_status_operations);
 	if (!proc_entry) {
 		task_load_err("create monitor_status fail\n");
 		goto ERROR_INIT_VERSION;
 	}
+	proc_set_user(proc_entry, GLOBAL_ROOT_UID, KGIDT_INIT(1000));
 
-	proc_entry = proc_create("running_time", 0666, task_runtime, &proc_running_time_operations);
+	proc_entry = proc_create("running_time", 0444, task_runtime, &proc_running_time_operations);
 	if (!proc_entry) {
 		task_load_err("create running_time fail\n");
 		goto ERROR_INIT_VERSION;
 	}
 
-	proc_entry = proc_create("normalize_running_time", 0666, task_runtime, &proc_normalize_running_time_operations);
+	proc_entry = proc_create("normalize_running_time", 0444, task_runtime, &proc_normalize_running_time_operations);
 	if (!proc_entry) {
 		task_load_err("create normalize_running_time fail\n");
 		goto ERROR_INIT_VERSION;
 	}
 
-	proc_entry = proc_create("real_time", 0666, task_runtime, &proc_real_time_operations);
+	proc_entry = proc_create("real_time", 0444, task_runtime, &proc_real_time_operations);
 	if (!proc_entry) {
 		task_load_err("create real_time fail\n");
 		goto ERROR_INIT_VERSION;
 	}
 
-	proc_entry = proc_create("max_rt_runtime", 0666, task_runtime, &proc_max_rt_runtime_operations);
+	proc_entry = proc_create("max_rt_runtime", 0444, task_runtime, &proc_max_rt_runtime_operations);
 	if (!proc_entry) {
 		task_load_err("create max_rt_runtime fail\n");
 		goto ERROR_INIT_VERSION;
 	}
 
-	proc_entry = proc_create("normalize_real_time", 0666, task_runtime, &proc_normalize_real_time_operations);
+	proc_entry = proc_create("normalize_real_time", 0444, task_runtime, &proc_normalize_real_time_operations);
 	if (!proc_entry) {
 		task_load_err("create normalize_real_time fail\n");
 		goto ERROR_INIT_VERSION;
 	}
 
-	proc_entry = proc_create("target_process", 0666, task_runtime, &proc_target_process_operations);
+	proc_entry = proc_create("target_process", 0664, task_runtime, &proc_target_process_operations);
 	if (!proc_entry) {
 		task_load_err("create target_process fail\n");
 		goto ERROR_INIT_VERSION;
 	}
+	proc_set_user(proc_entry, GLOBAL_ROOT_UID, KGIDT_INIT(1000));
 
 	return 0;
 
@@ -407,7 +416,7 @@ static void account_normalize_runtime_handler(void *data, struct rq *rq)
 	struct oplus_task_struct *ots_cur = get_oplus_task_struct(curr);
 	u64 delta = 0;
 
-	if (IS_ERR_OR_NULL(ots_cur) || !monitor_status)
+	if (IS_ERR_OR_NULL(ots_cur) || !READ_ONCE(monitor_status))
 		return;
 
 	if (!test_bit(IS_UPDATE_RUNTIME_BIT, &ots_cur->common_flags)) {
@@ -449,7 +458,7 @@ static void update_runtime_handler(void *data, bool preempt, struct task_struct 
 	struct oplus_task_struct *ots_prev = get_oplus_task_struct(prev);
 	struct oplus_task_struct *ots_next = get_oplus_task_struct(next);
 
-	if (IS_ERR_OR_NULL(ots_prev) || IS_ERR_OR_NULL(ots_next) || !monitor_status)
+	if (IS_ERR_OR_NULL(ots_prev) || IS_ERR_OR_NULL(ots_next) || !READ_ONCE(monitor_status))
 		return;
 
 	if (!test_bit(IS_UPDATE_RUNTIME_BIT, &ots_prev->common_flags)) {
