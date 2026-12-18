@@ -22,6 +22,7 @@ btpower.ko
 nxp-nci.ko
 oplus_nfc.ko
 sm8250_pdc_wakeup.ko
+sm8250_sleep_stats.ko
 
 # OPLUS thermal, memory, power & CPU telemetry
 horae_shell_temp.ko

@@ -1,4 +1,4 @@
-service sm8250_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update panel_event_notifier oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix sm8250_pdc_wakeup nxp-nci oplus_nfc horae_shell_temp oplus_bsp_mm_osvelte oplus_bsp_midas oplus_procs_load oplus_freqqos_monitor oplus_bsp_task_cpustats
+service sm8250_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update panel_event_notifier oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix sm8250_pdc_wakeup sm8250_sleep_stats nxp-nci oplus_nfc horae_shell_temp oplus_bsp_mm_osvelte oplus_bsp_midas oplus_procs_load oplus_freqqos_monitor oplus_bsp_task_cpustats
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
@@ -59,7 +59,8 @@ on property:sys.boot_completed=1
 
 on property:vendor.wlan.fx3_compat_ready=1
     symlink /dev/null /dev/wlan
-    start sm8250_s2idle_wlan_fix
+    # cnss2.ko now runs with CONFIG_PCI_MSM=y (DRV); sm8250_cnss_s2idle_fix.ko
+    # stays installed on disk as manual fallback only.
 
 service sm8250_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/modules/5.15 sm8250_cnss_s2idle_fix
     disabled
