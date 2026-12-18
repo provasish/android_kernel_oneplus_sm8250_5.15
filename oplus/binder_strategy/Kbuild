@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) -I$(src) -I$(src)/../sched_assist
+
+obj-m += oplus_binder_strategy.o
+oplus_binder_strategy-y := \
+	binder_main.o \
+	binder_sched.o \
+	binder_sysfs.o
