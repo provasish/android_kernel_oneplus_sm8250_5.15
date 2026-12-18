@@ -116,7 +116,7 @@ static int mvs0_bcr_reset = 1;
 module_param(mvs0_bcr_reset, int, 0644);
 MODULE_PARM_DESC(mvs0_bcr_reset, "Pulse VIDEO_CC_MVS0_BCR (0xF0D14) in reset_ahb2axi_bridge (0=off, 1=on)");
 
-static int enable_hw_pc = 0;
+static int enable_hw_pc = 1;
 module_param(enable_hw_pc, int, 0644);
 MODULE_PARM_DESC(enable_hw_pc, "Call __enable_hw_power_collapse after FW auth (0=off, 1=on)");
 
