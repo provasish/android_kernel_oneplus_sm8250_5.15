@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) -I$(src)
+
+obj-m += oplus_bsp_sched_assist.o
+oplus_bsp_sched_assist-y := \
+	sched_assist.o \
+	sa_common.o \
+	sa_sysfs.o \
+	sa_exec.o \
+	sa_fair.o \
+	sa_jankinfo.o \
+	sa_oemdata.o \
+	sa_priority.o \
+	sched_assist_locking.o \
+	sa_audio.o
+
+oplus_bsp_sched_assist-$(CONFIG_OPLUS_FEATURE_SCHED_DDL) += sa_ddl.o
+oplus_bsp_sched_assist-$(CONFIG_OPLUS_SCHED_GROUP_OPT) += sa_group.o
