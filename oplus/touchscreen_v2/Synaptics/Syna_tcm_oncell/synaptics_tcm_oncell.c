@@ -6,6 +6,8 @@
 #include <linux/gpio.h>
 #include <linux/kthread.h>
 #include <linux/interrupt.h>
+#include <linux/jiffies.h>
+#include <linux/pm_wakeup.h>
 #include "synaptics_tcm_oncell.h"
 
 static int syna_ver_bottom_large_handle_func(void *chip_data,
@@ -92,6 +94,8 @@ static int syna_tcm_write_message(struct syna_tcm_data *tcm_info,
 				  unsigned int polling_delay_ms);
 static void syna_tcm_test_report(struct syna_tcm_data *tcm_info);
 static int syna_tcm_helper(struct syna_tcm_data *tcm_info);
+static void syna_bad_marker_recovery_work(struct work_struct *work);
+static void syna_handle_bad_marker(struct syna_tcm_data *tcm_info);
 static int syna_tcm_enable_report(struct syna_tcm_data *tcm_info,
 				  enum report_type report_type, bool enable);
 #ifndef CONFIG_ARCH_QTI_VM
@@ -1064,6 +1068,10 @@ static int syna_async_work_callback(struct syna_tcm_data *tcm_info)
 		TPD_INFO("%s: In test process, do not switch mode\n", __func__);
 		return 0 ;
 	}
+	if (atomic_read(&tcm_info->bad_marker_recovery_in_progress)) {
+		TPD_INFO("%s: recovery reset in progress, skip async work\n", __func__);
+		return 0;
+	}
 	TPD_INFO("%s: async work exit\n", __func__);
 
 	queue_work(tcm_info->async_workqueue, &tcm_info->async_work);
@@ -1692,12 +1700,30 @@ static int syna_tcm_read_message(struct syna_tcm_data *tcm_info,
 	header = (struct syna_tcm_message_header *)tcm_info->in.buf;
 
 	if (header->marker != MESSAGE_MARKER) {
-		tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "read_msg_err_marker");
-		TPD_INFO("wrong header marker:0x%02x\n", header->marker);
+		if (header->marker == 0xff) {
+			if (atomic_read(&tcm_info->bad_marker_recovery_in_progress)) {
+				pr_debug("[TP]synaptics-s3908: ignore 0xff marker during recovery reset\n");
+			} else {
+				unsigned int cnt = atomic_inc_return(&tcm_info->bad_marker_cnt);
+
+				tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "read_msg_err_marker");
+				if (cnt <= SYNA_BAD_MARKER_LOG_BURST) {
+					TPD_INFO("wrong header marker:0x%02x (cnt=%u)\n",
+						 header->marker, cnt);
+				} else {
+					pr_info_ratelimited("[TP]synaptics-s3908: wrong header marker:0xff (cnt=%u)\n",
+							    cnt);
+				}
+			}
+		} else {
+			tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "read_msg_err_marker");
+			TPD_INFO("wrong header marker:0x%02x\n", header->marker);
+		}
 		UNLOCK_BUFFER(tcm_info->in);
 		retval = -ENXIO;
 		goto exit;
 	}
+	atomic_set(&tcm_info->bad_marker_cnt, 0);
 
 	tcm_info->report_code = header->code;
 	tcm_info->payload_length = le2_to_uint(header->length);
@@ -2585,6 +2611,9 @@ dispatch_reset:
 		 tcm_info->app_status);
 
 exit:
+	if (retval == 0) {
+		atomic_set(&tcm_info->bad_marker_cnt, 0);
+	}
 	mutex_unlock(&tcm_info->reset_mutex);
 
 	tp_kfree((void **)&resp_buf);
@@ -2649,9 +2678,13 @@ static u32 syna_trigger_reason(void *chip_data, int gesture_enable,
 			       int is_suspended)
 {
 	struct syna_tcm_data *tcm_info = (struct syna_tcm_data *)chip_data;
+	int ret;
 
 	tcm_info->trigger_reason = 0;
-	syna_tcm_read_message(tcm_info, NULL, 0);
+	ret = syna_tcm_read_message(tcm_info, NULL, 0);
+	if (ret == -ENXIO) {
+		syna_handle_bad_marker(tcm_info);
+	}
 
 	if (tcm_info->int_check_support && !tcm_info->probe_done) {
 		tcm_info->int_check_in_probe = 1;
@@ -3521,6 +3554,123 @@ static void syna_tcm_helper_work(struct work_struct *work)
 	}
 
 	mutex_unlock(&tcm_info->reset_mutex);
+}
+
+static void syna_bad_marker_recovery_work(struct work_struct *work)
+{
+	struct syna_tcm_data *tcm_info = container_of(work, struct syna_tcm_data,
+					 bad_marker_work);
+	struct touchpanel_data *ts = tcm_info->ts;
+	int retval;
+
+	if (!ts) {
+		atomic_set(&tcm_info->bad_marker_recovery_pending, 0);
+		return;
+	}
+
+	if (tcm_info->recovery_ws) {
+		__pm_stay_awake(tcm_info->recovery_ws);
+	}
+
+	mutex_lock(&ts->mutex);
+	if (atomic_read(&tcm_info->recovery_disabled) ||
+	    !atomic_xchg(&tcm_info->bad_marker_recovery_pending, 0)) {
+		goto out_unlock;
+	}
+
+	if (!ts->bus_ready || ts->loading_fw || tcm_info->in_test_process) {
+		TPD_INFO("%s: skip recovery (bus_ready=%d loading_fw=%d test=%d)\n",
+			 __func__, ts->bus_ready, ts->loading_fw, tcm_info->in_test_process);
+		goto out_unlock;
+	}
+
+	atomic_set(&tcm_info->bad_marker_recovery_in_progress, 1);
+	TPD_INFO("%s: executing hd reset recovery (attempt %u/%u)\n",
+		 __func__, tcm_info->bad_marker_reset_cnt, SYNA_BAD_MARKER_MAX_RESETS);
+
+	retval = syna_tcm_reset(tcm_info);
+	if (retval < 0) {
+		TPD_INFO("%s: hd reset recovery failed (%d)\n", __func__, retval);
+	} else {
+		tp_fw_auto_reset_handle(ts);
+		TPD_INFO("%s: hd reset recovery completed\n", __func__);
+	}
+	atomic_set(&tcm_info->bad_marker_recovery_in_progress, 0);
+
+out_unlock:
+	mutex_unlock(&ts->mutex);
+	if (tcm_info->recovery_ws) {
+		__pm_relax(tcm_info->recovery_ws);
+	}
+}
+
+static void syna_handle_bad_marker(struct syna_tcm_data *tcm_info)
+{
+	unsigned int cnt;
+	unsigned long now;
+
+	if (!tcm_info) {
+		return;
+	}
+
+	/* During hd reset, ATTN may stay low briefly; yield without counting. */
+	if (atomic_read(&tcm_info->bad_marker_recovery_in_progress) ||
+	    mutex_is_locked(&tcm_info->reset_mutex)) {
+		msleep(10);
+		return;
+	}
+
+	cnt = atomic_read(&tcm_info->bad_marker_cnt);
+	if (cnt == 0) {
+		return;
+	}
+
+	if (!tcm_info->probe_done ||
+	    (tcm_info->loading_fw && *tcm_info->loading_fw) ||
+	    tcm_info->in_test_process ||
+	    atomic_read(&tcm_info->recovery_disabled)) {
+		if (cnt >= SYNA_BAD_MARKER_LOG_BURST) {
+			msleep(10);
+		}
+		return;
+	}
+
+	if (!tcm_info->ts || !tcm_info->ts->bus_ready) {
+		msleep(20);
+		return;
+	}
+
+	if (cnt < SYNA_BAD_MARKER_THRESHOLD) {
+		return;
+	}
+
+	if (atomic_read(&tcm_info->bad_marker_recovery_pending)) {
+		msleep(20);
+		return;
+	}
+
+	now = jiffies;
+	if (time_after(now, tcm_info->bad_marker_window_jiffies + SYNA_BAD_MARKER_WINDOW)) {
+		tcm_info->bad_marker_window_jiffies = now;
+		tcm_info->bad_marker_reset_cnt = 0;
+	}
+
+	if (tcm_info->bad_marker_reset_cnt < SYNA_BAD_MARKER_MAX_RESETS &&
+	    time_after_eq(now, tcm_info->last_bad_marker_reset_jiffies + SYNA_BAD_MARKER_RESET_COOLDOWN)) {
+		tcm_info->last_bad_marker_reset_jiffies = now;
+		tcm_info->bad_marker_reset_cnt++;
+		atomic_set(&tcm_info->bad_marker_cnt, 0);
+		atomic_set(&tcm_info->bad_marker_recovery_pending, 1);
+		TPD_INFO("consecutive wrong header marker:0xff (cnt=%u), scheduling hd reset recovery (%u/%u)\n",
+			 cnt, tcm_info->bad_marker_reset_cnt, SYNA_BAD_MARKER_MAX_RESETS);
+		tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "bad_marker_0xff_reset");
+		queue_work(tcm_info->helper_workqueue, &tcm_info->bad_marker_work);
+		msleep(20);
+	} else {
+		pr_warn_ratelimited("[TP]synaptics-s3908: 0xff marker storm circuit breaker active (resets=%u/%u in 60s, cnt=%u), throttling IRQ\n",
+				    tcm_info->bad_marker_reset_cnt, SYNA_BAD_MARKER_MAX_RESETS, cnt);
+		msleep(SYNA_BAD_MARKER_THROTTLE_MS);
+	}
 }
 
 static int syna_tcm_async_work(void *chip_data)
@@ -6135,6 +6285,11 @@ static int syna_resume_prepare(void *chip_data)
 	struct syna_tcm_data *tcm_info = (struct syna_tcm_data *)chip_data;
 
 	tcm_info->palm_hold_report = 0;
+	atomic_set(&tcm_info->bad_marker_cnt, 0);
+	atomic_set(&tcm_info->bad_marker_recovery_pending, 0);
+	tcm_info->bad_marker_reset_cnt = 0;
+	tcm_info->bad_marker_window_jiffies = jiffies;
+	tcm_info->last_bad_marker_reset_jiffies = jiffies - SYNA_BAD_MARKER_RESET_COOLDOWN;
 	TPD_DEBUG("%s: clear palm_hold_report.\n", __func__);
 	reinit_completion(&tcm_info->resume_complete);
 	return 0;
@@ -7483,6 +7638,15 @@ static int syna_tcm_probe(struct i2c_client *client,
 	}
 
 	INIT_WORK(&tcm_info->helper_work, syna_tcm_helper_work);
+	INIT_WORK(&tcm_info->bad_marker_work, syna_bad_marker_recovery_work);
+	atomic_set(&tcm_info->bad_marker_cnt, 0);
+	atomic_set(&tcm_info->bad_marker_recovery_pending, 0);
+	atomic_set(&tcm_info->bad_marker_recovery_in_progress, 0);
+	atomic_set(&tcm_info->recovery_disabled, 0);
+	tcm_info->bad_marker_reset_cnt = 0;
+	tcm_info->bad_marker_window_jiffies = jiffies;
+	tcm_info->last_bad_marker_reset_jiffies = jiffies - SYNA_BAD_MARKER_RESET_COOLDOWN;
+	tcm_info->recovery_ws = wakeup_source_register(ts->dev, "syna_tcm_recovery");
 
 	/*7. alloc mem for touch_hcd and init it's member*/
 	tcm_info->touch_hcd = (struct touch_hcd *)tp_devm_kzalloc(ts->dev,
@@ -7585,9 +7749,15 @@ err_malloc_register:
 err_malloc_test:
 err_malloc_object_data:
 err_malloc_touchhcd:
+	atomic_set(&tcm_info->recovery_disabled, 1);
+	cancel_work_sync(&tcm_info->bad_marker_work);
 	cancel_work_sync(&tcm_info->helper_work);
 	flush_workqueue(tcm_info->helper_workqueue);
 	destroy_workqueue(tcm_info->helper_workqueue);
+	if (tcm_info->recovery_ws) {
+		wakeup_source_unregister(tcm_info->recovery_ws);
+		tcm_info->recovery_ws = NULL;
+	}
 
 err_helper_workqueue:
 	RELEASE_BUFFER(tcm_info->in);
@@ -7626,6 +7796,12 @@ static void syna_tcm_tp_shutdown(struct i2c_client *client)
 	}
 
 	TPD_INFO("%s is called\n", __func__);
+	if (ts->chip_data) {
+		struct syna_tcm_data *tcm_info = (struct syna_tcm_data *)ts->chip_data;
+
+		atomic_set(&tcm_info->recovery_disabled, 1);
+		cancel_work_sync(&tcm_info->bad_marker_work);
+	}
 	tp_shutdown(ts);
 }
 
@@ -7647,6 +7823,9 @@ static int syna_tcm_remove(struct i2c_client *client)
 
 	tcm_info = (struct syna_tcm_data *)ts->chip_data;
 
+	atomic_set(&tcm_info->recovery_disabled, 1);
+	cancel_work_sync(&tcm_info->bad_marker_work);
+
 	RELEASE_BUFFER(tcm_info->report.buffer);
 	RELEASE_BUFFER(tcm_info->config);
 	RELEASE_BUFFER(tcm_info->temp);
@@ -7660,6 +7839,21 @@ static int syna_tcm_remove(struct i2c_client *client)
 
 	if (ts) {
 		unregister_common_touch_device(ts);
+	}
+
+	cancel_work_sync(&tcm_info->bad_marker_work);
+	cancel_work_sync(&tcm_info->helper_work);
+	if (tcm_info->helper_workqueue) {
+		flush_workqueue(tcm_info->helper_workqueue);
+		destroy_workqueue(tcm_info->helper_workqueue);
+		tcm_info->helper_workqueue = NULL;
+	}
+	if (tcm_info->recovery_ws) {
+		wakeup_source_unregister(tcm_info->recovery_ws);
+		tcm_info->recovery_ws = NULL;
+	}
+
+	if (ts) {
 		common_touch_data_free(ts);
 	}
 
