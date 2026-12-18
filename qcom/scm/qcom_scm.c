@@ -22,6 +22,7 @@
 #include <linux/clk.h>
 #include <linux/reset-controller.h>
 #include <linux/arm-smccc.h>
+#include <uapi/linux/psci.h>
 #include <soc/qcom/qseecom_scm.h>
 #include <linux/delay.h>
 #include <linux/idr.h>
@@ -84,6 +85,7 @@ struct qcom_scm {
 	bool reboot_nb_registered;
 	bool skip_poweroff_actions_once;
 	bool oem_power_reboot;
+	bool psci_warm_reset;
 };
 
 enum qcom_scm_custom_reset_type qcom_scm_custom_reset_type;
@@ -2994,6 +2996,7 @@ static int qcom_scm_do_restart(struct notifier_block *this, unsigned long event,
 			      void *ptr)
 {
 	struct qcom_scm *scm = container_of(this, struct qcom_scm, restart_nb);
+	struct arm_smccc_res res;
 
 	if (reboot_mode == REBOOT_WARM && scm->oem_power_reboot &&
 	    qcom_scm_custom_reset_type == QCOM_SCM_RST_NONE)
@@ -3002,6 +3005,11 @@ static int qcom_scm_do_restart(struct notifier_block *this, unsigned long event,
 	if (qcom_scm_custom_reset_type > QCOM_SCM_RST_NONE &&
 			qcom_scm_custom_reset_type < QCOM_SCM_RST_MAX)
 		qcom_scm_custom_reboot(scm->dev, qcom_scm_custom_reset_type);
+
+	if ((reboot_mode == REBOOT_WARM || reboot_mode == REBOOT_SOFT) &&
+	    !scm->psci_warm_reset &&
+	    qcom_scm_custom_reset_type == QCOM_SCM_RST_NONE)
+		arm_smccc_1_1_invoke(PSCI_0_2_FN_SYSTEM_RESET, &res);
 
 	return NOTIFY_OK;
 }
@@ -3406,6 +3414,8 @@ static int qcom_scm_probe(struct platform_device *pdev)
 
 	scm->oem_power_reboot = of_property_read_bool(pdev->dev.of_node,
 						      "qcom,oem-power-reboot");
+	scm->psci_warm_reset = of_property_read_bool(pdev->dev.of_node,
+						     "qcom,psci-warm-reset");
 	scm->restart_nb.notifier_call = qcom_scm_do_restart;
 	scm->restart_nb.priority = 130;
 	ret = register_restart_handler(&scm->restart_nb);
