@@ -123,58 +123,58 @@ static int __init jank_info_init(void)
 
 	d_task_info = proc_mkdir(JANK_INFO_DIR, NULL);
 	if (!d_task_info) {
-		pr_err("create task_info fail\n");
-		goto err_task_info;
+		pr_err("create jank_info fail\n");
+		goto fail;
 	}
 
 	d_cpu_jank_info = proc_mkdir(JANK_INFO_PROC_NODE, d_task_info);
 	if (!d_cpu_jank_info) {
 		pr_err("create cpu_jank_info fail\n");
-		goto err_jank_info;
+		goto fail;
 	}
 
 	proc_entry = jank_enable_proc_init(d_cpu_jank_info);
 	if (!proc_entry) {
 		pr_err("create jank_info_enable fail\n");
-		goto err_jank_info_enable;
+		goto fail;
 	}
 
 
 	proc_entry = jank_debug_proc_init(d_cpu_jank_info);
 	if (!proc_entry) {
 		pr_err("create debug fail\n");
-		goto err_debug;
+		goto fail;
 	}
 
 	proc_entry = jank_tasktrack_proc_init(d_cpu_jank_info);
 	if (!proc_entry) {
 		pr_err("create task_track fail\n");
-		goto err_task_track;
+		goto fail;
 	}
 
 	proc_entry = jank_cpuload_proc_init(d_cpu_jank_info);
 	if (!proc_entry) {
 		pr_err("create cpu_load fail\n");
-		goto err_cpu_load;
+		goto fail;
 	}
 
 	proc_entry = jank_version_proc_init(d_cpu_jank_info);
 	if (!proc_entry) {
 		pr_err("create version fail\n");
-		goto err_cpu_version;
+		goto fail;
 	}
 
 	proc_entry = jank_calcload_proc_init(d_cpu_jank_info);
 	if (!proc_entry) {
 		pr_err("create calcload fail\n");
-		goto err_calcload;
+		goto fail;
 	}
 
 #if IS_ENABLED(CONFIG_OPLUS_PERF_SCHEDINFO)
 	proc_entry = perf_schedinfo_init(d_cpu_jank_info);
 	if (!proc_entry) {
 		pr_err("create cpu perf schedinfo fail\n");
-		goto err_perf_schedinfo;
+		goto fail;
 	}
 #endif
 
@@ -192,34 +192,9 @@ static int __init jank_info_init(void)
 
 	return 0;
 
-#if IS_ENABLED(CONFIG_OPLUS_PERF_SCHEDINFO)
-err_perf_schedinfo:
-	perf_schedinfo_exit(d_cpu_jank_info);
-#endif
-
-err_calcload:
-	jank_calcload_proc_deinit(d_cpu_jank_info);
-
-err_cpu_version:
-	jank_version_proc_deinit(d_cpu_jank_info);
-
-err_cpu_load:
-	jank_cpuload_proc_deinit(d_cpu_jank_info);
-
-err_task_track:
-	jank_tasktrack_proc_deinit(d_cpu_jank_info);
-
-err_debug:
-	jank_debug_proc_deinit(d_cpu_jank_info);
-
-err_jank_info_enable:
-	jank_enable_proc_deinit(d_cpu_jank_info);
-
-err_jank_info:
-	remove_proc_entry(JANK_INFO_PROC_NODE, d_task_info);
-
-err_task_info:
-	remove_proc_entry(JANK_INFO_DIR, NULL);
+fail:
+	/* Child initializers can fail with only part of their subtree present. */
+	proc_remove(d_task_info);
 	return -ENOMEM;
 }
 
