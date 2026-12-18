@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(srctree) -I$(srctree)/kernel/sched -I$(src)
+
+obj-m += game_opt.o
+game_opt-y := \
+	game_ctrl.o \
+	cpu_load.o \
+	cpufreq_limits.o \
+	task_util.o \
+	rt_info.o \
+	fake_cpufreq.o \
+	debug.o \
+	dstate_dump.o
