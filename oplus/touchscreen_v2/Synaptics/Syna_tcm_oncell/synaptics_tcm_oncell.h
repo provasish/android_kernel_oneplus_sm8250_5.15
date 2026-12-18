@@ -53,6 +53,13 @@
 #define APP_STATUS_POLL_TIMEOUT_MS 1000
 #define APP_STATUS_POLL_MS 100
 
+#define SYNA_BAD_MARKER_LOG_BURST        3
+#define SYNA_BAD_MARKER_THRESHOLD        6
+#define SYNA_BAD_MARKER_MAX_RESETS       4
+#define SYNA_BAD_MARKER_RESET_COOLDOWN   msecs_to_jiffies(2000)
+#define SYNA_BAD_MARKER_WINDOW           msecs_to_jiffies(60000)
+#define SYNA_BAD_MARKER_THROTTLE_MS      50
+
 #define MAX_READ_LENGTH 64*1024
 
 #define INIT_BUFFER(buffer, is_clone) \
@@ -529,6 +536,15 @@ struct syna_tcm_data {
 
 	struct workqueue_struct *helper_workqueue;
 	struct work_struct helper_work;
+	struct work_struct bad_marker_work;
+	struct wakeup_source *recovery_ws;
+	atomic_t bad_marker_cnt;
+	atomic_t bad_marker_recovery_pending;
+	atomic_t bad_marker_recovery_in_progress;
+	atomic_t recovery_disabled;
+	unsigned int bad_marker_reset_cnt;
+	unsigned long bad_marker_window_jiffies;
+	unsigned long last_bad_marker_reset_jiffies;
 
 	struct completion      response_complete;
 	struct completion      report_complete;
