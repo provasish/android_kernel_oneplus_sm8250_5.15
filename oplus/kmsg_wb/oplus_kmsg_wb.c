@@ -10,7 +10,10 @@
 
 #include <linux/atomic.h>
 #include <linux/blkdev.h>
+#include <linux/cpuhotplug.h>
 #include <linux/crc32.h>
+#include <linux/hrtimer.h>
+#include <linux/stacktrace.h>
 #include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/init.h>
@@ -76,6 +79,138 @@ static DECLARE_WAIT_QUEUE_HEAD(flush_done_wq);
 static atomic_t force_flush_req = ATOMIC_INIT(0);
 static atomic_t flush_done_seq = ATOMIC_INIT(0);
 static atomic_t wb_ready = ATOMIC_INIT(0);
+
+/*
+ * Independent of the writer: keep sampling when a peer loses interrupts
+ * or the writer blocks. Never wait for a remote CPU or issue I/O here.
+ * A global wedge leaves only records emitted before the last interrupt.
+ */
+#define DIAG_PERIOD_NS		NSEC_PER_SEC
+#define DIAG_STALE_NS		(4ULL * DIAG_PERIOD_NS)
+
+struct freeze_cpu {
+	struct hrtimer timer;
+	u64 tick;
+	u64 report;
+	char line[704];
+};
+
+static DEFINE_PER_CPU(struct freeze_cpu, freeze_cpus);
+static u64 writer_tick;
+static u64 session_id;
+static u64 writer_boot;
+static bool freeze_diag;
+static bool diag_ready;
+static int diag_state = -1;
+
+static enum hrtimer_restart freeze_tick(struct hrtimer *timer)
+{
+	struct freeze_cpu *local = container_of(timer, struct freeze_cpu, timer);
+	unsigned long trace[28];
+	char comm[TASK_COMM_LEN];
+	u64 now = ktime_get_mono_fast_ns();
+	u64 writer = READ_ONCE(writer_tick);
+	u64 stale = 0;
+	unsigned int cpu, i, nr;
+	unsigned int len;
+	bool slow;
+
+	WRITE_ONCE(local->tick, now);
+	for_each_online_cpu(cpu) {
+		u64 tick = READ_ONCE(per_cpu(freeze_cpus, cpu).tick);
+
+		if (tick && now > tick + DIAG_STALE_NS && cpu < 64)
+			stale |= BIT_ULL(cpu);
+	}
+	slow = stale || (writer && now > writer + DIAG_STALE_NS);
+	if (!slow && now < local->report + 2 * DIAG_PERIOD_NS)
+		goto out;
+
+	local->report = now;
+	/* Include the interrupt frames so a truncated unwind is apparent. */
+	nr = stack_trace_save(trace, ARRAY_SIZE(trace), 1);
+	/* task_lock() can be held by the interrupted context. */
+	data_race(strscpy_pad(comm, current->comm, sizeof(comm)));
+	len = scnprintf(local->line, sizeof(local->line),
+			"OPFZ1 sid=%016llx boot=%llu ns=%llu cpu=%u pid=%d comm=%*phN stale=%llx wb_ns=%llu ready=%d stack=",
+			session_id, READ_ONCE(writer_boot), now, raw_smp_processor_id(),
+			current->pid,
+			TASK_COMM_LEN, comm, stale, writer, atomic_read(&wb_ready));
+	for (i = 0; i < nr && len < sizeof(local->line) - 1; i++)
+		len += scnprintf(local->line + len, sizeof(local->line) - len,
+				 i < 10 ? "%ps " : "%pS ", (void *)trace[i]);
+
+	/* The checksum also delimits samples in legacy, unframed slots. */
+	if (slow)
+		printk_deferred(KERN_ERR "%s crc=%08x\n", local->line,
+				~crc32_le(~0, (u8 *)local->line, len));
+	else
+		printk_deferred(KERN_INFO "%s crc=%08x\n", local->line,
+				~crc32_le(~0, (u8 *)local->line, len));
+out:
+	hrtimer_forward_now(timer, ns_to_ktime(DIAG_PERIOD_NS));
+	return HRTIMER_RESTART;
+}
+
+static int freeze_online(unsigned int cpu)
+{
+	struct freeze_cpu *local = &per_cpu(freeze_cpus, cpu);
+
+	WRITE_ONCE(local->tick, ktime_get_mono_fast_ns());
+	local->report = 0;
+	hrtimer_init(&local->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
+	local->timer.function = freeze_tick;
+	hrtimer_start(&local->timer, ns_to_ktime(DIAG_PERIOD_NS),
+		      HRTIMER_MODE_REL_PINNED_HARD);
+	return 0;
+}
+
+static int freeze_offline(unsigned int cpu)
+{
+	struct freeze_cpu *local = &per_cpu(freeze_cpus, cpu);
+
+	hrtimer_cancel(&local->timer);
+	WRITE_ONCE(local->tick, 0);
+	return 0;
+}
+
+/* Called with the module parameter lock held, including init and exit. */
+static int freeze_switch(bool enable)
+{
+	if (enable && diag_state < 0) {
+		diag_state = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN,
+					      "oplus/kmsg:online",
+					      freeze_online, freeze_offline);
+		if (diag_state < 0)
+			return diag_state;
+	} else if (!enable && diag_state >= 0) {
+		cpuhp_remove_state(diag_state);
+		diag_state = -1;
+	}
+	freeze_diag = enable;
+	return 0;
+}
+
+static int freeze_set(const char *val, const struct kernel_param *kp)
+{
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(val, &enable);
+	if (ret)
+		return ret;
+	if (diag_ready)
+		return freeze_switch(enable);
+	freeze_diag = enable;
+	return 0;
+}
+
+static const struct kernel_param_ops freeze_ops = {
+	.set = freeze_set,
+	.get = param_get_bool,
+};
+module_param_cb(freeze_diag, &freeze_ops, &freeze_diag, 0600);
+MODULE_PARM_DESC(freeze_diag, "Sample CPU stacks and writer progress (high overhead, default off)");
 
 static void setup_bdev_file(struct file *filp, struct block_device *bdev)
 {
@@ -389,6 +524,8 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 		bool wrote_any = false;
 		bool forced = atomic_xchg(&force_flush_req, 0) != 0;
 
+		WRITE_ONCE(writer_tick, ktime_get_mono_fast_ns());
+
 		while ((!ring || drained < FRAME_BATCH_LINES) &&
 		       kmsg_dump_get_line(&dumper, true, line_buf,
 					  BUF_SIZE_OF_LINE, &len)) {
@@ -529,17 +666,18 @@ static int reserve_log_main(void *arg)
 	if (init_header(wb_bdev, &head))
 		goto out_free;
 
+	WRITE_ONCE(writer_boot, head.bootcount);
 	slot_idx = head.bootcount % MAX_LOG_NUM;
 	slot_offset = KERNEL_HEAD_OFFSET +
 		      ((loff_t)(HEADER_BLOCK + slot_idx * PER_LOG_BLOCKS) *
 		       WB_BLOCK_SIZE);
 
-	pr_info(OPRKL_TAG "bootcount=%llu slot=[%llu/%d] offset=%lld\n",
-		head.bootcount, slot_idx, MAX_LOG_NUM, slot_offset);
+	pr_info(OPRKL_TAG "bootcount=%llu slot=[%llu/%d] offset=%lld sid=%016llx\n",
+		head.bootcount, slot_idx, MAX_LOG_NUM, slot_offset, session_id);
 
 	if (framed) {
 		ring.boot = head.bootcount;
-		ring.session = get_random_u64();
+		ring.session = session_id;
 		pr_info(OPRKL_TAG "using checksummed " FRAME_MAGIC " pages\n");
 	}
 	wb_kernel_log(wb_bdev, slot_offset, data_buf, line_buf,
@@ -559,6 +697,7 @@ static int __init oplus_kmsg_wb_init(void)
 	pr_info(OPRKL_TAG "init enter part_name=%s continuous=%d\n",
 		part_name ? part_name : "null", continuous);
 
+	session_id = get_random_u64();
 	err = register_reboot_notifier(&oplus_reboot_nb);
 	if (err)
 		pr_warn(OPRKL_TAG "reboot_notifier register err=%d\n", err);
@@ -571,11 +710,23 @@ static int __init oplus_kmsg_wb_init(void)
 		return err;
 	}
 
+	kernel_param_lock(THIS_MODULE);
+	diag_ready = true;
+	err = freeze_switch(freeze_diag);
+	if (err) {
+		freeze_diag = false;
+		pr_warn(OPRKL_TAG "freeze sampling unavailable: %d\n", err);
+	}
+	kernel_param_unlock(THIS_MODULE);
 	return 0;
 }
 
 static void __exit oplus_kmsg_wb_exit(void)
 {
+	kernel_param_lock(THIS_MODULE);
+	diag_ready = false;
+	freeze_switch(false);
+	kernel_param_unlock(THIS_MODULE);
 	unregister_reboot_notifier(&oplus_reboot_nb);
 	if (wb_tsk) {
 		kthread_stop(wb_tsk);
