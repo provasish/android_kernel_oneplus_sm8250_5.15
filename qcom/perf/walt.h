@@ -10,6 +10,7 @@
 #include <sched.h>
 #include <internal.h>
 #include <linux/sched/walt.h>
+#include <linux/sched/walt_oplus_ops.h>
 #include <linux/jump_label.h>
 
 #include <linux/cgroup.h>
@@ -420,6 +421,16 @@ static inline void waltgov_run_callback(struct rq *rq, unsigned int flags)
 extern unsigned long cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load,
 		unsigned int *reason);
 int waltgov_register(void);
+
+extern const struct walt_oplus_ops *walt_oplus_ops_ptr;
+extern u32 walt_oplus_feature_mask;
+
+static inline const struct walt_oplus_ops *walt_oplus_get_ops(u32 feat)
+{
+	if (likely(!(READ_ONCE(walt_oplus_feature_mask) & feat)))
+		return NULL;
+	return smp_load_acquire(&walt_oplus_ops_ptr);
+}
 
 extern void walt_lb_init(void);
 extern unsigned int walt_rotation_enabled;

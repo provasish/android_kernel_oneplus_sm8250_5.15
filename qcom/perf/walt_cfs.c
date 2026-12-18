@@ -92,6 +92,14 @@ bias_to_this_cpu(struct task_struct *p, int cpu, int start_cpu)
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	base_test = base_test && task_tpd_check(p, cpu);
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_CFS_SELECT);
+
+		if (ops && ops->task_tpd_check)
+			base_test = base_test && ops->task_tpd_check(p, cpu);
+	}
 #endif
 	return base_test && start_cap_test;
 }
@@ -256,6 +264,15 @@ static void walt_get_indicies(struct task_struct *p, int *order_index,
 	if (should_ux_task_skip_eas(p)) {
 		*energy_eval_needed = false;
 	}
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_CFS_SELECT);
+
+		if (ops && ops->should_ux_task_skip_eas &&
+		    ops->should_ux_task_skip_eas(p))
+			*energy_eval_needed = false;
+	}
 #endif
 
 	if (per_task_boost > TASK_BOOST_ON_MID) {
@@ -366,9 +383,8 @@ enum fastpaths {
 	SYNC_WAKEUP,
 	PREV_CPU_FASTPATH,
 	CLUSTER_PACKING_FASTPATH,
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	FRAME_BOOST_SELECT,
-#endif
+	UX_PREFER_SELECT,
 #ifdef CONFIG_OPLUS_FEATURE_SCHED_SPREAD
 	NR_WAKEUP_SELECT,
 #endif /* CONFIG_OPLUS_FEATURE_SCHED_SPREAD */
@@ -440,6 +456,11 @@ static void walt_find_best_target(struct sched_domain *sd,
 	struct walt_rq *start_wrq;
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	cpumask_t new_allowed_cpus;
+#else
+	const struct walt_oplus_ops *sa_ops =
+		walt_oplus_get_ops(WALT_OPLUS_FEAT_CFS_SELECT);
+	const struct cpumask *allowed_cpus = p->cpus_ptr;
+	cpumask_t new_allowed_cpus;
 #endif
 	bool scan_ignore_cluster = false, ignored = false;
 
@@ -485,6 +506,12 @@ static void walt_find_best_target(struct sched_domain *sd,
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	cpumask_copy(&new_allowed_cpus, &p->cpus_mask);
 	task_tpd_mask(p, &new_allowed_cpus);
+#else
+	if (sa_ops && sa_ops->task_tpd_mask) {
+		cpumask_copy(&new_allowed_cpus, p->cpus_ptr);
+		sa_ops->task_tpd_mask(p, &new_allowed_cpus);
+		allowed_cpus = &new_allowed_cpus;
+	}
 #endif
 #ifdef CONFIG_OPLUS_FEATURE_SCHED_SPREAD
 	/* enabled nr-balance to spread tasks */
@@ -526,7 +553,7 @@ retry_ignore_cluster:
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 		cpumask_and(&visit_cpus, &new_allowed_cpus,
 #else
-		cpumask_and(&visit_cpus, p->cpus_ptr,
+		cpumask_and(&visit_cpus, allowed_cpus,
 #endif
 				&cpu_array[order_index][cluster]);
 		for_each_cpu(i, &visit_cpus) {
@@ -542,6 +569,10 @@ retry_ignore_cluster:
 			fbt_env->prs[i] = wrq->prev_runnable_sum + wrq->grp_time.prev_runnable_sum;
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 			if (should_ux_task_skip_cpu(p, i))
+				continue;
+#else
+			if (sa_ops && sa_ops->should_ux_task_skip_cpu &&
+			    sa_ops->should_ux_task_skip_cpu(p, i))
 				continue;
 #endif
 
@@ -1262,20 +1293,43 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		best_energy_cpu = prev_cpu;
 
 unlock:
-	rcu_read_unlock();
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	if (set_frame_group_task_to_perfer_cpu(p, &best_energy_cpu)) {
 		fbt_env.fastpath = FRAME_BOOST_SELECT;
+		rcu_read_unlock();
 		goto out;
 	}
 #endif
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	if (set_ux_task_to_prefer_cpu(p, &best_energy_cpu)) {
-		fbt_env.fastpath = NR_WAKEUP_SELECT;;
+		fbt_env.fastpath = UX_PREFER_SELECT;
+		rcu_read_unlock();
 		goto out;
 	}
 #endif
+#if !IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST) && !IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_CFS_SELECT);
+
+		if (ops) {
+			if (ops->fbg_set_prefer_cpu &&
+			    ops->fbg_set_prefer_cpu(p, &best_energy_cpu)) {
+				fbt_env.fastpath = FRAME_BOOST_SELECT;
+				rcu_read_unlock();
+				goto out;
+			}
+			if (ops->set_ux_task_to_prefer_cpu &&
+			    ops->set_ux_task_to_prefer_cpu(p, &best_energy_cpu)) {
+				fbt_env.fastpath = UX_PREFER_SELECT;
+				rcu_read_unlock();
+				goto out;
+			}
+		}
+	}
+#endif
+	rcu_read_unlock();
 out:
 	if (best_energy_cpu < 0 || best_energy_cpu >= WALT_NR_CPUS)
 		best_energy_cpu = prev_cpu;
@@ -1307,6 +1361,14 @@ walt_select_task_rq_fair(void *unused, struct task_struct *p, int prev_cpu,
 
 #ifdef CONFIG_OPLUS_CPU_AUDIO_PERF
 	oplus_sched_assist_audio_set_wake_up_idle(p);
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_RT_PREEMPT);
+
+		if (ops && ops->audio_set_wake_up_idle)
+			ops->audio_set_wake_up_idle(p);
+	}
 #endif
 	*target_cpu = walt_find_energy_efficient_cpu(p, prev_cpu, sync, sibling_count_hint);
 }
@@ -1600,6 +1662,16 @@ static void walt_cfs_check_preempt_wakeup(void *unused, struct rq *rq, struct ta
 		oplus_check_preempt_wakeup(rq, p, preempt, nopreempt);
 		return;
 	}
+#else
+	if (!p_is_mvp && !curr_is_mvp) {
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_RT_PREEMPT);
+
+		if (ops && ops->check_preempt_wakeup) {
+			ops->check_preempt_wakeup(rq, p, preempt, nopreempt);
+			return;
+		}
+	}
 #endif
 
 	/*
@@ -1670,8 +1742,14 @@ static void walt_cfs_replace_next_task_fair(void *unused, struct rq *rq, struct 
 			 (*p)->on_rq, (*p)->cpu, cpu_of(rq), ((*p)->flags & PF_KTHREAD));
 
 	/* We don't have MVP tasks queued */
-	if (list_empty(&wrq->mvp_tasks))
+	if (list_empty(&wrq->mvp_tasks)) {
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_REPLACE_NEXT);
+
+		if (ops && ops->replace_next_task_fair)
+			ops->replace_next_task_fair(NULL, rq, p, se, repick, simple, prev);
 		return;
+	}
 
 	/* Return the first task from MVP queue */
 	wts = list_first_entry(&wrq->mvp_tasks, struct walt_task_struct, mvp_list);

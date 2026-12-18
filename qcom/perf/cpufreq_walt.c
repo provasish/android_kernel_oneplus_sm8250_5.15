@@ -108,9 +108,7 @@ struct waltgov_policy {
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_OCH)
 	int newtask_flag;
 #endif
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	unsigned int		flags;
-#endif
 #if IS_ENABLED(CONFIG_OPLUS_CPUFREQ_IOWAIT_PROTECT)
 	u64			last_update;
 #endif
@@ -156,10 +154,9 @@ static bool waltgov_should_update_freq(struct waltgov_policy *wg_policy, u64 tim
 	 * to the separate rate limits.
 	 */
 
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
-	if (wg_policy->flags & SCHED_CPUFREQ_DEF_FRAMEBOOST)
+	if ((wg_policy->flags & WALT_OPLUS_CPUFREQ_DEF_FRAMEBOOST) &&
+	    walt_oplus_get_ops(WALT_OPLUS_FEAT_FBG_FREQ))
 		return true;
-#endif
 
 	delta_ns = time - wg_policy->last_freq_update_time;
 	return delta_ns >= wg_policy->min_rate_limit_ns;
@@ -172,10 +169,9 @@ static bool waltgov_up_down_rate_limit(struct waltgov_policy *wg_policy, u64 tim
 
 	delta_ns = time - wg_policy->last_freq_update_time;
 
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
-	if (wg_policy->flags & SCHED_CPUFREQ_DEF_FRAMEBOOST)
+	if ((wg_policy->flags & WALT_OPLUS_CPUFREQ_DEF_FRAMEBOOST) &&
+	    walt_oplus_get_ops(WALT_OPLUS_FEAT_FBG_FREQ))
 		return false;
-#endif
 
 	if (next_freq > wg_policy->next_freq &&
 	    delta_ns < wg_policy->up_rate_delay_ns)
@@ -781,6 +777,14 @@ static unsigned int waltgov_next_freq_shared(struct waltgov_cpu *wg_cpu, u64 tim
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	fbg_freq_policy_util(wg_policy->flags, policy->cpus, &util);
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_FBG_FREQ);
+
+		if (ops && ops->fbg_freq_policy_util)
+			ops->fbg_freq_policy_util(wg_policy->flags, policy->cpus, &util);
+	}
 #endif
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FAKE_CAP)
 	if (eas_opt_enable && (util_thresh_percent[cluster_id] != 100) && count_cpu) {
@@ -810,23 +814,15 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 	struct waltgov_policy *wg_policy = wg_cpu->wg_policy;
 	unsigned long hs_util, rtg_boost_util;
 	unsigned int next_f;
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	unsigned long irq_flags;
-#endif
 
 	if (!wg_policy->tunables->pl && flags & WALT_CPUFREQ_PL)
 		return;
 
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	raw_spin_lock_irqsave(&wg_policy->update_lock, irq_flags);
 	wg_cpu->util = waltgov_get_util(wg_cpu);
 	wg_cpu->flags = flags;
 	wg_policy->flags = flags;
-#else
-	wg_cpu->util = waltgov_get_util(wg_cpu);
-	wg_cpu->flags = flags;
-	raw_spin_lock(&wg_policy->update_lock);
-#endif
 
 	if (wg_policy->max != wg_cpu->max) {
 		wg_policy->max = wg_cpu->max;
@@ -867,12 +863,31 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 	}
 
 out:
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	raw_spin_unlock_irqrestore(&wg_policy->update_lock, irq_flags);
-#else
-	raw_spin_unlock(&wg_policy->update_lock);
-#endif
 }
+
+bool walt_fbg_request_freq(int cpu, unsigned int flags)
+{
+	struct waltgov_callback *cb;
+	bool handled = false;
+
+	if (unlikely(walt_disabled) || !cpu_possible(cpu))
+		return false;
+
+	if (!walt_oplus_get_ops(WALT_OPLUS_FEAT_FBG_FREQ))
+		return false;
+
+	rcu_read_lock_sched();
+	cb = rcu_dereference_sched(*per_cpu_ptr(&waltgov_cb_data, cpu));
+	if (cb && cb->func) {
+		cb->func(cb, walt_sched_clock(), flags);
+		handled = true;
+	}
+	rcu_read_unlock_sched();
+
+	return handled;
+}
+EXPORT_SYMBOL_GPL(walt_fbg_request_freq);
 
 static void waltgov_work(struct kthread_work *work)
 {
@@ -1636,9 +1651,7 @@ static int waltgov_start(struct cpufreq_policy *policy)
 	wg_policy->limits_changed		= false;
 	wg_policy->need_freq_update		= false;
 	wg_policy->cached_raw_freq		= 0;
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
-	wg_policy->flags           		= 0;
-#endif
+	wg_policy->flags			= 0;
 
 	for_each_cpu(cpu, policy->cpus) {
 		struct waltgov_cpu *wg_cpu = &per_cpu(waltgov_cpu, cpu);

@@ -104,6 +104,43 @@ cpumask_t asym_cap_sibling_cpus = CPU_MASK_NONE;
 unsigned int __read_mostly sched_ravg_window = 20000000;
 EXPORT_SYMBOL(sched_ravg_window);
 
+const struct walt_oplus_ops *walt_oplus_ops_ptr __read_mostly;
+u32 walt_oplus_feature_mask __read_mostly;
+
+int walt_register_oplus_ops(u32 abi_version, const struct walt_oplus_ops *ops)
+{
+	if (abi_version != WALT_OPLUS_OPS_ABI_VERSION || !ops)
+		return -EINVAL;
+
+	if (cmpxchg_release(&walt_oplus_ops_ptr, NULL, ops) != NULL)
+		return -EEXIST;
+
+	pr_info("sched_walt: registered oplus ops (abi=%u, feature_mask=0x%x)\n",
+		abi_version, READ_ONCE(walt_oplus_feature_mask));
+	return 0;
+}
+EXPORT_SYMBOL_GPL(walt_register_oplus_ops);
+
+u32 walt_get_oplus_feature_mask(void)
+{
+	return READ_ONCE(walt_oplus_feature_mask);
+}
+EXPORT_SYMBOL_GPL(walt_get_oplus_feature_mask);
+
+int walt_set_oplus_feature_mask(u32 mask)
+{
+	if (mask & ~WALT_OPLUS_FEAT_MASK_ALL)
+		return -EINVAL;
+
+	if (mask && !smp_load_acquire(&walt_oplus_ops_ptr))
+		return -ENODEV;
+
+	WRITE_ONCE(walt_oplus_feature_mask, mask);
+	pr_info("sched_walt: oplus feature_mask=0x%x\n", mask);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(walt_set_oplus_feature_mask);
+
 int min_possible_cluster_id;
 int max_possible_cluster_id;
 /* Initial task load. Newly created tasks are assigned this load. */
@@ -5013,6 +5050,14 @@ static void android_rvh_tick_entry(void *unused, struct rq *rq)
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	fbg_game_ed(rq);
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_FBG_FREQ);
+
+		if (ops && ops->fbg_game_ed)
+			ops->fbg_game_ed(rq);
+	}
 #endif
 }
 

@@ -636,4 +636,16 @@ void walt_halt_init(void)
 
 }
 
+const struct cpumask *walt_get_cpu_halt_mask(void)
+{
+	return &__cpu_halt_mask;
+}
+EXPORT_SYMBOL_GPL(walt_get_cpu_halt_mask);
+
+#else /* !CONFIG_HOTPLUG_CPU */
+const struct cpumask *walt_get_cpu_halt_mask(void)
+{
+	return NULL;
+}
+EXPORT_SYMBOL_GPL(walt_get_cpu_halt_mask);
 #endif /* CONFIG_HOTPLUG_CPU */
