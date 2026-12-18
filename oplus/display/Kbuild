@@ -26,7 +26,8 @@ ccflags-y += $(LINUX_INC) \
 	-DPTT_SOCK_SVC_ENABLE \
 	-D__linux__ -Wno-format -Wno-unused-but-set-variable -Wno-unused-const-variable \
 	-DMULTI_IF_NAME=\"display\" \
-	-DBUILD_TIMESTAMP=\"sm8250-5.15\"
+	-DBUILD_TIMESTAMP=\"sm8250-5.15\" \
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1
 
 obj-m += msm_drm.o
 
