@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) \
+	-I$(src) \
+	-I$(src)/../sched_assist \
+	-I$(src)/../frame_boost
+
+obj-m += oplus_bsp_walt_adapter.o
+oplus_bsp_walt_adapter-y := walt_adapter.o
