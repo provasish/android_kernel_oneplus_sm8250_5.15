@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) -I$(src) -I$(src)/../sched_assist
+
+obj-m += oplus_schedinfo.o
+oplus_schedinfo-y := \
+	oplus_sched_info.o \
+	osi_base.o \
+	osi_tasktrack.o \
+	osi_topology.o \
+	osi_hotthread.o \
+	osi_freq.o \
+	osi_cpuload.o \
+	osi_enable.o \
+	osi_debug.o \
+	osi_version.o \
+	osi_cpuloadmonitor.o \
+	osi_netlink.o \
+	osi_loadinfo.o \
+	osi_healthinfo.o \
+	osi_memory_monitor.o \
+	osi_preemptirq.o
+
+oplus_schedinfo-$(CONFIG_ARM64_AMU_EXTN) += osi_amu.o
