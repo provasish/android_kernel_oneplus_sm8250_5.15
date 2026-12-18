@@ -58,6 +58,10 @@ DEFAULT_OPLUS_SUBDIRS += task_sched
 
 DEFAULT_OPLUS_SUBDIRS += qos_sched
 
+DEFAULT_OPLUS_SUBDIRS += kswapd_opt
+
+DEFAULT_OPLUS_SUBDIRS += dynamic_readahead
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else
