@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) -I$(src) -I$(src)/../sched_assist
+
+obj-m += oplus_bsp_frame_boost.o
+oplus_bsp_frame_boost-y := \
+	frame_boost.o \
+	frame_sysctl.o \
+	frame_info.o \
+	frame_group.o \
+	cluster_boost.o \
+	frame_debug.o
