@@ -20,7 +20,16 @@ qpnp_power_on.ko
 msm_geni_serial.ko
 btpower.ko
 nxp-nci.ko
+oplus_nfc.ko
 sm8250_pdc_wakeup.ko
+
+# OPLUS thermal, memory, power & CPU telemetry
+horae_shell_temp.ko
+oplus_bsp_mm_osvelte.ko
+oplus_bsp_midas.ko
+oplus_procs_load.ko
+oplus_freqqos_monitor.ko
+oplus_bsp_task_cpustats.ko
 
 # PCIe / CNSS / Wi-Fi (QCA6390) / SDX55M Baseband (ESOC + MHI + QMAP rmnet)
 pci_msm_drv.ko

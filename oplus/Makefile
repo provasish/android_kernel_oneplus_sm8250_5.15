@@ -24,6 +24,18 @@ DEFAULT_OPLUS_SUBDIRS += rq_stats
 
 DEFAULT_OPLUS_SUBDIRS += cdsp_boot
 
+DEFAULT_OPLUS_SUBDIRS += horae_shell_temp
+
+DEFAULT_OPLUS_SUBDIRS += mm_osvelte
+
+DEFAULT_OPLUS_SUBDIRS += midas
+
+DEFAULT_OPLUS_SUBDIRS += procs_load
+
+DEFAULT_OPLUS_SUBDIRS += freqqos_monitor
+
+DEFAULT_OPLUS_SUBDIRS += task_cpustats
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else
