@@ -588,6 +588,45 @@ class UnboundSyncStateTests(unittest.TestCase):
         self.assertEqual(dispcc.props.get("mmcx-supply"), "<0x68>")
         self.assertEqual(videocc.props.get("mmcx-supply"), "<0x68>")
 
+    def test_mdp_highest_bank_bit_splits_lpddr4x_and_lpddr5(self):
+        root = dt_migrate.parse_dts(
+            """
+            /dts-v1/;
+            / {
+                soc {
+                    qcom,gcc@100000 {
+                        compatible = "qcom,gcc-kona";
+                        phandle = <0x16>;
+                    };
+                    qcom,rpmhcc@18200000 {
+                        compatible = "qcom,rpmhcc-kona";
+                        phandle = <0x15>;
+                    };
+                    qcom,mdss_mdp@ae00000 {
+                        qcom,sde-highest-bank-bit = <0x03>;
+                        qcom,sde-reg-bus {
+                            qcom,msm-bus,vectors-KBps = <0x01 0x02 0x00 0x00 0x01 0x02 0x00 0x10 0x01 0x02 0x00 0x20 0x01 0x02 0x00 0x30>;
+                        };
+                    };
+                };
+            };
+            """
+        )
+        dt_migrate.migrate_tree(root, dt_migrate.PhandleAllocator(set()), {})
+        mdp = root.get("/soc/qcom,mdss_mdp@ae00000")
+        self.assertEqual(
+            dt_migrate.parse_u32_cells(mdp.props.get("qcom,sde-highest-bank-bit") or ""),
+            [0x06, 0x02, 0x07, 0x02, 0x08, 0x03],
+        )
+        # Verify gate_migrated_dt accepts the migrated per-DDR HBB table and
+        # rejects wildcard <0x00 0x03> (which forces HBB=16 on LPDDR4X).
+        gate_root = dt_migrate.parse_dts(_build_minimal_dts())
+        gate_root.get("/soc").children[mdp.name] = mdp
+        dt_migrate.gate_migrated_dt(gate_root)
+        mdp.props["qcom,sde-highest-bank-bit"] = "<0x00 0x03>"
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(gate_root)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -892,10 +892,19 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
             mdp.props["qcom,sde-qseed-scalar-version"] = "<0x3000>"
         # 5.15 sde_hw_catalog.c parses qcom,sde-highest-bank-bit as
         # (ddr_type, bank_bit) pairs (0 = wildcard DDR type); a single 4.19
-        # cell like <0x03> fails validation and silently falls back to 2.
+        # cell like <0x03> fails validation and silently falls back to 2, while
+        # a wildcard <0x00 0x03> forces HBB=16 on LPDDR4X (0x7) boards and
+        # mismatches KGSL (adreno_a6xx.c) / msm_vidc (msm_vidc_platform.c)
+        # which override LPDDR4/4X to HBB=15 (encoded 0x02).
         hbb = parse_u32_cells(mdp.props.get("qcom,sde-highest-bank-bit") or "")
-        if hbb and len(hbb) == 1:
-            mdp.props["qcom,sde-highest-bank-bit"] = fmt_u32_cells([0x00, hbb[0]])
+        if hbb and (len(hbb) == 1 or (len(hbb) == 2 and hbb[0] == 0)):
+            lpddr5_hbb = hbb[-1]
+            lpddr4_hbb = min(lpddr5_hbb, 0x02)
+            mdp.props["qcom,sde-highest-bank-bit"] = fmt_u32_cells([
+                0x06, lpddr4_hbb,
+                0x07, lpddr4_hbb,
+                0x08, lpddr5_hbb,
+            ])
         mdp.props["interconnects"] = fmt_u32_cells([
             noc_ph["mmss_noc"], 0x21, noc_ph["mc_virt"], 0x200,
             noc_ph["mmss_noc"], 0x22, noc_ph["mc_virt"], 0x200,
@@ -1734,6 +1743,24 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
             raise SystemExit(
                 f"GATE FAIL: mdss_mdp qcom,sde-reg-bus,vectors-KBps "
                 f"has {len(cells)} cells, expected 8")
+        hbb_raw = mdp.props.get("qcom,sde-highest-bank-bit", "")
+        if hbb_raw:
+            hbb_cells = parse_u32_cells(hbb_raw) or []
+            if len(hbb_cells) < 2 or len(hbb_cells) % 2 != 0:
+                raise SystemExit(
+                    f"GATE FAIL: mdss_mdp qcom,sde-highest-bank-bit "
+                    f"has {len(hbb_cells)} cells, expected even (ddr_type, bank_bit) pairs")
+            def _resolve_hbb(ddr_type: int) -> int:
+                val = 0x02
+                for idx in range(0, len(hbb_cells), 2):
+                    if hbb_cells[idx] == 0 or hbb_cells[idx] == ddr_type:
+                        val = hbb_cells[idx + 1]
+                return val
+            if _resolve_hbb(0x07) != 0x02 or _resolve_hbb(0x08) != 0x03:
+                raise SystemExit(
+                    f"GATE FAIL: mdss_mdp qcom,sde-highest-bank-bit={hbb_raw} "
+                    f"resolves LPDDR4X={_resolve_hbb(0x07)} LPDDR5={_resolve_hbb(0x08)} "
+                    "(expected 2 and 3)")
         unsec_cb = mdp.children.get("qcom,smmu_sde_unsec_cb")
         if unsec_cb is not None:
             sp = parse_u32_cells(unsec_cb.props.get("qcom,mdp-only-splash-memory") or "")
