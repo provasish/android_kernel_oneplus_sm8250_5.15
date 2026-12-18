@@ -42,6 +42,14 @@ DEFAULT_OPLUS_SUBDIRS += sched_info
 
 DEFAULT_OPLUS_SUBDIRS += task_load
 
+DEFAULT_OPLUS_SUBDIRS += frame_boost
+
+DEFAULT_OPLUS_SUBDIRS += ua_cpu_ioctl
+
+DEFAULT_OPLUS_SUBDIRS += task_overload
+
+DEFAULT_OPLUS_SUBDIRS += game_opt
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else
