@@ -5,5 +5,4 @@
 
 
 int oplus_long_preempt_init(struct proc_dir_entry *pde);
-int oplus_long_preempt_exit(void);
 
