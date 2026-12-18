@@ -2769,15 +2769,26 @@ static int init_parse_dts(struct device *dev, struct touchpanel_data *ts)
 	/*parse panel type and commandline*/
 	rc = of_property_count_u32_elems(np, "panel_type");
 
-	if (!rc) {
-		TP_BOOT_INFO(ts->tp_index, "panel_type not specified\n");
+	if (rc <= 0) {
+		int cmd_cnt;
+		u32 fallback_tp_type = TP_UNKNOWN;
 
-	} else if (rc) {
+		TP_BOOT_INFO(ts->tp_index, "panel_type not specified (%d), falling back to tp_type\n", rc);
+		cmd_cnt = of_property_count_strings(np, "platform_support_project_commandline");
+		if (cmd_cnt <= 0)
+			cmd_cnt = 1;
+		else if (cmd_cnt > (int)ARRAY_SIZE(ts->panel_data.panel_type))
+			cmd_cnt = ARRAY_SIZE(ts->panel_data.panel_type);
+		ts->panel_data.panel_num = cmd_cnt;
+		if (!of_property_read_u32(np, "tp_type", &fallback_tp_type)) {
+			for (i = 0; i < ts->panel_data.panel_num; i++)
+				ts->panel_data.panel_type[i] = fallback_tp_type;
+		}
+		TP_BOOT_INFO(ts->tp_index, "sm8250 fallback panel_num=%d tp_type=%u\n",
+			     ts->panel_data.panel_num, fallback_tp_type);
+	} else {
 		TP_BOOT_INFO(ts->tp_index, "now has %d num panel in dts\n", rc);
 		ts->panel_data.panel_num = rc;
-	}
-
-	if (ts->panel_data.panel_num > 0) {
 		rc = of_property_read_u32_array(np, "panel_type", ts->panel_data.panel_type,
 						ts->panel_data.panel_num);
 
@@ -3930,7 +3941,17 @@ static int ts_check_panel_dt(struct device *dev, struct touchpanel_data *ts)
 
 	count = of_count_phandle_with_args(np, disp_node, NULL);
 	if (count <= 0) {
-		TP_BOOT_INFO(ts->tp_index, "%s: can not find [%s] node in dts \n", __func__, disp_node);
+		struct device_node *pnode = NULL;
+		TP_BOOT_INFO(ts->tp_index, "%s: can not find [%s] node in dts, scanning active drm_panel\n", __func__, disp_node);
+		for_each_node_with_property(pnode, "qcom,mdss-dsi-panel-name") {
+			panel = of_drm_find_panel(pnode);
+			if (!IS_ERR(panel)) {
+				ts->active_panel = panel;
+				TP_BOOT_INFO(ts->tp_index, "%s: fallback bound active drm_panel %pOF\n", __func__, pnode);
+				of_node_put(pnode);
+				return 0;
+			}
+		}
 		return 0;
 	}
 
