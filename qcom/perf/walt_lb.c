@@ -215,6 +215,20 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 		if (fbg_skip_migration(rq->curr, i, src_cpu))
 			continue;
 #endif
+#if !IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST) && !IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
+		{
+			const struct walt_oplus_ops *ops =
+				walt_oplus_get_ops(WALT_OPLUS_FEAT_CFS_SELECT);
+
+			if (ops) {
+				if (ops->test_task_ux && ops->test_task_ux(rq->curr))
+					continue;
+				if (ops->fbg_skip_migration &&
+				    ops->fbg_skip_migration(rq->curr, i, src_cpu))
+					continue;
+			}
+		}
+#endif
 
 		wts = (struct walt_task_struct *) rq->curr->android_vendor_data1;
 		run = wc - wts->last_enqueued_ts;
@@ -261,7 +275,8 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 }
 
 static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
-					  bool to_lower, bool to_higher, bool force)
+					  bool to_lower, bool to_higher,
+					  bool force, bool check_oplus)
 {
 	struct walt_rq *wrq = (struct walt_rq *) task_rq(p)->android_vendor_data1;
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
@@ -301,6 +316,23 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	if (fbg_skip_migration(p, task_cpu(p), dst_cpu))
 		return false;
+#endif
+#if !IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST) && !IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
+	if (check_oplus) {
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_CFS_SELECT);
+
+		if (ops) {
+			if (ops->task_tpd_check && !ops->task_tpd_check(p, dst_cpu))
+				return false;
+			if (ops->should_ux_task_skip_cpu &&
+			    ops->should_ux_task_skip_cpu(p, dst_cpu))
+				return false;
+			if (ops->fbg_skip_migration &&
+			    ops->fbg_skip_migration(p, task_cpu(p), dst_cpu))
+				return false;
+		}
+	}
 #endif
 	return true;
 }
@@ -359,7 +391,7 @@ static int walt_lb_pull_tasks(int dst_cpu, int src_cpu)
 			continue;
 
 		if (!_walt_can_migrate_task(p, dst_cpu, to_lower, to_higher,
-					false))
+					false, true))
 			continue;
 
 		if (pull_me == NULL) {
@@ -393,7 +425,7 @@ static int walt_lb_pull_tasks(int dst_cpu, int src_cpu)
 			continue;
 
 		if (!_walt_can_migrate_task(p, dst_cpu, to_lower, to_higher,
-					true))
+					true, true))
 			continue;
 
 		if (pull_me == NULL) {
@@ -691,9 +723,7 @@ void walt_lb_tick(struct rq *rq)
 	struct walt_rq *prev_wrq = (struct walt_rq *) rq->android_vendor_data1;
 	struct walt_rq *new_wrq;
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	bool need_up_migrate = false;
-#endif
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_LOADBALANCE)
 	if (__oplus_tick_balance(NULL, rq))
@@ -703,6 +733,15 @@ void walt_lb_tick(struct rq *rq)
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	if (fbg_need_up_migration(p, rq))
 		need_up_migrate = true;
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_CFS_SELECT);
+
+		if (ops && ops->fbg_need_up_migration &&
+		    ops->fbg_need_up_migration(p, rq))
+			need_up_migrate = true;
+	}
 #endif
 
 	raw_spin_lock(&rq->__lock);
@@ -718,11 +757,7 @@ void walt_lb_tick(struct rq *rq)
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_ABNORMAL_FLAG)
 	test_task_overload(p);
 #endif /* #OPLUS_FEATURE_ABNORMAL_FLAG */
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	if (!rq->misfit_task_load && !need_up_migrate)
-#else
-	if (!rq->misfit_task_load)
-#endif
 		return;
 
 	if (READ_ONCE(p->__state) != TASK_RUNNING || p->nr_cpus_allowed == 1)
@@ -841,6 +876,15 @@ static bool walt_balance_rt(struct rq *this_rq)
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	if (!fbg_rt_task_fits_capacity(p, this_cpu))
 		goto unlock;
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_RT_PREEMPT);
+
+		if (ops && ops->fbg_rt_task_fits_capacity &&
+		    !ops->fbg_rt_task_fits_capacity(p, this_cpu))
+			goto unlock;
+	}
 #endif
 
 	pulled = true;
@@ -1173,8 +1217,9 @@ static void walt_can_migrate_task(void *unused, struct task_struct *p,
 	to_lower = dst_wrq->cluster->id < task_wrq->cluster->id;
 	to_higher = dst_wrq->cluster->id > task_wrq->cluster->id;
 
+	/* Shared RVH path: SA's android_rvh_can_migrate_task_handler runs Oplus checks once. */
 	if (_walt_can_migrate_task(p, dst_cpu, to_lower,
-				to_higher, true))
+				to_higher, true, false))
 		return;
 
 	*can_migrate = 0;

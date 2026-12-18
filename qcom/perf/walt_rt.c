@@ -115,9 +115,9 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 	int cluster;
 	int order_index = (boost_on_big && num_sched_clusters > 1) ? 1 : 0;
 	bool best_cpu_lt = true;
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
+	const struct walt_oplus_ops *ops =
+		walt_oplus_get_ops(WALT_OPLUS_FEAT_RT_PREEMPT);
 	bool ignore_overutil = false;
-#endif
 
 	if (unlikely(walt_disabled))
 		return;
@@ -125,19 +125,24 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 	if (!ret)
 		return; /* No targets found */
 
+	rcu_read_lock();
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	adjust_rt_lowest_mask(task, lowest_mask, ret, false);
+#else
+	if (ops && ops->adjust_rt_lowest_mask)
+		ops->adjust_rt_lowest_mask(task, lowest_mask, ret, false);
 #endif
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 	if (is_fbg_task(task) && frame_boost_enabled())
 		order_index = 0;
+#else
+	if (ops && ops->fbg_is_task && ops->fbg_enabled &&
+	    ops->fbg_is_task(task) && ops->fbg_enabled())
+		order_index = 0;
 #endif
 
-	rcu_read_lock();
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 retry:
-#endif
 	for (cluster = 0; cluster < num_sched_clusters; cluster++) {
 		for_each_cpu_and(cpu, lowest_mask, &cpu_array[order_index][cluster]) {
 			bool lt;
@@ -152,17 +157,17 @@ retry:
 
 			if (sched_cpu_high_irqload(cpu))
 				continue;
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 			if (!ignore_overutil) {
-#endif
 				if (__cpu_overutilized(cpu, tutil))
 					continue;
-#if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 			}
-#endif
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_FRAME_BOOST)
 			if (!fbg_rt_task_fits_capacity(task, cpu))
+				continue;
+#else
+			if (ops && ops->fbg_rt_task_fits_capacity &&
+			    !ops->fbg_rt_task_fits_capacity(task, cpu))
 				continue;
 #endif
 			util = cpu_util(cpu);
@@ -217,6 +222,10 @@ retry:
 			 */
 			if (*best_cpu != -1 && test_task_ux(cpu_rq(cpu)->curr))
 				continue;
+#else
+			if (ops && ops->test_task_ux &&
+			    *best_cpu != -1 && ops->test_task_ux(cpu_rq(cpu)->curr))
+				continue;
 #endif
 
 			best_idle_exit_latency = cpu_idle_exit_latency;
@@ -237,6 +246,11 @@ retry:
 	 * here and try again!
 	 */
 	if (!ignore_overutil && *best_cpu == -1) {
+		ignore_overutil = true;
+		goto retry;
+	}
+#else
+	if (ops && !ignore_overutil && *best_cpu == -1) {
 		ignore_overutil = true;
 		goto retry;
 	}
@@ -275,6 +289,14 @@ static inline bool walt_should_honor_rt_sync(struct rq *rq, struct task_struct *
 {
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_ASSIST)
 	sa_skip_rt_sync(rq, p, &sync);
+#else
+	{
+		const struct walt_oplus_ops *ops =
+			walt_oplus_get_ops(WALT_OPLUS_FEAT_RT_PREEMPT);
+
+		if (ops && ops->sa_skip_rt_sync)
+			ops->sa_skip_rt_sync(rq, p, &sync);
+	}
 #endif
 
 	return sync &&
