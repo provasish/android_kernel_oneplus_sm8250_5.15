@@ -32,6 +32,8 @@ ifeq ($(CONFIG_ARCH_MONACO), y)
 endif
 ifeq ($(CONFIG_ARCH_KONA), y)
         include $(KGSL_PATH)/config/gki_kona.conf
+else ifeq ($(CONFIG_QCOM_KGSL_IDLE_TIMEOUT),)
+        include $(KGSL_PATH)/config/gki_kona.conf
 endif
 
 LINUXINCLUDE := -I$(KGSL_PATH)/include_qcom $(LINUXINCLUDE)
