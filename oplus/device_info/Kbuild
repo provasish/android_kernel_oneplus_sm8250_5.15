@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := device_info.o
+ccflags-y += -I$(src) -I$(src)/include -I$(srctree)
