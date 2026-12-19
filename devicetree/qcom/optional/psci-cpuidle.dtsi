@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Opt-in Linux 5.15 PSCI cpuidle + hierarchical domain-idle-states for SM8250.
+ * Enable via -DSM8250_ENABLE_PSCI_CPUIDLE (and optional
+ * -DSM8250_CPUIDLE_APSS_PARAM=0x...).
+ */
+
+#ifndef SM8250_CPUIDLE_APSS_PARAM
+#define SM8250_CPUIDLE_APSS_PARAM 0x4100c244
+#endif
+
+/ {
+	idle-states {
+		entry-method = "psci";
+
+		psci_silver_c4: silver-c4 {
+			compatible = "arm,idle-state";
+			idle-state-name = "rail-pc";
+			entry-latency-us = <360>;
+			exit-latency-us = <531>;
+			min-residency-us = <3934>;
+			arm,psci-suspend-param = <0x40000004>;
+			local-timer-stop;
+		};
+
+		psci_gold_c4: gold-c4 {
+			compatible = "arm,idle-state";
+			idle-state-name = "rail-pc";
+			entry-latency-us = <702>;
+			exit-latency-us = <1061>;
+			min-residency-us = <4488>;
+			arm,psci-suspend-param = <0x40000004>;
+			local-timer-stop;
+		};
+
+		psci_cluster_e3: cluster-e3 {
+			compatible = "domain-idle-state";
+			idle-state-name = "llcc-off";
+			entry-latency-us = <3263>;
+			exit-latency-us = <6562>;
+			min-residency-us = <9987>;
+			arm,psci-suspend-param = <SM8250_CPUIDLE_APSS_PARAM>;
+		};
+	};
+
+	psci {
+		psci_cpu_pd0: cpu-pd0 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cpu_pd1: cpu-pd1 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cpu_pd2: cpu-pd2 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cpu_pd3: cpu-pd3 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cpu_pd4: cpu-pd4 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cpu_pd5: cpu-pd5 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cpu_pd6: cpu-pd6 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cpu_pd7: cpu-pd7 {
+			#power-domain-cells = <0>;
+			power-domains = <&psci_cluster_pd>;
+		};
+
+		psci_cluster_pd: cluster-pd {
+			#power-domain-cells = <0>;
+			domain-idle-states = <&psci_cluster_e3>;
+		};
+	};
+};
+
+&CPU0 {
+	cpu-idle-states = <&psci_silver_c4>;
+	power-domains = <&psci_cpu_pd0>;
+	power-domain-names = "psci";
+};
+
+&CPU1 {
+	cpu-idle-states = <&psci_silver_c4>;
+	power-domains = <&psci_cpu_pd1>;
+	power-domain-names = "psci";
+};
+
+&CPU2 {
+	cpu-idle-states = <&psci_silver_c4>;
+	power-domains = <&psci_cpu_pd2>;
+	power-domain-names = "psci";
+};
+
+&CPU3 {
+	cpu-idle-states = <&psci_silver_c4>;
+	power-domains = <&psci_cpu_pd3>;
+	power-domain-names = "psci";
+};
+
+&CPU4 {
+	cpu-idle-states = <&psci_gold_c4>;
+	power-domains = <&psci_cpu_pd4>;
+	power-domain-names = "psci";
+};
+
+&CPU5 {
+	cpu-idle-states = <&psci_gold_c4>;
+	power-domains = <&psci_cpu_pd5>;
+	power-domain-names = "psci";
+};
+
+&CPU6 {
+	cpu-idle-states = <&psci_gold_c4>;
+	power-domains = <&psci_cpu_pd6>;
+	power-domain-names = "psci";
+};
+
+&CPU7 {
+	cpu-idle-states = <&psci_gold_c4>;
+	power-domains = <&psci_cpu_pd7>;
+	power-domain-names = "psci";
+};

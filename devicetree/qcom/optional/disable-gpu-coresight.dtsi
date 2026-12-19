@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Opt-in GPU CoreSight isolation for OnePlus 8T (kebab / 19805).
+ * Keeps graph endpoints and phandles intact for stock DTBO merge.
+ */
+
+&tpdm_gpu {
+	status = "disabled";
+};
+
+&funnel_gpu {
+	status = "disabled";
+};

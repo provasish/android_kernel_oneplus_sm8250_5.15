@@ -5,6 +5,11 @@
 #include "../../qcom/kona-v2.1-gpu.dtsi"
 #include "kona-pinctrl-20061.dtsi"
 #include "kona-20061.dtsi"
+#include "../../qcom/kona-515-sync-state.dtsi"
+#include "kona-20061-515-fixups.dtsi"
+#ifdef SM8250_ENABLE_PSCI_CPUIDLE
+#include "../../qcom/optional/psci-cpuidle.dtsi"
+#endif
 
 / {
 	model = "Qualcomm Technologies, Inc. kona v2.1 SoC";

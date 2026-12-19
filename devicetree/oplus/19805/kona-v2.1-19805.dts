@@ -4,6 +4,14 @@
 #include "kona-v2-gpu-19805.dtsi"
 #include "../../qcom/kona-v2.1-gpu.dtsi"
 #include "kona-pinctrl-19805.dtsi"
+#include "../../qcom/kona-515-sync-state.dtsi"
+#include "kona-19805-515-fixups.dtsi"
+#ifdef SM8250_ENABLE_PSCI_CPUIDLE
+#include "../../qcom/optional/psci-cpuidle.dtsi"
+#endif
+#ifdef SM8250_DISABLE_GPU_CORESIGHT
+#include "../../qcom/optional/disable-gpu-coresight.dtsi"
+#endif
 
 / {
 	model = "Qualcomm Technologies, Inc. kona v2.1 SoC 19805";
