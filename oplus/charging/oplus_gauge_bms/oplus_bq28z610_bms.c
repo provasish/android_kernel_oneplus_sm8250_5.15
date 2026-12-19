@@ -15,10 +15,10 @@
 #include <linux/iio/iio.h>
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
-#include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
@@ -62,18 +62,10 @@
 #define GCC_CFG_19P2M			(BIT(0) | BIT(20))
 #define GCC_BRANCH_CLK_OFF		BIT(31)
 
-static int oplus_bms_enable_qupv3_2_se2_clocks(struct device *dev)
+static int oplus_bms_setup_se2(struct device *dev, struct regmap *gcc)
 {
-	struct regmap *gcc;
 	unsigned int val, status;
 	int ret, i, vote_ret;
-
-	gcc = syscon_regmap_lookup_by_compatible("qcom,gcc-sm8250");
-	if (IS_ERR(gcc)) {
-		ret = PTR_ERR(gcc);
-		dev_warn(dev, "gcc syscon unavailable: %d\n", ret);
-		return ret;
-	}
 
 	ret = regmap_read(gcc, QUP2_VOTE_REG, &val);
 	if (!ret)
@@ -125,6 +117,36 @@ static int oplus_bms_enable_qupv3_2_se2_clocks(struct device *dev)
 	if (ret)
 		return ret;
 	return (status & GCC_BRANCH_CLK_OFF) ? -EIO : 0;
+}
+
+static int oplus_bms_enable_qupv3_2_se2_clocks(struct device *dev)
+{
+	struct platform_device *pdev;
+	struct device_node *np;
+	struct regmap *gcc;
+	int ret = -EPROBE_DEFER;
+
+	/*
+	 * A syscon lookup prepares GCC input 0 (bi_tcxo) for the lifetime
+	 * of the map. Use the GCC driver's own MMIO map instead.
+	 */
+	np = of_find_compatible_node(NULL, NULL, "qcom,gcc-sm8250");
+	if (!np)
+		return -ENODEV;
+	pdev = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!pdev)
+		return -EPROBE_DEFER;
+
+	/* Protect the devm map against unbind without waiting on a supplier. */
+	if (device_trylock(&pdev->dev)) {
+		gcc = dev_get_regmap(&pdev->dev, NULL);
+		if (gcc)
+			ret = oplus_bms_setup_se2(dev, gcc);
+		device_unlock(&pdev->dev);
+	}
+	put_device(&pdev->dev);
+	return ret;
 }
 
 enum oplus_bms_channel {
@@ -705,10 +727,8 @@ static int oplus_bms_probe(struct i2c_client *client, const struct i2c_device_id
 	i2c_set_clientdata(client, chip);
 
 	rc = oplus_bms_enable_qupv3_2_se2_clocks(&client->dev);
-	if (rc) {
-		dev_err(&client->dev, "QUPv3 SE2 clock enable failed rc=%d\n", rc);
-		return rc;
-	}
+	if (rc)
+		return dev_err_probe(&client->dev, rc, "QUPv3 SE2 clock enable failed\n");
 
 	rc = bq_read_device_type(chip, &val);
 	if (rc) {
