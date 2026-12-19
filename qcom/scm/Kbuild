@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Qualcomm SM8250 (Kona) SCM, Secure Memory, Minidump, IOMMU Util & DMA-Buf Heaps DLKMs.
 # Source baseline: AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146 (msm-kernel@8b939bbf6d30)
-# plus SM8250 qcom-scm kexec/shmbridge-nodt & secure_buffer Kona DMA device patches.
+# plus SM8250 qcom-scm kexec/DT shmbridge & secure_buffer Kona DMA device patches.
 
 LINUXINCLUDE := -I$(src)/../include -I$(src)/../include/uapi $(LINUXINCLUDE)
 ccflags-y += -I$(src) \

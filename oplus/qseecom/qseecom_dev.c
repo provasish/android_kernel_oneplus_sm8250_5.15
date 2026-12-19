@@ -1823,8 +1823,8 @@ err:
 
 /*
  * The default bridge pool belongs to qcom-scm.ko.  It exists only once that
- * module's shared_memory_bridge driver has probed (no-DT SHM Bridge enabled on a
- * DTB without a bridge node); without it every TZ buffer allocation fails.
+ * module's shared_memory_bridge driver has probed via /firmware/qtee_shmbridge;
+ * without it every TZ buffer allocation fails.
  */
 static int qseecom_bridge_pool_ready(void)
 {
