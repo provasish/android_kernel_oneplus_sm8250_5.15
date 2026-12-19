@@ -81,12 +81,24 @@
 			<&clock_gcc GCC_DDRSS_GPU_AXI_CLK>,
 			<&clock_gcc GCC_GPU_MEMNOC_GFX_CLK>,
 			<&clock_gpucc GPU_CC_CX_GMU_CLK>,
-			<&clock_gpucc GPU_CC_AHB_CLK>,
-			<&clock_cpucc L3_GPU_VOTE_CLK>;
+			<&clock_gpucc GPU_CC_AHB_CLK>;
 
 		clock-names = "rbbmtimer_clk", "mem_clk",
 				"mem_iface_clk", "gmu_clk",
-				"gpu_cc_ahb", "l3_vote";
+				"gpu_cc_ahb";
+
+		interconnects = <&gem_noc MASTER_GFX3D &mc_virt SLAVE_EBI1>;
+		interconnect-names = "gpu_icc_path";
+		qcom,bus-table-cnoc = <0 100>;
+		qcom,bus-table-ddr =
+			<0 781250 1171875 1761718 2136718 2660156
+			 3000000 3972656 6074218 7046875 8171875 10687500>;
+		qcom,bus-table-ddr7 =
+			<0 781250 1171875 1761718 2136718 2660156
+			 3000000 3972656 5285156 6074218 7046875 8171875>;
+		qcom,bus-table-ddr8 =
+			<0 781250 1171875 1761718 2136718 2660156
+			 3000000 3972656 6074218 7046875 8171875 10687500>;
 
 		qcom,isense-clk-on-level = <1>;
 
@@ -102,9 +114,6 @@
 
 		/* GPU OPP data */
 		operating-points-v2 = <&gpu_opp_table>;
-
-		nvmem-cells = <&gpu_lm_efuse>, <&gpu_speed_bin>;
-		nvmem-cell-names = "isense_slope", "speed_bin";
 
 		qcom,bus-accesses-ddr7 = <970>;
 		qcom,bus-accesses-ddr8 = <1162>;
@@ -259,10 +268,15 @@
 				qcom,bus-max = <0>;
 			};
 		};
+
+		zap-shader {
+			memory-region = <&pil_gpu_mem>;
+		};
 	};
 
 	kgsl_msm_iommu: qcom,kgsl-iommu@3da0000 {
 		compatible = "qcom,kgsl-smmu-v2";
+		vddcx-supply = <&gpu_cx_gdsc>;
 
 		reg = <0x03da0000 0x10000>;
 		/* CB5(ATOS) & CB5/6/7 are protected by HYP */
@@ -330,9 +344,8 @@
 		clock-names = "gmu_clk", "cxo_clk", "axi_clk",
 				"memnoc_clk", "gpu_cc_ahb";
 
-		/* AOP mailbox for sending ACD enable and disable messages */
-		mboxes = <&qmp_aop 0>;
-		mbox-names = "aop";
+		iommus = <&kgsl_smmu 0x5 0x400>;
+		qcom,iommu-dma = "disabled";
 
 		gmu_user: gmu_user {
 			compatible = "qcom,smmu-gmu-user-cb";
