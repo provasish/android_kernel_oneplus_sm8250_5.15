@@ -788,6 +788,7 @@ cmd_extract_stock() {
 
 cmd_dtb() {
 	local out_dir="${DTB_OUT_DIR:-${MIGRATION_DIR:-}}"
+	local stock_dir="${STOCK_DIR:-}"
 	local dtc="${DTC:-}"
 	local cpp="${CPP:-}"
 	local fdtoverlay="${FDTOVERLAY:-}"
@@ -797,13 +798,14 @@ cmd_dtb() {
 	local -a extra_args=()
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--out-dir|--dtc|--cpp|--fdtoverlay|--stock-dtbo|--cpuidle-apss-param|--kernel-config)
+		--out-dir|--stock-dir|--dtc|--cpp|--fdtoverlay|--stock-dtbo|--cpuidle-apss-param|--kernel-config)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
 			fi
 			case "$1" in
 			--out-dir) out_dir="$2" ;;
+			--stock-dir) stock_dir="$2" ;;
 			--dtc) dtc="$2" ;;
 			--cpp) cpp="$2" ;;
 			--fdtoverlay) fdtoverlay="$2" ;;
@@ -827,6 +829,8 @@ cmd_dtb() {
 	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
 	esac
 	out_dir="${out_dir:-$ROOT_DIR/out/$target/dtb}"
+	if [[ "$out_dir" != /* ]]; then out_dir="$ROOT_DIR/$out_dir"; fi
+	if [[ -n "$stock_dir" && "$stock_dir" != /* ]]; then stock_dir="$ROOT_DIR/$stock_dir"; fi
 	local dtb_args=(
 		"$ROOT_DIR/tools/sm8250/build_dtb.py"
 		--board "$target"
@@ -837,6 +841,7 @@ cmd_dtb() {
 	if [[ -n "$dtc" ]]; then dtb_args+=(--dtc "$dtc"); fi
 	if [[ -n "$cpp" ]]; then dtb_args+=(--cpp "$cpp"); fi
 	if [[ -n "$fdtoverlay" ]]; then dtb_args+=(--fdtoverlay "$fdtoverlay"); fi
+	if [[ -n "$stock_dir" ]]; then dtb_args+=(--stock-summary "$stock_dir/stock-summary.json"); fi
 	if [[ -n "$stock_dtbo" ]]; then dtb_args+=(--stock-dtbo "$stock_dtbo"); fi
 	if [[ "$enable_psci_cpuidle" -eq 1 ]]; then dtb_args+=(--enable-psci-cpuidle); fi
 	if [[ -n "$cpuidle_apss_param" ]]; then dtb_args+=(--cpuidle-apss-param "$cpuidle_apss_param"); fi

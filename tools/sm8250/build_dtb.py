@@ -28,6 +28,7 @@ from target_identity import (  # noqa: E402
     profile_for,
     require_dts_identity,
     validate_environment,
+    validate_stock_summary,
 )
 
 # All SM8250 (Kona v2.1) boards with in-tree 5.15 DTS under devicetree/oplus/<project_id>/.
@@ -299,6 +300,11 @@ def build_dtb(
             text=True,
         )
         merged_root = parse_dts(merged_dts)
+        # The merged tree is the one consumed after ABL applies stock DTBO.
+        # Re-run the complete 5.15 structural gate because an overlay can
+        # remove, disable, or otherwise invalidate nodes that passed in the
+        # source-only tree.
+        gate_migrated_dt(merged_root, expect_psci_cpuidle=enable_psci_cpuidle)
         if disable_gpu_coresight:
             check_gpu_coresight_nodes(merged_root, merged=True)
         fdt_status = "PASS"
@@ -355,6 +361,7 @@ def main() -> None:
     ap.add_argument("--dtc", type=str)
     ap.add_argument("--cpp", type=str)
     ap.add_argument("--fdtoverlay", type=str)
+    ap.add_argument("--stock-summary", type=Path, help="select and verify the board's stock DTBO")
     ap.add_argument("--stock-dtbo", type=Path, help="optional stock DTBO for fdtoverlay verification")
     ap.add_argument("--kdir", type=Path, help="optional core build O= directory for scripts/dtc lookup")
     ap.add_argument("--enable-psci-cpuidle", action="store_true")
@@ -372,8 +379,8 @@ def main() -> None:
     apss_param = int(args.cpuidle_apss_param, 0) if args.cpuidle_apss_param is not None else None
 
     if args.all:
-        if args.board or args.project or args.out_dtb or args.report or args.stock_dtbo:
-            ap.error("--all cannot be combined with --board, --project, --out-dtb, --report, or --stock-dtbo")
+        if args.board or args.project or args.out_dtb or args.report or args.stock_dtbo or args.stock_summary:
+            ap.error("--all cannot be combined with --board, --project, --out-dtb, --report, --stock-summary, or --stock-dtbo")
         out_dir = args.out_dir or (REPO_ROOT / "out" / "dtb")
         reports = []
         for pid in sorted(IN_TREE_PROJECTS):
@@ -401,6 +408,15 @@ def main() -> None:
         ap.error("one of --board, --project, --all, or --list is required")
 
     resolved_board, resolved_pid, _ = resolve_target(board=args.board, project_id=args.project)
+    if args.stock_summary:
+        summary, _ = validate_stock_summary(args.stock_summary, resolved_board)
+        identity = summary["dtbo"]
+        overlay = args.stock_dtbo or args.stock_summary.parent / f"dtbo.{identity['index']}.dtbo"
+        if (overlay.is_symlink() or not overlay.is_file()
+                or overlay.stat().st_size != identity["size"]
+                or sha256_file(overlay) != identity["sha256"]):
+            raise ValueError(f"missing or mismatched stock DTBO: {overlay}")
+        args.stock_dtbo = overlay
     out_dtb = args.out_dtb or (
         (args.out_dir / f"kona-v2.1-{resolved_pid}.dtb")
         if args.out_dir is not None

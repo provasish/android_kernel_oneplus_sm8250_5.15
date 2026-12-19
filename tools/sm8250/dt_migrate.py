@@ -1866,6 +1866,12 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
         raise SystemExit(
             "GATE FAIL: /firmware/qtee_shmbridge must have compatible = qcom,tee-shared-memory-bridge"
         )
+    status = shmbridge.props.get("status")
+    if status not in (None, '"okay"', '"ok"'):
+        raise SystemExit(
+            "GATE FAIL: /firmware/qtee_shmbridge is not available "
+            f"(status={status!r})"
+        )
     if "qcom,skip-mem-protection" not in shmbridge.props:
         raise SystemExit(
             "GATE FAIL: /firmware/qtee_shmbridge missing qcom,skip-mem-protection"
@@ -2133,6 +2139,18 @@ def main() -> None:
         report["fdtoverlay_check"] = "PASS"
         report["merged_dtb_size"] = merged.stat().st_size
 
+        # The merged tree is the one consumed after ABL applies stock DTBO.
+        # Always run the complete structural gate here, even when this
+        # migration did not need one of the specialised post-overlay checks.
+        merged_root = parse_dts(
+            subprocess.check_output(
+                [dtc, "-I", "dtb", "-O", "dts", str(merged)],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        )
+        gate_migrated_dt(merged_root, expect_psci_cpuidle=args.enable_psci_cpuidle)
+
         # The merged tree is what ABL actually hands to the kernel: verify the
         # disabled-channel stubs survived the stock DTBO merge, otherwise
         # vadc@3100 fails again with -EINVAL and USB stays dead.
@@ -2140,13 +2158,6 @@ def main() -> None:
         has_sync_rep = any(sync_rep.values())
         if (args.disable_gpu_coresight or report.get("adc_disabled")
                 or report.get("s6e3hc3_global_hbm_injected") or has_sync_rep):
-            merged_root = parse_dts(
-                subprocess.check_output(
-                    [dtc, "-I", "dtb", "-O", "dts", str(merged)],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                )
-            )
             if args.disable_gpu_coresight:
                 check_gpu_coresight_nodes(merged_root, merged=True)
                 report["gpu_coresight_merged_check"] = "PASS"

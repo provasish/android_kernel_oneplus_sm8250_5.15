@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Tests for in-tree SM8250 DTB builds (build_dtb.py) and schema v2 report gates."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -49,15 +50,40 @@ class BuildDtbTests(unittest.TestCase):
                     "project_id": profile["project_id"],
                     "ab_slots": profile["ab_slots"],
                     "partition": profile["partition"],
+                    "dtbo": {"sha256": "a" * 64},
                 }
+                # DT-only builds are intentionally allowed to emit SKIPPED,
+                # but such a report must never pass the release pack gate.
+                with self.assertRaisesRegex(ValueError, "passing stock-DTBO"):
+                    target_identity.validate_migration_report(
+                        rep_path, board, synthetic_stock,
+                        dtb_path=out_dtb, dtc=self.dtc,
+                    )
+
+                release_report = json.loads(rep_path.read_text(encoding="utf-8"))
+                release_report["fdtoverlay_check"] = "PASS"
+                release_report["stock_dtbo_sha256"] = synthetic_stock["dtbo"]["sha256"]
+                release_path = tmp_dir / f"release-{project_id}.json"
+                release_path.write_text(json.dumps(release_report), encoding="utf-8")
                 validated = target_identity.validate_migration_report(
-                    rep_path,
-                    board,
-                    synthetic_stock,
-                    dtb_path=out_dtb,
-                    dtc=self.dtc,
+                    release_path, board, synthetic_stock,
+                    dtb_path=out_dtb, dtc=self.dtc,
                 )
                 self.assertEqual(validated["out_dtb_sha256"], rep["out_dtb_sha256"])
+
+                # A previously built pair can have a matching digest and stock
+                # identity while lacking the bridge required by current SCM.
+                old = tmp_dir / f"old-{project_id}.dtb"
+                old.write_bytes(out_dtb.read_bytes().replace(
+                    b"qcom,tee-shared-memory-bridge", b"qcom,old-shared-memory-bridge"
+                ))
+                stale = dict(release_report, out_dtb_sha256=hashlib.sha256(old.read_bytes()).hexdigest())
+                stale_report = old.with_suffix(".json")
+                stale_report.write_text(json.dumps(stale))
+                with self.assertRaisesRegex(ValueError, "qtee_shmbridge"):
+                    target_identity.validate_migration_report(
+                        stale_report, board, synthetic_stock, dtb_path=old, dtc=self.dtc
+                    )
 
                 # Cross-board mismatch must fail hard
                 other = "kebab" if board == "findx3" else "findx3"
@@ -71,7 +97,7 @@ class BuildDtbTests(unittest.TestCase):
                     )
 
                 # Tampered report hash must fail hard
-                tampered = json.loads(rep_path.read_text(encoding="utf-8"))
+                tampered = json.loads(release_path.read_text(encoding="utf-8"))
                 tampered["out_dtb_sha256"] = "0" * 64
                 bad_rep = tmp_dir / f"bad-{project_id}.json"
                 bad_rep.write_text(json.dumps(tampered), encoding="utf-8")
@@ -85,8 +111,9 @@ class BuildDtbTests(unittest.TestCase):
                     )
 
                 # Invalid schema v2 source_mode or fdtoverlay_check must fail hard
-                for field, bad_val in (("source_mode", "unknown"), ("fdtoverlay_check", "FAIL")):
-                    bad_meta = json.loads(rep_path.read_text(encoding="utf-8"))
+                for field, bad_val in (("source_mode", "unknown"), ("fdtoverlay_check", "FAIL"),
+                                       ("stock_dtbo_sha256", "b" * 64), ("stock_dtbo_sha256", None)):
+                    bad_meta = json.loads(release_path.read_text(encoding="utf-8"))
                     bad_meta[field] = bad_val
                     bad_meta_path = tmp_dir / f"bad-{field}-{project_id}.json"
                     bad_meta_path.write_text(json.dumps(bad_meta), encoding="utf-8")
