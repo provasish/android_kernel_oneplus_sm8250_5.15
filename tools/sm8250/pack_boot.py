@@ -533,7 +533,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--board", required=True, choices=("findx3", "kebab"))
     ap.add_argument("--stock-summary", required=True, type=Path)
-    ap.add_argument("--migration-report", required=True, type=Path)
+    ap.add_argument("--migration-report", "--dtb-report", dest="migration_report",
+                    required=True, type=Path,
+                    help="DTB validation report (dtb-report.json from build_dtb.py or legacy migration-report.json)")
     ap.add_argument("--stock-boot", required=True, type=Path)
     kernel_source_group = ap.add_mutually_exclusive_group(required=True)
     kernel_source_group.add_argument("--kernel-image", type=Path)
@@ -892,6 +894,7 @@ def main() -> None:
         "kernel_donor_computed_header_id": donor.expected_boot_id.hex() if donor is not None else None,
         "kernel_donor_header_id_valid": donor.boot_id_valid if donor is not None else None,
         "migration_report_target": migration["target"],
+        "dtb_source_mode": migration.get("source_mode", "legacy-dt-migrate"),
         "migrated_dtb_sha256": migration["out_dtb_sha256"],
         "out_image": args.out.name if args.out is not None else None,
         "out_sha256": sha256_bytes(packed),
@@ -939,7 +942,14 @@ def main() -> None:
         "gates": {
             "target_identity_match": migration["target"] == args.board,
             "stock_boot_matches_summary": stock_digest == stock_identity["sha256"],
-            "migration_identity_matches_stock": migration["stock_identity_sha256"] == stock_summary["stock_identity_sha256"],
+            "migration_identity_matches_stock": (
+                migration["stock_identity_sha256"] == stock_summary["stock_identity_sha256"]
+                if migration.get("schema_version") == 1
+                else (
+                    migration.get("source_mode") == "in-tree-dts"
+                    and migration["project_id"] == stock_summary["project_id"]
+                )
+            ),
             "kernel_donor_matches_archive": donor is None or (
                 donor_identity["source_id"] == module_archive["source_id"]
                 and donor_identity["sha256"] == module_archive["sha256"]

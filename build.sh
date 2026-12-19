@@ -31,15 +31,16 @@ Commands:
   core              Build shared arm64 Image and modules in a fresh KERNEL_OUT
   modules           Build enabled oplus/ kernel modules against shared KDIR
   qcom-modules      Build enabled qcom/ SoC DLKMs against shared KDIR
+  dtb               Build 5.15 DTB (kona-v2.1-<project_id>.dtb) from in-tree devicetree/
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
-  dt-migrate        Migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
+  dt-migrate        Legacy: migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
                     Kebab opt-in: --disable-gpu-coresight --kernel-config PATH
   pack-boot         Pack with a raw kernel Image or a pinned 5.15 donor boot
   help              Show this message
 
 Environment overrides:
   OPLUS_TARGET, KDIR (verified core O= output), MODULES_OUT, CLANG_PATH,
-  KERNEL_OUT, JOBS, DTC, FDTOVERLAY, STOCK_DIR, MIGRATION_DIR
+  KERNEL_OUT, JOBS, DTC, CPP, FDTOVERLAY, STOCK_DIR, DTB_OUT_DIR, MIGRATION_DIR
   OPLUS_FEATURE_SELINUX_ENFORCING, OPLUS_FEATURE_KSU, OPLUS_FEATURE_KMSG_WB
   OPLUS_FEATURE_TOUCH_SYNA, OPLUS_FEATURE_TOUCH_SEC
   OPLUS_FEATURE_CHG_2S_65W, OPLUS_FEATURE_CHG_1S_30W, OPLUS_FEATURE_WIRELESS_CHG
@@ -785,6 +786,63 @@ cmd_extract_stock() {
 	python3 -B "${extract_args[@]}"
 }
 
+cmd_dtb() {
+	local out_dir="${DTB_OUT_DIR:-${MIGRATION_DIR:-}}"
+	local dtc="${DTC:-}"
+	local cpp="${CPP:-}"
+	local fdtoverlay="${FDTOVERLAY:-}"
+	local stock_dtbo=""
+	local enable_psci_cpuidle=0
+	local cpuidle_apss_param=""
+	local -a extra_args=()
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--out-dir|--dtc|--cpp|--fdtoverlay|--stock-dtbo|--cpuidle-apss-param|--kernel-config)
+			if [[ $# -lt 2 ]]; then
+				echo "error: $1 requires a value" >&2
+				return 2
+			fi
+			case "$1" in
+			--out-dir) out_dir="$2" ;;
+			--dtc) dtc="$2" ;;
+			--cpp) cpp="$2" ;;
+			--fdtoverlay) fdtoverlay="$2" ;;
+			--stock-dtbo) stock_dtbo="$2" ;;
+			--cpuidle-apss-param) cpuidle_apss_param="$2" ;;
+			--kernel-config) extra_args+=("$1" "$2") ;;
+			esac
+			shift 2
+			;;
+		--enable-psci-cpuidle) enable_psci_cpuidle=1; shift ;;
+		--disable-gpu-coresight) extra_args+=("$1"); shift ;;
+		*) echo "error: unknown dtb argument: $1" >&2; return 2 ;;
+		esac
+	done
+	local target
+	target="$(require_explicit_target)" || return $?
+	local project_id
+	case "$target" in
+	findx3) project_id=20061 ;;
+	kebab)  project_id=19805 ;;
+	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
+	esac
+	out_dir="${out_dir:-$ROOT_DIR/out/$target/dtb}"
+	local dtb_args=(
+		"$ROOT_DIR/tools/sm8250/build_dtb.py"
+		--board "$target"
+		--out-dtb "$out_dir/kona-v2.1-$project_id.dtb"
+		--report "$out_dir/dtb-report.json"
+	)
+	if [[ -n "${KDIR:-}" ]]; then dtb_args+=(--kdir "$KDIR"); fi
+	if [[ -n "$dtc" ]]; then dtb_args+=(--dtc "$dtc"); fi
+	if [[ -n "$cpp" ]]; then dtb_args+=(--cpp "$cpp"); fi
+	if [[ -n "$fdtoverlay" ]]; then dtb_args+=(--fdtoverlay "$fdtoverlay"); fi
+	if [[ -n "$stock_dtbo" ]]; then dtb_args+=(--stock-dtbo "$stock_dtbo"); fi
+	if [[ "$enable_psci_cpuidle" -eq 1 ]]; then dtb_args+=(--enable-psci-cpuidle); fi
+	if [[ -n "$cpuidle_apss_param" ]]; then dtb_args+=(--cpuidle-apss-param "$cpuidle_apss_param"); fi
+	python3 -B "${dtb_args[@]}" "${extra_args[@]}"
+}
+
 cmd_dt_migrate() {
 	local stock_dir="${STOCK_DIR:-}"
 	local out_dir="${MIGRATION_DIR:-}"
@@ -842,13 +900,15 @@ cmd_pack_boot() {
 	local out_img=""
 	local stock_dir="${STOCK_DIR:-}"
 	local migration_dir="${MIGRATION_DIR:-}"
+	local dtb_override=""
+	local dtb_report_override=""
 	local dtc="${DTC:-}"
 	local validate_only=0
 	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
 	local extra_pack_args=()
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--stock-boot|--donor-boot|--kernel-image|--module-root|--module-manifest|--out|--stock-dir|--migration-dir|--enforcing|--dtc)
+		--stock-boot|--donor-boot|--kernel-image|--module-root|--module-manifest|--out|--stock-dir|--migration-dir|--dtb|--dtb-report|--enforcing|--dtc)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
@@ -862,6 +922,8 @@ cmd_pack_boot() {
 			--out) out_img="$2" ;;
 			--stock-dir) stock_dir="$2" ;;
 			--migration-dir) migration_dir="$2" ;;
+			--dtb) dtb_override="$2" ;;
+			--dtb-report) dtb_report_override="$2" ;;
 			--enforcing) enforcing="$2" ;;
 			--dtc) dtc="$2" ;;
 			esac
@@ -900,12 +962,33 @@ cmd_pack_boot() {
 	fi
 	stock_dir="${stock_dir:-$ROOT_DIR/stock/$target}"
 	migration_dir="${migration_dir:-$ROOT_DIR/out/$target/dtb}"
-	local dtb="$migration_dir/kona-5.15-$target.dtb"
+	local project_id
+	case "$target" in
+	findx3) project_id=20061 ;;
+	kebab)  project_id=19805 ;;
+	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
+	esac
+	local dtb="$dtb_override"
+	local dtb_report="$dtb_report_override"
+	if [[ -z "$dtb" ]]; then
+		if [[ -f "$migration_dir/kona-v2.1-$project_id.dtb" ]]; then
+			dtb="$migration_dir/kona-v2.1-$project_id.dtb"
+		else
+			dtb="$migration_dir/kona-5.15-$target.dtb"
+		fi
+	fi
+	if [[ -z "$dtb_report" ]]; then
+		if [[ -f "$migration_dir/dtb-report.json" ]]; then
+			dtb_report="$migration_dir/dtb-report.json"
+		else
+			dtb_report="$migration_dir/migration-report.json"
+		fi
+	fi
 	local pack_args=(
 		"$ROOT_DIR/tools/sm8250/pack_boot.py"
 		--board "$target"
 		--stock-summary "$stock_dir/stock-summary.json"
-		--migration-report "$migration_dir/migration-report.json"
+		--dtb-report "$dtb_report"
 		--stock-boot "$stock_boot"
 		--module-root "$module_root"
 		--module-manifest "$module_manifest"
@@ -940,6 +1023,7 @@ info)          cmd_info "$@" ;;
 core)          cmd_core "$@" ;;
 modules)       cmd_modules "$@" ;;
 qcom-modules)  cmd_qcom_modules "$@" ;;
+dtb)           cmd_dtb "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;
 dt-migrate)    cmd_dt_migrate "$@" ;;
 pack-boot)     cmd_pack_boot "$@" ;;
