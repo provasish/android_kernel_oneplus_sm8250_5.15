@@ -547,12 +547,12 @@ fallback:
 }
 
 /*
- * Opt-in deferred labeling during initial selinux_complete_init():
- * when sm8250.selinux_lazy_label=1 is passed, detach pre-policy isec_head entries
- * so early inodes stay LABEL_INVALID and label lazily on first access.
- * SELinux enforcement state is never altered.
+ * Deferred labeling during initial selinux_complete_init() (enabled by default
+ * for SM8250; pass sm8250.selinux_lazy_label=0 to disable): detach pre-policy
+ * isec_head entries so early inodes stay LABEL_INVALID and label lazily on
+ * first access. SELinux enforcement state is never altered.
  */
-static bool sm8250_selinux_lazy_label __ro_after_init;
+static bool sm8250_selinux_lazy_label __ro_after_init = true;
 static struct task_struct *sm8250_selinux_ci_task;
 
 static int __init sm8250_selinux_lazy_label_setup(char *str)

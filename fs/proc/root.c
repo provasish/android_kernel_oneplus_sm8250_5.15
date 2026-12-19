@@ -285,7 +285,7 @@ static struct file_system_type proc_fs_type = {
 	.fs_flags		= FS_USERNS_MOUNT | FS_DISALLOW_NOTIFY_PERM,
 };
 
-static bool sm8250_odm_manifest_dsds __initdata;
+static bool sm8250_odm_manifest_dsds __initdata = true;
 
 static int __init sm8250_odm_manifest_dsds_setup(char *value)
 {
