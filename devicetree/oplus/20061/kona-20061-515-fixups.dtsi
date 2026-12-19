@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * OPPO Find X3 (PEDM00 / 20061) Linux 5.15 board fixups and stock-DTBO stubs.
+ */
+
+/ {
+	oplus,project-id = <20061>;
+};
+
+&wil6210 {
+	status = "disabled";
+};
+
+/*
+ * Inject 5.15 GLOBAL_HBM_CASE_4 properties for stock-DTBO S6E3HC3 panels so
+ * normal brightness (0..2047) and HBM (2048..4095) map cleanly after merge.
+ */
+&mdss_mdp {
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_evt {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_dvt {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_dvt_id07 {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_dvt_id09 {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+};

@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Linux 5.15 SM8250 fw_devlink sync_state cleanup and shared stock-DTBO
+ * compatibility stubs (ADC5 invalid channels, unbound legacy nodes).
+ */
+
+/* Legacy 4.19 PIL TZ loader nodes (replaced by vidc and glink_spss) */
+&{/soc/qcom,venus@aab0000} {
+	status = "disabled";
+};
+
+&{/soc/qcom,spss@1880000} {
+	status = "disabled";
+};
+
+/* CoreSight AMBA trace nodes (CONFIG_CORESIGHT is unset in 5.15) */
+&tpdm_gpu {
+	status = "disabled";
+};
+
+&funnel_gpu {
+	status = "disabled";
+};
+
+&tpdm_npu_llm {
+	status = "disabled";
+};
+
+&tpdm_npu_dpm {
+	status = "disabled";
+};
+
+&tpdm_npu {
+	status = "disabled";
+};
+
+&funnel_npu {
+	status = "disabled";
+};
+
+/* Legacy 4.19 msm-bus device (replaced by 5.15 qnoc-kona ICC) */
+&ad_hoc_bus {
+	status = "disabled";
+};
+
+/* NPU subsystem (no 5.15 NPU driver stack) */
+&msm_npu {
+	status = "disabled";
+};
+
+&clock_npucc {
+	status = "disabled";
+};
+
+&npu_npu_llcc_bwmon {
+	status = "disabled";
+};
+
+&npudsp_npu_ddr_bwmon {
+	status = "disabled";
+};
+
+/* DisplayPort (no DP driver bound on SM8250 5.15) */
+&sde_dp {
+	status = "disabled";
+};
+
+&mdss_dp_pll {
+	status = "disabled";
+};
+
+/* Unused / legacy peripherals with no 5.15 driver */
+&tspp {
+	status = "disabled";
+};
+
+&qcom_rng {
+	status = "disabled";
+};
+
+/*
+ * Stock 20061 and 19805 DTBOs re-enable qupv3_se12_2uart (qcom,msm-geni-console),
+ * which has no 5.15 driver and blocks fw_devlink sync_state. Strip compatible
+ * and supplier references while preserving the node/phandle for fdtoverlay.
+ */
+&qupv3_se12_2uart {
+	status = "disabled";
+	/delete-property/ compatible;
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+	/delete-property/ pinctrl-1;
+};
+
+/* Single-panel phones have no secondary DSI display driver bound */
+&soc {
+	qcom,dsi-display-secondary {
+		status = "disabled";
+	};
+};
+
+/*
+ * Disable 4.19 stock-DTBO PMIC5 ADC channels whose reg is absent from the
+ * 5.15 qcom-spmi-adc5 table; pre-created status="disabled" stubs survive
+ * fdtoverlay merge so vadc@3100 does not fail probe with -EINVAL.
+ */
+&spmi_bus {
+	qcom,pm8150@0 {
+		vadc@3100 {
+			vcoin@85 {
+				status = "disabled";
+			};
+		};
+	};
+
+	qcom,pm8150b@2 {
+		vadc@3100 {
+			board_id {
+				status = "disabled";
+			};
+		};
+	};
+
+	qcom,pm8150l@4 {
+		vadc@3100 {
+			board_id {
+				status = "disabled";
+			};
+		};
+	};
+};

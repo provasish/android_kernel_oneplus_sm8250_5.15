@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * OnePlus 8T (KB2000 / 19805) Linux 5.15 board fixups and stock-DTBO stubs.
+ */
+
+/ {
+	oplus,project-id = <19805>;
+};
+
+/*
+ * Stock 19805 DTBO re-enables qcom,wil6210, which has no 5.15 driver and
+ * blocks fw_devlink sync_state. Strip compatible and supplier properties.
+ */
+&wil6210 {
+	status = "disabled";
+	/delete-property/ compatible;
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	/delete-property/ qcom,use-ext-supply;
+	/delete-property/ vdd-ldo-supply;
+	/delete-property/ vddio-supply;
+};
+
+/* Disable unused slider Hall sensor stubs introduced by stock 19805 DTBO */
+&qupv3_se1_i2c {
+	magnachip@0C {
+		status = "disabled";
+	};
+
+	magnachip@0D {
+		status = "disabled";
+	};
+};
+
+/* Disable 19805-specific invalid PM8150B ADC5 channels in stock DTBO */
+&spmi_bus {
+	qcom,pm8150b@2 {
+		vadc@3100 {
+			chgID_voltage_adc {
+				status = "disabled";
+			};
+
+			usb_temp_adc {
+				status = "disabled";
+			};
+
+			usb_supplementary_temp_adc {
+				status = "disabled";
+			};
+		};
+	};
+};
