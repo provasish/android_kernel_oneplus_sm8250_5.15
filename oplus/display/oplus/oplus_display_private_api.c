@@ -2850,6 +2850,11 @@ int oplus_display_set_power(struct drm_connector *connector,
 
 	display->panel->power_state = power_mode;
 
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+	if (power_mode == SDE_MODE_DPMS_OFF || power_mode == SDE_MODE_DPMS_LP1 ||
+	    power_mode == SDE_MODE_DPMS_LP2)
+		dsi_panel_legacy_aod_guard(display->panel, false);
+#endif
 	oplus_sync_power_state = power_mode;
 	switch (power_mode) {
 	case SDE_MODE_DPMS_LP1:

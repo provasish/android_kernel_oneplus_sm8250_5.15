@@ -4452,6 +4452,33 @@ static void dsi_panel_setup_vm_ops(struct dsi_panel *panel, bool trusted_vm_env)
 	}
 }
 
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+/*
+ * Legacy HWC draws the timed clock on an active CRTC with LP=0. System
+ * suspend tears down that CRTC and replays it on every aborted suspend.
+ * Cover the five-second clock and its fade once per display cycle. Never
+ * renew the timeout on ambient brightness updates or block suspend forever.
+ */
+#define LEGACY_AOD_TIMEOUT_MS 7000
+static DEFINE_MUTEX(legacy_aod_lock);
+static struct dsi_panel *legacy_aod_panel;
+static struct wakeup_source *legacy_aod_ws;
+static bool legacy_aod_armed;
+
+void dsi_panel_legacy_aod_guard(struct dsi_panel *panel, bool enable)
+{
+	mutex_lock(&legacy_aod_lock);
+	if (panel == legacy_aod_panel && legacy_aod_ws && enable != legacy_aod_armed) {
+		if (enable)
+			__pm_wakeup_event(legacy_aod_ws, LEGACY_AOD_TIMEOUT_MS);
+		else
+			__pm_relax(legacy_aod_ws);
+		legacy_aod_armed = enable;
+	}
+	mutex_unlock(&legacy_aod_lock);
+}
+#endif
+
 struct dsi_panel *dsi_panel_get(struct device *parent,
 				struct device_node *of_node,
 				struct device_node *parser_node,
@@ -4605,6 +4632,20 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 			NULL, DRM_MODE_CONNECTOR_DSI);
 	panel->mipi_device.dev.of_node = of_node;
 
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+	if (!strcmp(type, "primary") && panel->panel_mode == DSI_OP_CMD_MODE &&
+	    !utils->get_property(utils->data, "oplus,ofp-fp-type", NULL)) {
+		mutex_lock(&legacy_aod_lock);
+		if (!legacy_aod_panel) {
+			legacy_aod_ws = wakeup_source_register(parent, "oplus_legacy_aod");
+			if (legacy_aod_ws)
+				legacy_aod_panel = panel;
+			else
+				DSI_WARN("legacy AOD suspend guard unavailable\n");
+		}
+		mutex_unlock(&legacy_aod_lock);
+	}
+#endif
 	drm_panel_add(&panel->drm_panel);
 
 	mutex_init(&panel->panel_lock);
@@ -4618,6 +4659,16 @@ error:
 void dsi_panel_put(struct dsi_panel *panel)
 {
 	drm_panel_remove(&panel->drm_panel);
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+	mutex_lock(&legacy_aod_lock);
+	if (panel == legacy_aod_panel) {
+		wakeup_source_unregister(legacy_aod_ws);
+		legacy_aod_panel = NULL;
+		legacy_aod_ws = NULL;
+		legacy_aod_armed = false;
+	}
+	mutex_unlock(&legacy_aod_lock);
+#endif
 
 	/* free resources allocated for ESD check */
 	dsi_panel_esd_config_deinit(&panel->esd_config);
