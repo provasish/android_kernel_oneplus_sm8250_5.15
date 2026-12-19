@@ -2352,8 +2352,9 @@ int sde_rm_quiesce_boot_cmd(struct sde_rm *rm,
 	u32 route = BIT(INTF_1 - INTF_0);
 	int i, rc;
 
-	if (splash->ctl_cnt != 1 || splash->lm_cnt != ARRAY_SIZE(pp) ||
-	    splash->dsc_cnt != 2 || splash->vdc_cnt)
+	if (splash->ctl_cnt != 1 || !splash->lm_cnt ||
+	    splash->lm_cnt > ARRAY_SIZE(pp) || splash->dsc_cnt > 2 ||
+	    splash->vdc_cnt)
 		return -EINVAL;
 
 	sde_rm_init_hw_iter(&iter, 0, SDE_HW_BLK_CTL);
@@ -2384,7 +2385,7 @@ int sde_rm_quiesce_boot_cmd(struct sde_rm *rm,
 	if (!intf || !intf->ops.setup_autorefresh)
 		return -EOPNOTSUPP;
 
-	for (i = 0; i < ARRAY_SIZE(pp); i++) {
+	for (i = 0; i < splash->lm_cnt; i++) {
 		enum sde_pingpong idx = PINGPONG_MAX;
 
 		sde_rm_init_hw_iter(&iter, 0, SDE_HW_BLK_LM);
@@ -2421,7 +2422,7 @@ int sde_rm_quiesce_boot_cmd(struct sde_rm *rm,
 		if (rc)
 			return rc;
 	}
-	for (i = 0; i < ARRAY_SIZE(pp); i++) {
+	for (i = 0; i < splash->lm_cnt; i++) {
 		if (!pp[i]->ops.setup_autorefresh)
 			continue;
 		rc = pp[i]->ops.setup_autorefresh(pp[i], &disabled);
