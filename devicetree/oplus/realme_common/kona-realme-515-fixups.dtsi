@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Shared Realme SM8250 (21615/21619) Linux 5.15 fixups and stock-DTBO stubs */
+
+&wil6210 {
+	status = "disabled";
+	/delete-property/ compatible;
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	/delete-property/ qcom,use-ext-supply;
+	/delete-property/ vdd-ldo-supply;
+	/delete-property/ vddio-supply;
+};
+
+&spmi_bus {
+	qcom,pm8150l@4 {
+		vadc@3100 {
+			colorctrl_voltage_adc {
+				status = "disabled";
+			};
+		};
+	};
+};
+
+&mdss_mdp {
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_evt {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_dvt {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_dvt_id07 {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+
+	qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_dvt_id09 {
+		oplus,dsi-bl-normal-max-level = <0x7ff>;
+		oplus,dsi-global-hbm-case-id = <4>;
+	};
+};

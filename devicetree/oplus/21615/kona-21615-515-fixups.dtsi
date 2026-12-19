@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Realme GT Master Explorer Edition (21615) Linux 5.15 fixups */
+
+#include "../realme_common/kona-realme-515-fixups.dtsi"
+
+/ {
+	oplus,project-id = <21615>;
+};

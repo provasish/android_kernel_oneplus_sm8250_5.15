@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Realme GT Master Explorer Edition (21615) board deltas */
+
+&cam_sensor_mclk3_suspend {
+	config {
+		drive-strength = <8>;
+	};
+};

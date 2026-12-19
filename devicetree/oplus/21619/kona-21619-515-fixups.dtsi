@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Realme GT Neo 2 (21619) Linux 5.15 fixups */
+
+#include "../realme_common/kona-realme-515-fixups.dtsi"
+
+/ {
+	oplus,project-id = <21619>;
+};
