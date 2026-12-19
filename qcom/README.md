@@ -1,7 +1,7 @@
 # SM8250 (Kona) Qualcomm SoC DLKM Tree (`qcom/`)
 
-Out-of-tree Qualcomm SM8250 (Kona) SoC loadable kernel modules (**84 modules
-across 12 subsystems** — 154 `.c` sources, 89 local `.h` headers, and 95
+Out-of-tree Qualcomm SM8250 (Kona) SoC loadable kernel modules (**85 modules
+across 12 subsystems** — 155 `.c` sources, 89 local `.h` headers, and 95
 private headers under `qcom/include/`), built against the shared Linux
 `5.15.197` GKI core (`out/core`) with ThinLTO and Clang CFI (`CONFIG_CFI_CLANG=y`).
 
@@ -35,10 +35,10 @@ This repository uses the Android 13 / ColorOS 16 GKI 2.0 split architecture:
   - `qcom/base/oplus_mdmrst.c` from `vendor/oplus/hardware/radio/mdmrst/common/`
   - SM8250 4.19 DT / bring-up adaptations documented per subsystem below.
 
-## Migrated Subsystems (84 / 84 `msm-kernel` Modules)
+## Migrated Subsystems (85 / 85 `msm-kernel` & Legacy SoC Modules)
 
-All 84 modules are shared across **OnePlus 8T (`kebab`)** and **OPPO Find X3
-(`findx3`)**: **79** deploy to the first-stage boot ramdisk
+All 85 modules are shared across **OnePlus 8T (`kebab`)** and **OPPO Find X3
+(`findx3`)**: **80** deploy to the first-stage boot ramdisk
 (`/lib/modules/5.15/`), and **5** deploy to `/vendor/lib/modules/5.15/`
 (`mhi_dev_uci.ko`, `msm_geni_serial.ko`, `panel_event_notifier.ko`,
 `pci_msm_drv.ko`, `qpnp_power_on.ko`).
@@ -50,7 +50,7 @@ All 84 modules are shared across **OnePlus 8T (`kebab`)** and **OPPO Find X3
 | 3 | `qcom/icc/` | 5 | Boot (5) | `icc-debug`, `qnoc-qos`, `icc-bcm-voter`, `icc-rpmh`, `qnoc-kona` |
 | 4 | `qcom/spmi/` | 10 | Boot (9), Vendor (1: `qpnp_power_on`) | `spmi-pmic-arb`, `regmap-spmi`, `qti-regmap-debugfs`, `qcom-spmi-pmic`, `qcom-vadc-common`, `qcom-spmi-adc5` (v3), `rtc-pm8xxx`, `refgen`, `rpmh-regulator`, `qpnp_power_on` |
 | 5 | `qcom/pci/` | 1 | Vendor (1) | `pci_msm_drv` (`legacy_contract` 4.19 DT, `msifix6` clock 8..10 prefix & Root Port MSI pool guards, `drv_keep_phy_vreg` incl. legacy `vreg-1p8` slot) |
-| 6 | `qcom/scm/` | 13 | Boot (13) | `qcom-scm` (`scm-kexec` + DT `qtee_shmbridge` w/ `qcom,skip-mem-protection`), `secure_buffer` (Kona DMA device), `mdt_loader`, `llcc-qcom`, `crypto-qti-tz`, `crypto-qti-common`, `minidump`, `qcom_va_minidump`, `mem_buf_dev`, `msm_dma_iommu_mapping`, `iommu-logger`, `qcom_iommu_util`, `qcom_dma_heaps` |
+| 6 | `qcom/scm/` | 14 | Boot (14) | `qcom-scm` (`scm-kexec` + DT `qtee_shmbridge` w/ `qcom,skip-mem-protection`), `secure_buffer` (Kona DMA device), `mdt_loader`, `llcc-qcom`, `crypto-qti-tz`, `crypto-qti-common`, `minidump`, `qcom_va_minidump`, `mem_buf_dev`, `msm_dma_iommu_mapping`, `iommu-logger`, `qcom_iommu_util`, `qcom_dma_heaps`, `qcom_dma_heap_probe` |
 | 7 | `qcom/usb/` | 5 | Boot (5) | `phy-generic`, `phy-msm-snps-hs`, `phy-msm-ssusb-qmp`, `redriver`, `eud` |
 | 8 | `qcom/perf/` | 7 | Boot (7) | `qcom-cpufreq-hw`, `qcom_llcc_pmu`, `qcom-pmu-lib`, `qcom-dcvs`, `sched-walt` (`#undef CONFIG_OPLUS_SCHED_GROUP_OPT` matching `kona_GKI.config`), `msm_performance`, `msm-tsens-driver` |
 | 9 | `qcom/storage/` | 6 | Boot (6) | `sg`, `phy-qcom-ufs`, `phy-qcom-ufs-qmp-v4`, `phy-qcom-ufs-qmp-v4-kona`, `ufshcd-crypto-qti`, `ufs_qcom` (`ufs-qcom-ice`) |
