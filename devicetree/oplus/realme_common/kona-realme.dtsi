@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Shared Realme SM8250 (21615/21619) board base DTS deltas */
+
+/ {
+	aliases {
+		/delete-property/ i2c3;
+		/delete-property/ i2c6;
+	};
+};
+
+&{/reserved-memory/qseecom_region} {
+	size = <0x0 0x1400000>;
+};
+
+&cnss_wlan_mem {
+	size = <0x0 0x18b0000>;
+};
+
+/* Regulators */
+&L2C {
+	regulator-min-microvolt = <1120000>;
+	qcom,init-voltage = <1152000>;
+};
+
+&L7C {
+	regulator-min-microvolt = <2800000>;
+	qcom,init-voltage = <2800000>;
+};
+
+/* DSI0 PLL: disable SSC */
+&mdss_dsi0_pll {
+	/delete-property/ qcom,dsi-pll-ssc-en;
+	/delete-property/ qcom,dsi-pll-ssc-mode;
+};
+
+/* Thermal: drop cpufreq_10..17_config trips and cpufreq_cdev maps */
+&thermal_zones {
+	cpu-1-0-step {
+		trips {
+			/delete-node/ cpufreq-10-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+
+	cpu-1-1-step {
+		trips {
+			/delete-node/ cpufreq-11-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+
+	cpu-1-2-step {
+		trips {
+			/delete-node/ cpufreq-12-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+
+	cpu-1-3-step {
+		trips {
+			/delete-node/ cpufreq-13-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+
+	cpu-1-4-step {
+		trips {
+			/delete-node/ cpufreq-14-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+
+	cpu-1-5-step {
+		trips {
+			/delete-node/ cpufreq-15-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+
+	cpu-1-6-step {
+		trips {
+			/delete-node/ cpufreq-16-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+
+	cpu-1-7-step {
+		trips {
+			/delete-node/ cpufreq-17-config;
+		};
+		cooling-maps {
+			/delete-node/ cpufreq_cdev;
+		};
+	};
+};
+
+/* USB2 PHY tuning */
+&usb2_phy0 {
+	qcom,param-override-seq = <0x66 0x6c
+				   0x2d 0x70
+				   0x1c 0x74
+				   0x00 0x78>;
+	qcom,param-override-seq-host = <0x66 0x6c
+					0x2d 0x70
+					0x1c 0x74
+					0x00 0x78>;
+};
+
+&usb2_phy1 {
+	qcom,param-override-seq = <0x66 0x6c
+				   0x2d 0x70
+				   0x1c 0x74
+				   0x00 0x78>;
+	qcom,param-override-seq-host = <0x66 0x6c
+					0x2d 0x70
+					0x1c 0x74
+					0x00 0x78>;
+};
+
+/* Audio: FSA4480 hs-det & TFA98xx channel swap (no reset-gpio) */
+&tlmm {
+	fsa_hs_det: fsa_hs_det {
+		mux {
+			pins = "gpio11";
+			function = "gpio";
+		};
+
+		config {
+			pins = "gpio11";
+			drive-strength = <2>;
+			bias-disable;
+			output-high;
+		};
+	};
+};
+
+&fsa4480 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&fsa_hs_det>;
+	fsa4480,hs-det-gpio = <&tlmm 11 0x00>;
+};
+
+&qupv3_se15_i2c {
+	tfa98xx@34 {
+		/delete-property/ reset-gpio;
+		tfa_channel = <1>;
+	};
+
+	tfa98xx@35 {
+		/delete-property/ reset-gpio;
+		tfa_channel = <0>;
+	};
+
+	nq@64 {
+		/delete-property/ status;
+	};
+};
+
+/* SLPI sensors supplies */
+&ssc_sensors {
+	vdd-supply = <&pm8150a_l10>;
+	vddio-supply = <&pm8150a_l8>;
+};
+
+/* CNSS2 QCA6390 */
+&wlan {
+	/delete-property/ vdd-wlan-dig-supply;
+	/delete-property/ qcom,vdd-wlan-dig-config;
+	qcom,vdd-wlan-rfa1-config = <1900000 1900000 0 0 1>;
+	/delete-property/ wlan-ant-switch-supply;
+	/delete-property/ qcom,wlan-ant-switch-config;
+};
+
+/* Camera PM8008 on qupv3_se2_i2c */
+&qupv3_se2_i2c {
+	status = "ok";
+	#include "../../qcom/pm8008.dtsi"
+};
+
+&pm8008_8 {
+	interrupt-parent = <&tlmm>;
+	interrupts = <63 IRQ_TYPE_EDGE_RISING>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pm8008_active &pm8008_interrupt>;
+};
+
+&pm8008_regulators {
+	vdd_l1_l2-supply = <&S8C>;
+	vdd_l3_l4-supply = <&BOB>;
+	vdd_l5-supply = <&S5A>;
+	vdd_l6-supply = <&BOB>;
+	vdd_l7-supply = <&BOB>;
+};
+
+&L1P {
+	reg = /bits/ 16 <0x4000>;
+	regulator-min-microvolt = <1050000>;
+	regulator-max-microvolt = <1100000>;
+	qcom,min-dropout-voltage = <10000>;
+};
+
+&L2P {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	qcom,min-dropout-voltage = <10000>;
+};
+
+&L3P {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2900000>;
+	qcom,min-dropout-voltage = <136000>;
+};
+
+&L4P {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <2900000>;
+	qcom,min-dropout-voltage = <160000>;
+};
+
+&L5P {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	qcom,min-dropout-voltage = <100000>;
+};
+
+&L6P {
+	regulator-max-microvolt = <2900000>;
+	qcom,min-dropout-voltage = <10000>;
+};
+
+&L7P {
+	regulator-max-microvolt = <2900000>;
+	qcom,min-dropout-voltage = <10000>;
+};
