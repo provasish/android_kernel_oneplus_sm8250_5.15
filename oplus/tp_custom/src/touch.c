@@ -59,6 +59,27 @@ struct tp_dev_name tp_dev_names[] = {
 
 #define GET_TP_DEV_NAME(tp_type) ((tp_dev_names[tp_type].type == (tp_type))?tp_dev_names[tp_type].name:"UNMATCH")
 
+static int sm8250_get_project_id(void)
+{
+	int prj_id = get_project();
+	struct device_node *root;
+	u32 dt_prj = 0;
+
+	if (prj_id > 0)
+		return prj_id;
+
+	root = of_find_node_by_path("/");
+	if (root) {
+		if (of_property_read_u32(root, "oplus,project-id", &dt_prj) || !dt_prj)
+			of_property_read_u32(root, "oplus,dtsi_no", &dt_prj);
+		of_node_put(root);
+		if (dt_prj)
+			prj_id = (int)dt_prj;
+	}
+
+	return prj_id;
+}
+
 static void sm8250_populate_dsi_display_primary(void)
 {
 	struct device_node *chosen;
@@ -94,7 +115,7 @@ static void sm8250_populate_dsi_display_primary(void)
 	}
 
 	if (tp_dsi_display_primary[0] == '\0') {
-		prj_id = get_project();
+		prj_id = sm8250_get_project_id();
 		if (prj_id == 20061 || prj_id == 20062) {
 			strlcpy(tp_dsi_display_primary,
 				"mdss_dsi_oplus20061_samsung_1440_3216",
@@ -113,7 +134,7 @@ static void sm8250_populate_dsi_display_primary(void)
 
 bool tp_judge_ic_match(char *tp_ic_name)
 {
-	int prj_id = get_project();
+	int prj_id = sm8250_get_project_id();
 
 	sm8250_populate_dsi_display_primary();
 	pr_err("[TP] tp_ic_name = %s prj_id = %d\n", tp_ic_name, prj_id);
@@ -126,10 +147,7 @@ bool tp_judge_ic_match(char *tp_ic_name)
 	}
 
 	if (strstr("synaptics-s3908", tp_ic_name) &&
-	    (prj_id == 20061 || prj_id == 20062 || prj_id == 19805 ||
-	     strstr(tp_dsi_display_primary, "oplus20061") ||
-	     strstr(tp_dsi_display_primary, "oplus20828") ||
-	     strstr(tp_dsi_display_primary, "amb655x"))) {
+	    of_machine_is_compatible("qcom,kona")) {
 		pr_err("[TP] tp_judge_ic_match sm8250 s3908 match ok (prj=%d)\n", prj_id);
 		return true;
 	}
@@ -152,7 +170,7 @@ int tp_judge_ic_match_commandline(struct panel_info *panel_data)
 	struct touch_custom_data *p_touch_custom_data = NULL;
 
 	sm8250_populate_dsi_display_primary();
-	prj_id = get_project();
+	prj_id = sm8250_get_project_id();
 	if (prj_id == 0 &&
 	    (strstr(tp_dsi_display_primary, "oplus20828") ||
 	     strstr(tp_dsi_display_primary, "amb655x"))) {
