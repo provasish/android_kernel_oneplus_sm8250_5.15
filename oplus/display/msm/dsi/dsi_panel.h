@@ -468,6 +468,10 @@ struct dsi_panel {
 #endif
 };
 
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+void dsi_panel_legacy_aod_guard(struct dsi_panel *panel, bool enable);
+#endif
+
 static inline bool dsi_panel_ulps_feature_enabled(struct dsi_panel *panel)
 {
 	return panel->ulps_feature_enabled;

@@ -4254,7 +4254,9 @@ int oplus_ofp_set_aod_light_mode(void *buf)
 	OPLUS_OFP_TRACE_INT("oplus_ofp_aod_light_mode", p_oplus_ofp_params->aod_light_mode);
 
 	if (!oplus_ofp_is_supported()) {
-		OFP_DEBUG("aod is not supported\n");
+		/* SET_AOD selects brightness. Both 0 and 1 mean AOD. */
+		if (*aod_light_mode <= 1)
+			dsi_panel_legacy_aod_guard(display->panel, true);
 		return 0;
 	} else if (!oplus_ofp_get_aod_state()) {
 		OFP_ERR("not in aod mode, should not set aod_light_mode\n");
