@@ -1,7 +1,7 @@
 # Shared first-stage ramdisk modules (/lib/modules/5.15/) for all SM8250 targets.
 # Ordered in verified topological boot-load order (oplus_kmsg_wb.ko MUST stay first).
 # Every entry added to modules.load MUST have a matching entry in modules.dep.
-# Board-specific first-stage extras (e.g. oplus_fastchg.ko on kebab) are staged per board.
+# Feature-gated first-stage extras (e.g. boards/features/chg_2s_65w/modules.boot) are expanded per board.
 
 # Crash capture (must load first)
 oplus_kmsg_wb.ko
