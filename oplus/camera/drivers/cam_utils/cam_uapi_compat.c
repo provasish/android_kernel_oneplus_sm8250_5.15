@@ -34,19 +34,27 @@ int cam_uapi_init(void)
 	root = of_find_node_by_path("/");
 	if (!root)
 		return 0;
-	of_property_read_u32(root, "oplus,project-id", &project);
-	if (project == 20061 || of_machine_is_compatible("oppo,pedm00") ||
+	if (of_property_read_u32(root, "oplus,project-id", &project) || !project)
+		of_property_read_u32(root, "oplus,dtsi_no", &project);
+	if (project == 20061 || project == 20062 ||
+	    project == 21615 || project == 21619 ||
+	    of_machine_is_compatible("oppo,pedm00") ||
+	    of_machine_is_compatible("realme,rmx3366") ||
+	    of_machine_is_compatible("realme,bitra") ||
 	    (!of_property_read_string(root, "model", &model) &&
-	     (strstr(model, "PEDM00") || strstr(model, "Find X3"))))
+	     (strstr(model, "PEDM00") || strstr(model, "Find X3") ||
+	      strstr(model, "RMX3366") || strstr(model, "RMX3370"))))
 		cam_uapi_profile = CAM_UAPI_OPPO_419;
-	else if (project == 19805 || project == 20828 ||
-		 project == 19821 || project == 19811 ||
+	else if (project == 19805 || project == 19811 ||
+		 project == 19821 || project == 19855 ||
+		 project == 20809 || project == 20828 ||
 		 of_machine_is_compatible("oneplus,kebab") ||
 		 of_machine_is_compatible("oneplus,lemonades") ||
 		 of_machine_is_compatible("oneplus,instantnoodle") ||
 		 of_machine_is_compatible("oneplus,instantnoodlep"))
 		cam_uapi_profile = CAM_UAPI_ONEPLUS_419;
 	of_node_put(root);
-	pr_info("camera: selected UAPI profile %u\n", cam_uapi_profile);
+	pr_info("camera: selected UAPI profile %u (project=%u)\n",
+		cam_uapi_profile, project);
 	return 0;
 }
