@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OnePlus 8 TMO (19855) Linux 5.15 board fixups and stock-DTBO stubs */
+
+#include "../common/kona-oneplus-515-fixups.dtsi"
+
+/ {
+	oplus,project-id = <19855>;
+};
+
+&wil6210 {
+	status = "disabled";
+	/delete-property/ compatible;
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	/delete-property/ qcom,use-ext-supply;
+	/delete-property/ vdd-ldo-supply;
+	/delete-property/ vddio-supply;
+};

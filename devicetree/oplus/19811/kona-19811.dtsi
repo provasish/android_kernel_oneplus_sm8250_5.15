@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OnePlus 8 Pro (19811) board base deltas */
+
+&wlan {
+	vdd-wlan-dig-supply = <&pm8009_s2>;
+	qcom,vdd-wlan-dig-config = <950000 952000 0 0 1>;
+
+	mhi_events {
+		mhi_event@2 {
+			mhi,num-elements = <32>;
+			mhi,intmod = <1>;
+			mhi,msi = <0>;
+			mhi,priority = <2>;
+			mhi,brstmode = <2>;
+			mhi,data-type = <3>;
+		};
+	};
+};

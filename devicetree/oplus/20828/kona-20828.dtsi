@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OnePlus 9R (20828) board base deltas */
+
+/ {
+	midas_pdev {
+		compatible = "oplus,midas-pdev";
+	};
+};
+
+&soc {
+	oem_rf_cable: oem_rf_cable {
+		compatible = "oem,rf_cable";
+		interrupt-parent = <&tlmm>;
+		rf,cable-gpio-0 = <&tlmm 109 0>;
+		rf,cable-gpio-1 = <&tlmm 162 0>;
+		rf,cable-gpio-2 = <&tlmm 175 0>;
+		rf,cable-gpio-3 = <&tlmm 129 0>;
+		rf,cable-support-timer = <0>;
+		rf,cable-gpio-num = <4>;
+		oem,rf_uevent_feature_enable;
+		pinctrl-names = "oem_rf_cable_active";
+		pinctrl-0 = <&rf_cable_ant0_active &rf_cable_ant1_active
+			     &rf_cable_ant2_active &rf_cable_ant3_active>;
+	};
+};
+
+&usb2_phy0 {
+	qcom,param-override-seq = <0x66 0x6c 0x2d 0x70 0x1c 0x74 0x00 0x78>;
+	qcom,param-override-seq-host = <0x66 0x6c 0x2d 0x70 0x1c 0x74 0x00 0x78>;
+};
+
+&usb2_phy1 {
+	qcom,param-override-seq = <0x66 0x6c 0x2d 0x70 0x1c 0x74 0x00 0x78>;
+	qcom,param-override-seq-host = <0x66 0x6c 0x2d 0x70 0x1c 0x74 0x00 0x78>;
+};
+
+&qupv3_se15_i2c {
+	nq@64 {
+		/delete-property/ status;
+	};
+};
