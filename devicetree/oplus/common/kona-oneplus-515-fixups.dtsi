@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Shared OnePlus SM8250 Linux 5.15 PM8150B ADC5 stock-DTBO stubs */
+
+&spmi_bus {
+	qcom,pm8150b@2 {
+		vadc@3100 {
+			chgID_voltage_adc {
+				status = "disabled";
+			};
+
+			usb_temp_adc {
+				status = "disabled";
+			};
+
+			usb_supplementary_temp_adc {
+				status = "disabled";
+			};
+		};
+	};
+};
