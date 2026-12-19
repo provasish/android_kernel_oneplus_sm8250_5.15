@@ -587,6 +587,8 @@ static ssize_t otg_switch_store(struct device *dev,
 	if (kstrtoint(buf, 0, &val))
 		return -EINVAL;
 	g_oplus_chg.otg_switch = val ? 1 : 0;
+	if (!g_oplus_chg.otg_switch && g_oplus_chg.otg_active)
+		oplus_mp2650_otg_disable();
 	return count;
 }
 static DEVICE_ATTR_RW(otg_switch);

@@ -53,7 +53,9 @@
 #define MP2650_REG_ILIM2_DUR1		0x10
 #define MP2650_REG_ILIM2_DUR2		0x11
 #define MP2650_REG_STATUS		0x13
+#define MP2650_REG_STATUS_VIN_PG	BIT(1)
 #define MP2650_REG_FAULT		0x14
+#define MP2650_OTG_VBUS_GUARD_MV	2500
 #define MP2650_REG_VBUS_L		0x1c
 #define MP2650_REG_VBUS_H		0x1d
 #define MP2650_REG_IBUS_L		0x1e
@@ -76,6 +78,11 @@ struct oplus_mp2650_dev {
 };
 
 static struct oplus_mp2650_dev *g_mp2650;
+
+static bool allow_otg_boost;
+module_param(allow_otg_boost, bool, 0644);
+MODULE_PARM_DESC(allow_otg_boost,
+		 "Allow MP2650 2S OTG 5V boost without ColorOS otg_switch (default: 0)");
 
 static int mp2650_read_byte(struct oplus_mp2650_dev *mp, u8 reg, u8 *val)
 {
@@ -341,13 +348,57 @@ static void mp2650_set_otg_en_gpio(struct oplus_mp2650_dev *mp, bool enable)
 int oplus_mp2650_otg_enable(void)
 {
 	struct oplus_mp2650_dev *mp = g_mp2650;
+	u8 status_reg = 0;
 	u8 reg3f = 0;
+	int vbus_mv;
 	int ret, retry;
 
 	if (!mp || !oplus_enable_mp2650_ctrl)
 		return 0;
 
-	dev_info(mp->dev, "mp2650: enabling 2S OTG 5V boost\n");
+	if (g_oplus_chg.otg_active)
+		return 0;
+
+	if (!allow_otg_boost && !g_oplus_chg.otg_switch) {
+		dev_info_ratelimited(mp->dev,
+			"mp2650: OTG boost gated off (allow_otg_boost=0, otg_switch=0)\n");
+		return -EPERM;
+	}
+
+	if (atomic_read(&mp->suspended))
+		return -EBUSY;
+
+	/* Fail-closed VBUS collision interlock before asserting 2S OTG 5V boost */
+	mutex_lock(&mp->i2c_lock);
+	ret = mp2650_read_byte(mp, MP2650_REG_STATUS, &status_reg);
+	mutex_unlock(&mp->i2c_lock);
+	if (ret) {
+		dev_warn(mp->dev,
+			 "mp2650: refusing OTG boost; status read failed (%d)\n", ret);
+		return ret;
+	}
+	if (status_reg & MP2650_REG_STATUS_VIN_PG) {
+		dev_warn(mp->dev,
+			 "mp2650: refusing OTG boost with external VIN present (status=0x%02x)\n",
+			 status_reg);
+		return -EBUSY;
+	}
+
+	vbus_mv = oplus_mp2650_get_vbus_mv();
+	if (vbus_mv < 0) {
+		dev_warn(mp->dev,
+			 "mp2650: refusing OTG boost; VBUS read failed (%d)\n", vbus_mv);
+		return vbus_mv;
+	}
+	if (vbus_mv >= MP2650_OTG_VBUS_GUARD_MV) {
+		dev_warn(mp->dev,
+			 "mp2650: refusing OTG boost with VBUS=%dmV >= %dmV\n",
+			 vbus_mv, MP2650_OTG_VBUS_GUARD_MV);
+		return -EBUSY;
+	}
+
+	dev_info(mp->dev, "mp2650: enabling 2S OTG 5V boost (vbus=%dmV, status=0x%02x)\n",
+		 vbus_mv, status_reg);
 
 	oplus_mp2650_burst_mode_enable(true);
 
@@ -399,6 +450,11 @@ int oplus_mp2650_otg_disable(void)
 
 	if (!mp || !oplus_enable_mp2650_ctrl)
 		return 0;
+
+	if (!g_oplus_chg.otg_active) {
+		mp2650_set_otg_en_gpio(mp, false);
+		return 0;
+	}
 
 	dev_info(mp->dev, "mp2650: disabling 2S OTG 5V boost\n");
 
