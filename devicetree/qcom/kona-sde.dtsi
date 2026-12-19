@@ -15,7 +15,7 @@
 			"swfuse_phys";
 
 		clocks =
-			<&clock_gcc GCC_DISP_AHB_CLK>,
+			<&clock_gcc GCC_DISP_HF_AXI_CLK>,
 			<&clock_gcc GCC_DISP_HF_AXI_CLK>,
 			<&clock_gcc GCC_DISP_SF_AXI_CLK>,
 			<&clock_dispcc DISP_CC_MDSS_AHB_CLK>,
@@ -494,7 +494,7 @@
 		qcom,supply-names = "rot-vdd";
 
 		clocks =
-			<&clock_gcc GCC_DISP_AHB_CLK>,
+			<&clock_gcc GCC_DISP_HF_AXI_CLK>,
 			<&clock_gcc GCC_DISP_SF_AXI_CLK>,
 			<&clock_dispcc DISP_CC_MDSS_AHB_CLK>,
 			<&clock_dispcc DISP_CC_MDSS_ROT_CLK>;

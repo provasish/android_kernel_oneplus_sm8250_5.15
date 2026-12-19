@@ -1,4 +1,4 @@
-#include <dt-bindings/clock/qcom,gcc-kona.h>
+#include <dt-bindings/clock/qcom,gcc-sm8250.h>
 #include <dt-bindings/phy/qcom,kona-qmp-usb3.h>
 
 &soc {
