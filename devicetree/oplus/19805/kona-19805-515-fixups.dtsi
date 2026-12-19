@@ -10,6 +10,17 @@
 };
 
 /*
+ * DISPCC inherits an enabled MDSS GDSC from the bootloader. The legacy
+ * display stack manages mdss_core_gdsc separately, so no genpd consumer
+ * drops this handoff vote. Keep real MMCX power during active operation
+ * without pinning the MMCX/MX/CX sleep votes. Leave the clock and SDE
+ * supplies on the normal active + sleep regulator.
+ */
+&clock_dispcc {
+	mmcx-supply = <&VDD_MMCX_LEVEL_AO>;
+};
+
+/*
  * Stock 19805 DTBO re-enables qcom,wil6210, which has no 5.15 driver and
  * blocks fw_devlink sync_state. Strip compatible and supplier properties.
  */
