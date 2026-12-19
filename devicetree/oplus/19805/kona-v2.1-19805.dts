@@ -1,8 +1,9 @@
 /dts-v1/;
 
 #include "../../qcom/kona-v2.1.dtsi"
-#include "kona-v2-gpu-19805.dtsi"
+#include "../common/kona-v2-gpu-sm8250.dtsi"
 #include "../../qcom/kona-v2.1-gpu.dtsi"
+#include "../common/kona-pinctrl-oneplus.dtsi"
 #include "kona-pinctrl-19805.dtsi"
 #include "../../qcom/kona-515-sync-state.dtsi"
 #include "kona-19805-515-fixups.dtsi"

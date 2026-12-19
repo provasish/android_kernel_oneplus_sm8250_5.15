@@ -3,6 +3,8 @@
  * OnePlus 8T (KB2000 / 19805) Linux 5.15 board fixups and stock-DTBO stubs.
  */
 
+#include "../common/kona-oneplus-515-fixups.dtsi"
+
 / {
 	oplus,project-id = <19805>;
 };
@@ -29,24 +31,5 @@
 
 	magnachip@0D {
 		status = "disabled";
-	};
-};
-
-/* Disable 19805-specific invalid PM8150B ADC5 channels in stock DTBO */
-&spmi_bus {
-	qcom,pm8150b@2 {
-		vadc@3100 {
-			chgID_voltage_adc {
-				status = "disabled";
-			};
-
-			usb_temp_adc {
-				status = "disabled";
-			};
-
-			usb_supplementary_temp_adc {
-				status = "disabled";
-			};
-		};
 	};
 };
