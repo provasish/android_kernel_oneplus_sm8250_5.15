@@ -3918,8 +3918,7 @@ static int sde_kms_cold_takeover(struct sde_kms *sde_kms)
 	if (!display ||
 	    display->ctrl_count != 1 || !display->panel ||
 	    !display->panel->panel_of_node ||
-	    !of_node_name_eq(display->panel->panel_of_node,
-		   "qcom,mdss_dsi_oplus20061_samsung_1440_3216_dsc_cmd_dvt_id07") ||
+	    display->panel->panel_mode != DSI_OP_CMD_MODE ||
 	    sde_kms->splash_data.num_splash_displays != 1 ||
 	    !boot->cont_splash_enabled || !boot->splash ||
 	    !boot->splash->domain_owned)
