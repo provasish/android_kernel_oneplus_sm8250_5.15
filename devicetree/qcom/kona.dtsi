@@ -8,6 +8,7 @@
 #include <dt-bindings/clock/qcom,rpmh.h>
 #include <dt-bindings/clock/qcom,videocc-kona.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interconnect/qcom,kona.h>
 #include <dt-bindings/msm/msm-bus-ids.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator-levels.h>
 #include <dt-bindings/soc/qcom,ipcc.h>
@@ -3158,6 +3159,39 @@
 
 		qcom,msm-bus,name = "ufshc_mem";
 		qcom,msm-bus,num-cases = <26>;
+		interconnects = <&aggre1_noc MASTER_UFS_MEM &mc_virt SLAVE_EBI1>,
+				<&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_UFS_MEM_CFG>;
+		interconnect-names = "ufs-ddr", "cpu-ufs";
+		qcom,ufs-bus-bw,name = "ufshc_mem";
+		qcom,ufs-bus-bw,num-cases = <26>;
+		qcom,ufs-bus-bw,num-paths = <2>;
+		qcom,ufs-bus-bw,vectors-KBps =
+			<0 0 0 0>,
+			<922 0 1000 0>,
+			<1844 0 1000 0>,
+			<3688 0 1000 0>,
+			<7376 0 1000 0>,
+			<1844 0 1000 0>,
+			<3688 0 1000 0>,
+			<7376 0 1000 0>,
+			<14752 0 1000 0>,
+			<127796 0 1000 0>,
+			<255591 0 1000 0>,
+			<2097152 0 102400 0>,
+			<4194304 0 204800 0>,
+			<255591 0 1000 0>,
+			<511181 0 1000 0>,
+			<4194304 0 204800 0>,
+			<8388608 0 409600 0>,
+			<149422 0 1000 0>,
+			<298189 0 1000 0>,
+			<2097152 0 102400 0>,
+			<4194304 0 204800 0>,
+			<298189 0 1000 0>,
+			<596378 0 1000 0>,
+			<4194304 0 204800 409600>,
+			<8388608 0 409600 409600>,
+			<7643136 0 307200 0>;
 		qcom,msm-bus,num-paths = <2>;
 		qcom,msm-bus,vectors-KBps =
 		/*
@@ -4866,6 +4900,19 @@
 		/* low (latency critical): 18 - 60 Mbps, ddr freq: 547.2 MHz */
 		<MSM_BUS_MASTER_PCIE MSM_BUS_SLAVE_FIRST 7500 2188800>;
 
+		interconnects = <&aggre2_noc MASTER_PCIE_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "pcie_to_ddr";
+		qcom,icc-path-count = <1>;
+		qcom,bus-bw-cfg-count = <7>;
+		qcom,bus-bw-cfg =
+			<0 0>,
+			<2250 1600000>,
+			<7500 1600000>,
+			<30000 1804800>,
+			<100000 1804800>,
+			<175000 6220800>,
+			<7500 2188800>;
+
 		vdd-wlan-aon-supply = <&pm8150_s6>;
 		qcom,vdd-wlan-aon-config = <950000 950000 0 0 1>;
 		vdd-wlan-dig-supply = <&pm8150_s6>;
@@ -5137,6 +5184,8 @@
 	};
 };
 
+#include "kona-515-interconnect.dtsi"
+#include "kona-515-dcvs.dtsi"
 #include "msm-arm-smmu-kona.dtsi"
 #include "kona-pinctrl.dtsi"
 #include "kona-smp2p.dtsi"
