@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-only
 obj-m := oplus_bsp_tp_custom.o
 oplus_bsp_tp_custom-y := src/touch.o
-ccflags-y += -Wall -Werror -I$(src)/src -I$(src)/oplus_touchscreen_v2 -I$(src)/include
+ccflags-y += -Wall -Werror -I$(src)/src -I$(src)/oplus_touchscreen_v2 -I$(src)/include -I$(src)/../include
