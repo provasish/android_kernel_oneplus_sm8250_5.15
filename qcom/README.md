@@ -50,7 +50,7 @@ All 84 modules are shared across **OnePlus 8T (`kebab`)** and **OPPO Find X3
 | 3 | `qcom/icc/` | 5 | Boot (5) | `icc-debug`, `qnoc-qos`, `icc-bcm-voter`, `icc-rpmh`, `qnoc-kona` |
 | 4 | `qcom/spmi/` | 10 | Boot (9), Vendor (1: `qpnp_power_on`) | `spmi-pmic-arb`, `regmap-spmi`, `qti-regmap-debugfs`, `qcom-spmi-pmic`, `qcom-vadc-common`, `qcom-spmi-adc5` (v3), `rtc-pm8xxx`, `refgen`, `rpmh-regulator`, `qpnp_power_on` |
 | 5 | `qcom/pci/` | 1 | Vendor (1) | `pci_msm_drv` (`legacy_contract` 4.19 DT, `msifix6` clock 8..10 prefix & Root Port MSI pool guards, `drv_keep_phy_vreg` incl. legacy `vreg-1p8` slot) |
-| 6 | `qcom/scm/` | 13 | Boot (13) | `qcom-scm` (`scm-kexec` + `fx3_shmbridge_nodt`), `secure_buffer` (Kona DMA device), `mdt_loader`, `llcc-qcom`, `crypto-qti-tz`, `crypto-qti-common`, `minidump`, `qcom_va_minidump`, `mem_buf_dev`, `msm_dma_iommu_mapping`, `iommu-logger`, `qcom_iommu_util`, `qcom_dma_heaps` |
+| 6 | `qcom/scm/` | 13 | Boot (13) | `qcom-scm` (`scm-kexec` + DT `qtee_shmbridge` w/ `qcom,skip-mem-protection`), `secure_buffer` (Kona DMA device), `mdt_loader`, `llcc-qcom`, `crypto-qti-tz`, `crypto-qti-common`, `minidump`, `qcom_va_minidump`, `mem_buf_dev`, `msm_dma_iommu_mapping`, `iommu-logger`, `qcom_iommu_util`, `qcom_dma_heaps` |
 | 7 | `qcom/usb/` | 5 | Boot (5) | `phy-generic`, `phy-msm-snps-hs`, `phy-msm-ssusb-qmp`, `redriver`, `eud` |
 | 8 | `qcom/perf/` | 7 | Boot (7) | `qcom-cpufreq-hw`, `qcom_llcc_pmu`, `qcom-pmu-lib`, `qcom-dcvs`, `sched-walt` (`#undef CONFIG_OPLUS_SCHED_GROUP_OPT` matching `kona_GKI.config`), `msm_performance`, `msm-tsens-driver` |
 | 9 | `qcom/storage/` | 6 | Boot (6) | `sg`, `phy-qcom-ufs`, `phy-qcom-ufs-qmp-v4`, `phy-qcom-ufs-qmp-v4-kona`, `ufshcd-crypto-qti`, `ufs_qcom` (`ufs-qcom-ice`) |

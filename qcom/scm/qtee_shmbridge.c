@@ -103,19 +103,6 @@ static struct bridge_list bridge_list_head;
 static bool qtee_shmbridge_enabled;
 static bool support_hyp;
 
-/*
- * FX3: the Find X3 vendor DTB has no "qcom,tee-shared-memory-bridge" node,
- * whereas vendor 4.19 enables the bridge unconditionally at early_initcall.
- * When set, register a node-less "shared_memory_bridge" platform device that
- * binds this driver by name.  Default off keeps the r46 behaviour.
- */
-static bool fx3_shmbridge_nodt;
-module_param(fx3_shmbridge_nodt, bool, 0444);
-MODULE_PARM_DESC(fx3_shmbridge_nodt,
-		 "FX3: enable the default QTEE shm bridge without a DT node");
-
-static struct platform_device *fx3_shmbridge_pdev;
-
 /* enable shared memory bridge mechanism in HYP */
 static int32_t qtee_shmbridge_enable(bool enable)
 {
@@ -565,9 +552,10 @@ static int qtee_shmbridge_init(struct platform_device *pdev)
 	pr_debug("qtee shmbridge registered default bridge with size %d bytes\n",
 			default_bridge.size);
 
-	/* vendor 4.19 bridge init issues no kernel-protect bootup milestone */
-	if (!pdev->dev.of_node) {
-		pr_warn("FX3 shmbridge nodt: default bridge registered, mem protection call skipped\n");
+	/* SM8250 4.19 TZ/HYP does not expect the EL2 kernel-protect bootup milestone */
+	if (of_property_read_bool(pdev->dev.of_node,
+				  "qcom,skip-mem-protection")) {
+		pr_info("qtee shmbridge: default bridge registered, mem protection call skipped\n");
 		return 0;
 	}
 
@@ -595,6 +583,9 @@ exit:
 
 static int qtee_shmbridge_probe(struct platform_device *pdev)
 {
+	if (!qcom_scm_is_available())
+		return -EPROBE_DEFER;
+
 #ifdef CONFIG_ARM64
 	dma_set_mask(&pdev->dev, DMA_BIT_MASK(64));
 #endif
@@ -626,44 +617,12 @@ static struct platform_driver qtee_shmbridge_driver = {
 	},
 };
 
-static void __init fx3_shmbridge_register_nodt(void)
-{
-	struct device_node *np;
-
-	np = of_find_matching_node(NULL, qtee_shmbridge_of_match);
-	if (np) {
-		of_node_put(np);
-		pr_warn("FX3 shmbridge nodt: DT bridge node present, not used\n");
-		return;
-	}
-	if (!qcom_scm_is_available()) {
-		pr_err("FX3 shmbridge nodt: SCM not probed, bridge not registered\n");
-		return;
-	}
-	fx3_shmbridge_pdev = platform_device_register_simple(
-			qtee_shmbridge_driver.driver.name, PLATFORM_DEVID_NONE,
-			NULL, 0);
-	if (IS_ERR(fx3_shmbridge_pdev)) {
-		pr_err("FX3 shmbridge nodt: device register failed %ld\n",
-		       PTR_ERR(fx3_shmbridge_pdev));
-		fx3_shmbridge_pdev = NULL;
-		return;
-	}
-	pr_warn("FX3 shmbridge nodt: enabled=%d pool=%d\n",
-		qtee_shmbridge_enabled, default_bridge.genpool != NULL);
-}
-
 int __init qtee_shmbridge_driver_init(void)
 {
-	int ret = platform_driver_register(&qtee_shmbridge_driver);
-
-	if (!ret && fx3_shmbridge_nodt)
-		fx3_shmbridge_register_nodt();
-	return ret;
+	return platform_driver_register(&qtee_shmbridge_driver);
 }
 
 void __exit qtee_shmbridge_driver_exit(void)
 {
-	platform_device_unregister(fx3_shmbridge_pdev);
 	platform_driver_unregister(&qtee_shmbridge_driver);
 }
