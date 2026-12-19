@@ -93,11 +93,6 @@
 	qcom,init-voltage = <2800000>;
 };
 
-/* PCIe RC0 */
-&pcie0 {
-	qcom,config-recovery;
-};
-
 /* USB OTG speed cap & PHY tuning */
 &dwc0 {
 	maximum-speed = "super-speed";
@@ -169,9 +164,6 @@
 /* CNSS2 QCA6390 */
 &wlan {
 	qcom,bt-en-gpio = <&tlmm 21 0>;
-	/delete-property/ qcom,converged-dt;
-	/delete-property/ qcom,cmd_db_name;
-	cnss-enable-self-recovery;
 	/delete-property/ vdd-wlan-dig-supply;
 	/delete-property/ qcom,vdd-wlan-dig-config;
 	qcom,vdd-wlan-rfa1-config = <1900000 1900000 0 0 1>;

@@ -3,6 +3,8 @@
 &soc {
 	pcie0: qcom,pcie@1c00000 {
 		compatible = "qcom,pci-msm";
+		device_type = "pci";
+		bus-range = <0x0 0x1>;
 
 		reg = <0x01c00000 0x3000>,
 			<0x01c06000 0x1000>,
@@ -51,9 +53,9 @@
 		qcom,vreg-0p9-voltage-level = <880000 880000 73500>;
 		qcom,vreg-cx-voltage-level = <RPMH_REGULATOR_LEVEL_MAX
 						RPMH_REGULATOR_LEVEL_NOM 0>;
-		qcom,bw-scale = <RPMH_REGULATOR_LEVEL_LOW_SVS 19200000
-				RPMH_REGULATOR_LEVEL_LOW_SVS 19200000
-				RPMH_REGULATOR_LEVEL_NOM 100000000>;
+		qcom,bw-scale = <RPMH_REGULATOR_LEVEL_LOW_SVS 0 19200000
+				RPMH_REGULATOR_LEVEL_LOW_SVS 0 19200000
+				RPMH_REGULATOR_LEVEL_NOM 0 100000000>;
 
 		qcom,msm-bus,name = "pcie0";
 		qcom,msm-bus,num-cases = <2>;
@@ -94,7 +96,12 @@
 
 		qcom,boot-option = <0x1>;
 		qcom,drv-supported;
+		qcom,drv-name = "lpass";
 		qcom,drv-l1ss-timeout-us = <10000>; /* 10ms */
+		qcom,l1ss-sleep-disable = <1>;
+		qcom,gdsc-clk-drv-ss-nonvotable;
+		clock-suppressible = <0 0 0 0 0 0 1 0 1 1 1>;
+		qcom,config-recovery;
 		qcom,use-19p2mhz-aux-clk;
 		qcom,no-l0s-supported;
 		qcom,l1-2-th-scale = <2>; /* 1us */
@@ -300,9 +307,9 @@
 		qcom,vreg-0p9-voltage-level = <880000 880000 98800>;
 		qcom,vreg-cx-voltage-level = <RPMH_REGULATOR_LEVEL_MAX
 						RPMH_REGULATOR_LEVEL_NOM 0>;
-		qcom,bw-scale = <RPMH_REGULATOR_LEVEL_LOW_SVS 19200000
-				RPMH_REGULATOR_LEVEL_LOW_SVS 19200000
-				RPMH_REGULATOR_LEVEL_NOM 100000000>;
+		qcom,bw-scale = <RPMH_REGULATOR_LEVEL_LOW_SVS 0 19200000
+				RPMH_REGULATOR_LEVEL_LOW_SVS 0 19200000
+				RPMH_REGULATOR_LEVEL_NOM 0 100000000>;
 
 		qcom,msm-bus,name = "pcie1";
 		qcom,msm-bus,num-cases = <2>;
@@ -535,6 +542,8 @@
 
 	pcie2: qcom,pcie@1c10000 {
 		compatible = "qcom,pci-msm";
+		device_type = "pci";
+		bus-range = <0x0 0x1>;
 
 		reg = <0x01c10000 0x3000>,
 			<0x01c16000 0x2000>,
@@ -580,9 +589,9 @@
 		qcom,vreg-0p9-voltage-level = <880000 880000 98800>;
 		qcom,vreg-cx-voltage-level = <RPMH_REGULATOR_LEVEL_MAX
 						RPMH_REGULATOR_LEVEL_NOM 0>;
-		qcom,bw-scale = <RPMH_REGULATOR_LEVEL_LOW_SVS 19200000
-				RPMH_REGULATOR_LEVEL_LOW_SVS 19200000
-				RPMH_REGULATOR_LEVEL_NOM 100000000>;
+		qcom,bw-scale = <RPMH_REGULATOR_LEVEL_LOW_SVS 0 19200000
+				RPMH_REGULATOR_LEVEL_LOW_SVS 0 19200000
+				RPMH_REGULATOR_LEVEL_NOM 0 100000000>;
 
 		qcom,msm-bus,name = "pcie2";
 		qcom,msm-bus,num-cases = <2>;
