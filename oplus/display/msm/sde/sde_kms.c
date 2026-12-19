@@ -3928,7 +3928,8 @@ static int sde_kms_cold_takeover(struct sde_kms *sde_kms)
 	if (rc < 0)
 		return rc;
 
-	rc = sde_rm_quiesce_boot_cmd(&sde_kms->rm, boot);
+	rc = sde_rm_quiesce_boot_cmd(&sde_kms->rm, boot,
+			sde_kms->catalog);
 	if (!rc)
 		rc = dsi_display_drop_boot_link(display);
 	if (!rc)
