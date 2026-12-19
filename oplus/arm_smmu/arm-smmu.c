@@ -1089,8 +1089,7 @@ static irqreturn_t arm_smmu_global_fault(int irq, void *dev)
 	}
 
 	if (__ratelimit(&rs)) {
-		if (IS_ENABLED(CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT) &&
-		    (gfsr & ARM_SMMU_sGFSR_USF))
+		if (disable_bypass && (gfsr & ARM_SMMU_sGFSR_USF))
 			dev_err(smmu->dev,
 				"Blocked unknown Stream ID 0x%hx; boot with \"arm-smmu.disable_bypass=0\" to allow, but this may have security implications\n",
 				(u16)gfsynr1);
