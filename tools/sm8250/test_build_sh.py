@@ -38,6 +38,93 @@ class BuildShellTests(unittest.TestCase):
             subprocess.run(command + ["EXTRA_CPPFLAGS=-DSM8250_ENABLE_PSCI_CPUIDLE"], check=True)
             self.assertNotEqual(out.read_bytes(), original)
 
+    def run_pack(self, *args: str) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env["OPLUS_TARGET"] = "kebab"
+        return subprocess.run(
+            [str(BUILD_SH), "pack-boot", *args],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+
+    def test_shell_has_valid_syntax(self) -> None:
+        result = subprocess.run(
+            ["bash", "-n", str(BUILD_SH)],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pack_boot_rejects_mixed_native_and_legacy_pairs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            dtb_dir = Path(temp)
+            for name in (
+                "kona-v2.1-19805.dtb",
+                "dtb-report.json",
+                "kona-5.15-kebab.dtb",
+                "migration-report.json",
+            ):
+                (dtb_dir / name).write_bytes(b"placeholder")
+            (dtb_dir / "stock-summary.json").write_text("{}")
+            result = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--module-root", str(dtb_dir / "modules"),
+                "--module-manifest", str(dtb_dir / "manifest.json"),
+                "--migration-dir", str(dtb_dir),
+                "--validate-only",
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("both native and legacy DTB/report pairs", result.stderr)
+
+    def test_pack_boot_keeps_legacy_only_pair_compatible(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            dtb_dir = Path(temp)
+            for name in ("kona-5.15-kebab.dtb", "migration-report.json"):
+                (dtb_dir / name).write_bytes(b"placeholder")
+            (dtb_dir / "stock-summary.json").write_text("{}")
+            result = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--module-root", str(dtb_dir / "modules"),
+                "--module-manifest", str(dtb_dir / "manifest.json"),
+                "--migration-dir", str(dtb_dir),
+                "--validate-only",
+            )
+        self.assertNotIn("no complete DTB/report pair", result.stderr)
+        # The shell selected the legacy pair and reached pack_boot.py.  A
+        # malformed temporary summary then fails at the Python identity gate.
+        self.assertIn("unsupported stock summary schema", result.stderr)
+
+    def test_explicit_native_dtb_infers_sibling_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            dtb_dir = Path(temp)
+            dtb = dtb_dir / "kona-v2.1-19805.dtb"
+            dtb.write_bytes(b"placeholder")
+            (dtb_dir / "dtb-report.json").write_bytes(b"placeholder")
+            (dtb_dir / "stock-summary.json").write_text("{}")
+            result = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--module-root", str(dtb_dir / "modules"),
+                "--module-manifest", str(dtb_dir / "manifest.json"),
+                "--dtb", str(dtb),
+                "--validate-only",
+            )
+        self.assertNotIn("inferred DTB report is missing", result.stderr)
+        # The inferred sibling report was handed to pack_boot.py, whose first
+        # identity gate rejects this deliberately malformed temporary summary.
+        self.assertIn("unsupported stock summary schema", result.stderr)
 
 
 if __name__ == "__main__":

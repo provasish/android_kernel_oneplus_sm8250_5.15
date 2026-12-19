@@ -904,9 +904,11 @@ cmd_pack_boot() {
 	local module_manifest=""
 	local out_img=""
 	local stock_dir="${STOCK_DIR:-}"
-	local migration_dir="${MIGRATION_DIR:-}"
+	local migration_dir="${DTB_OUT_DIR:-${MIGRATION_DIR:-}}"
 	local dtb_override=""
 	local dtb_report_override=""
+	local dtb_was_explicit=0
+	local dtb_report_was_explicit=0
 	local dtc="${DTC:-}"
 	local validate_only=0
 	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
@@ -927,8 +929,8 @@ cmd_pack_boot() {
 			--out) out_img="$2" ;;
 			--stock-dir) stock_dir="$2" ;;
 			--migration-dir) migration_dir="$2" ;;
-			--dtb) dtb_override="$2" ;;
-			--dtb-report) dtb_report_override="$2" ;;
+			--dtb) dtb_override="$2"; dtb_was_explicit=1 ;;
+			--dtb-report) dtb_report_override="$2"; dtb_report_was_explicit=1 ;;
 			--enforcing) enforcing="$2" ;;
 			--dtc) dtc="$2" ;;
 			esac
@@ -967,6 +969,8 @@ cmd_pack_boot() {
 	fi
 	stock_dir="${stock_dir:-$ROOT_DIR/stock/$target}"
 	migration_dir="${migration_dir:-$ROOT_DIR/out/$target/dtb}"
+	if [[ "$stock_dir" != /* ]]; then stock_dir="$ROOT_DIR/$stock_dir"; fi
+	if [[ "$migration_dir" != /* ]]; then migration_dir="$ROOT_DIR/$migration_dir"; fi
 	local project_id
 	case "$target" in
 	findx3) project_id=20061 ;;
@@ -975,18 +979,43 @@ cmd_pack_boot() {
 	esac
 	local dtb="$dtb_override"
 	local dtb_report="$dtb_report_override"
-	if [[ -z "$dtb" ]]; then
-		if [[ -f "$migration_dir/kona-v2.1-$project_id.dtb" ]]; then
-			dtb="$migration_dir/kona-v2.1-$project_id.dtb"
-		else
-			dtb="$migration_dir/kona-5.15-$target.dtb"
+	if [[ "$dtb_was_explicit" -eq 1 && "$dtb_report_was_explicit" -eq 0 ]]; then
+		case "$(basename -- "$dtb")" in
+		kona-v2.1-*.dtb) dtb_report="$(dirname -- "$dtb")/dtb-report.json" ;;
+		kona-5.15-*.dtb) dtb_report="$(dirname -- "$dtb")/migration-report.json" ;;
+		*)
+			echo "error: --dtb requires an explicit --dtb-report for this filename" >&2
+			return 2
+			;;
+		esac
+		if [[ ! -f "$dtb_report" ]]; then
+			echo "error: inferred DTB report is missing: $dtb_report" >&2
+			return 2
 		fi
-	fi
-	if [[ -z "$dtb_report" ]]; then
-		if [[ -f "$migration_dir/dtb-report.json" ]]; then
-			dtb_report="$migration_dir/dtb-report.json"
+	elif [[ "$dtb_was_explicit" -eq 0 && "$dtb_report_was_explicit" -eq 1 ]]; then
+		echo "error: --dtb-report requires an explicit --dtb to keep DTB/report pairing unambiguous" >&2
+		return 2
+	elif [[ "$dtb_was_explicit" -eq 0 && "$dtb_report_was_explicit" -eq 0 ]]; then
+		local native_dtb="$migration_dir/kona-v2.1-$project_id.dtb"
+		local native_report="$migration_dir/dtb-report.json"
+		local legacy_dtb="$migration_dir/kona-5.15-$target.dtb"
+		local legacy_report="$migration_dir/migration-report.json"
+		local native_pair=0
+		local legacy_pair=0
+		[[ -f "$native_dtb" && -f "$native_report" ]] && native_pair=1
+		[[ -f "$legacy_dtb" && -f "$legacy_report" ]] && legacy_pair=1
+		if [[ "$native_pair" -eq 1 && "$legacy_pair" -eq 1 ]]; then
+			echo "error: both native and legacy DTB/report pairs exist under $migration_dir; pass --dtb and --dtb-report explicitly" >&2
+			return 2
+		elif [[ "$native_pair" -eq 1 ]]; then
+			dtb="$native_dtb"
+			dtb_report="$native_report"
+		elif [[ "$legacy_pair" -eq 1 ]]; then
+			dtb="$legacy_dtb"
+			dtb_report="$legacy_report"
 		else
-			dtb_report="$migration_dir/migration-report.json"
+			echo "error: no complete DTB/report pair found under $migration_dir" >&2
+			return 2
 		fi
 	fi
 	local pack_args=(
@@ -1014,6 +1043,9 @@ cmd_pack_boot() {
 	else
 		out_img="${out_img:-$ROOT_DIR/out/$target/boot-$target-v1.img}"
 		pack_args+=(--out "$out_img" --report "${out_img%.img}.validation.json")
+	fi
+	if [[ -z "$dtc" && -x "${KDIR:-$ROOT_DIR/out/core}/scripts/dtc/dtc" ]]; then
+		dtc="${KDIR:-$ROOT_DIR/out/core}/scripts/dtc/dtc"
 	fi
 	if [[ -n "$dtc" ]]; then pack_args+=(--dtc "$dtc"); fi
 	if [[ "${#extra_pack_args[@]}" -gt 0 ]]; then pack_args+=("${extra_pack_args[@]}"); fi
