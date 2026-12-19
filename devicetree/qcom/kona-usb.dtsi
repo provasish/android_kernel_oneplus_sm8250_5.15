@@ -58,6 +58,13 @@
 		qcom,msm-bus,name = "usb0";
 		qcom,msm-bus,num-cases = <4>;
 		qcom,msm-bus,num-paths = <3>;
+		interconnects = <&aggre1_noc MASTER_USB3_0 &mc_virt SLAVE_EBI1>,
+				<&aggre1_noc MASTER_USB3_0 &config_noc SLAVE_IPA_CFG>,
+				<&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_USB3_0>;
+		interconnect-names = "usb-ddr", "usb-ipa", "ddr-usb";
+		qcom,interconnect-values-nom = <1000000 1250000 0 2400 0 40000>;
+		qcom,interconnect-values-svs = <240000 700000 0 2400 0 40000>;
+		qcom,msm-probe-core-init;
 		qcom,msm-bus,vectors-KBps =
 			/*  suspend vote */
 			<MSM_BUS_MASTER_USB3 MSM_BUS_SLAVE_EBI_CH0 0 0>,

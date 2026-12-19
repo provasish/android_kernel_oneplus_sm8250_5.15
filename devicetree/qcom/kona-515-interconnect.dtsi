@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Linux 5.15 Kona (SM8250) qnoc-kona interconnect topology and RPMh BCM voter.
+ */
+
+&apps_rsc_drv2 {
+	bcm_voter: bcm_voter {
+		compatible = "qcom,bcm-voter";
+	};
+};
+
+&soc {
+	config_noc: interconnect@1500000 {
+		compatible = "qcom,kona-config_noc";
+		reg = <0x1500000 0x28000>;
+		#interconnect-cells = <1>;
+		qcom,skip-qos;
+		qcom,bcm-voters = <&bcm_voter>;
+		qcom,bcm-voter-names = "hlos";
+	};
+
+	aggre1_noc: interconnect@16e0000 {
+		compatible = "qcom,kona-aggre1_noc";
+		reg = <0x16e0000 0x1f180>;
+		#interconnect-cells = <1>;
+		qcom,skip-qos;
+		clocks = <&clock_gcc GCC_AGGRE_UFS_PHY_AXI_CLK>,
+			 <&clock_gcc GCC_AGGRE_USB3_PRIM_AXI_CLK>,
+			 <&clock_gcc GCC_AGGRE_USB3_SEC_AXI_CLK>;
+		qcom,bcm-voters = <&bcm_voter>;
+		qcom,bcm-voter-names = "hlos";
+	};
+
+	aggre2_noc: interconnect@1700000 {
+		compatible = "qcom,kona-aggre2_noc";
+		reg = <0x1700000 0x3d180>;
+		#interconnect-cells = <1>;
+		qcom,skip-qos;
+		qcom,bcm-voters = <&bcm_voter>;
+		qcom,bcm-voter-names = "hlos";
+	};
+
+	system_noc: interconnect@1620000 {
+		compatible = "qcom,kona-system_noc";
+		reg = <0x1620000 0x1c200>;
+		#interconnect-cells = <1>;
+		qcom,skip-qos;
+		qcom,bcm-voters = <&bcm_voter>;
+		qcom,bcm-voter-names = "hlos";
+	};
+
+	gem_noc: interconnect@9100000 {
+		compatible = "qcom,kona-gem_noc";
+		reg = <0x9100000 0xae200>;
+		#interconnect-cells = <1>;
+		qcom,skip-qos;
+		qcom,bcm-voters = <&bcm_voter>, <&bcm_voter>;
+		qcom,bcm-voter-names = "hlos", "disp";
+	};
+
+	mc_virt: interconnect@2 {
+		compatible = "qcom,kona-mc_virt";
+		#interconnect-cells = <1>;
+		qcom,skip-qos;
+		qcom,bcm-voters = <&bcm_voter>, <&bcm_voter>;
+		qcom,bcm-voter-names = "hlos", "disp";
+	};
+
+	mmss_noc: interconnect@1740000 {
+		compatible = "qcom,kona-mmss_noc";
+		reg = <0x1740000 0x1f080>;
+		#interconnect-cells = <1>;
+		qcom,skip-qos;
+		qcom,bcm-voters = <&bcm_voter>, <&bcm_voter>;
+		qcom,bcm-voter-names = "hlos", "disp";
+	};
+};
