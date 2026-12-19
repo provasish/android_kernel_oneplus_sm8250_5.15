@@ -320,9 +320,18 @@ def validate_migration_report(path, target, stock_summary, dtb_path=None, dtc=No
     else:
         if report.get("source_mode") != "in-tree-dts":
             fail("schema v2 DTB report must declare source_mode=in-tree-dts")
-        fdt_check = report.get("fdtoverlay_check")
-        if fdt_check not in ("PASS", "SKIPPED"):
-            fail("schema v2 DTB report records an invalid fdtoverlay_check status")
+        # A standalone `build_dtb.py` invocation may omit the stock DTBO and
+        # therefore records SKIPPED.  That artifact is useful for DT-only
+        # development, but it is not a packable release input.  pack-boot
+        # reaches this validator with the real DTB and stock identity, so a v2
+        # report must prove that the target DTBO was actually applied.
+        if report.get("fdtoverlay_check") != "PASS":
+            fail("schema v2 DTB report must record a passing stock-DTBO overlay check")
+        stock_dtbo = stock_summary.get("dtbo")
+        if not isinstance(stock_dtbo, dict) or not isinstance(stock_dtbo.get("sha256"), str):
+            fail("stock summary is missing the selected DTBO hash")
+        if report.get("stock_dtbo_sha256") != stock_dtbo["sha256"]:
+            fail("DTB report stock DTBO hash does not match the selected stock DTBO")
     output_hash = report.get("out_dtb_sha256")
     if not isinstance(output_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", output_hash):
         fail("migration report output DTB hash is missing or malformed")
@@ -349,6 +358,22 @@ def validate_migration_report(path, target, stock_summary, dtb_path=None, dtc=No
         expected = profile_for(target)["stock"]["dtb"]["metadata"]
         require_dts_identity(metadata, expected, "migrated DTB")
         require_dts_identity(report.get("out_dtb_metadata"), expected, "migration report")
+        # Keep the pack gate coupled to the same structural checks used by
+        # DTB/migration builders.  A matching hash and identity alone can
+        # still describe an old DTB which lacks the runtime-required bridge.
+        try:
+            from dt_migrate import check_gpu_coresight_nodes, gate_migrated_dt, parse_dts
+
+            root = parse_dts(dts)
+            psci = report.get("psci_cpuidle")
+            expect_psci = bool(psci.get("enabled")) if isinstance(psci, dict) else False
+            gate_migrated_dt(root, expect_psci_cpuidle=expect_psci)
+            if report.get("gpu_coresight_disabled"):
+                check_gpu_coresight_nodes(root, merged=False)
+        except SystemExit as error:
+            fail(str(error))
+        except (KeyError, TypeError, ValueError) as error:
+            fail("migrated DTB structural gate failed: {}".format(error))
     return report
 
 

@@ -668,6 +668,11 @@ class UnboundSyncStateTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             dt_migrate.gate_migrated_dt(gate_root)
 
+        bridge.props["qcom,skip-mem-protection"] = None
+        bridge.props["status"] = '"disabled"'
+        with self.assertRaisesRegex(SystemExit, "not available"):
+            dt_migrate.gate_migrated_dt(gate_root)
+
         del gate_root.get("/firmware").children["qtee_shmbridge"]
         with self.assertRaises(SystemExit):
             dt_migrate.gate_migrated_dt(gate_root)

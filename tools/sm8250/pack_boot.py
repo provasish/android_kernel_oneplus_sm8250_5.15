@@ -662,6 +662,8 @@ def main() -> None:
     stock_blob = args.stock_boot.read_bytes()
     stock = parse_strict_boot_v2(stock_blob)
     new_dtb = args.dtb.read_bytes()
+    if sha256_bytes(new_dtb) != migration["out_dtb_sha256"]:
+        raise ValueError("DTB changed after verification")
     stock_cpio, stock_footer = decompress_ramdisk(stock.ramdisk)
     stock_entries = parse_cpio(stock_cpio)
     # Preserve stock init/fstab/AVB entries and replace only the exact module subtree.
@@ -948,6 +950,8 @@ def main() -> None:
                 else (
                     migration.get("source_mode") == "in-tree-dts"
                     and migration["project_id"] == stock_summary["project_id"]
+                    and migration["fdtoverlay_check"] == "PASS"
+                    and migration["stock_dtbo_sha256"] == stock_summary["dtbo"]["sha256"]
                 )
             ),
             "kernel_donor_matches_archive": donor is None or (
