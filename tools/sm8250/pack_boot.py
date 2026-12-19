@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import struct
 import subprocess
@@ -357,52 +358,66 @@ def read_verified_module_tree(root: Path, files: list[dict]) -> dict[str, bytes]
     return contents
 
 
-def resolve_module_source(root: Path, manifest_path: Path, target: str) -> dict:
-    """Bind a complete boot-module tree to the selected archive profile."""
+def resolve_module_source(root: Path, manifest_path: Path, target: str,
+                          *, native_kernel: bytes | None = None) -> dict:
+    """Bind modules to the pinned donor, or explicitly to a native kernel Image."""
     require_input_file(manifest_path, "module manifest")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError("cannot read module manifest: {}".format(error)) from error
-    archive = archive_for(target)
+    archive = archive_for(target) if native_kernel is None else None
+    expected_id = archive["source_id"] if archive else f"native-{target}"
+    expected_hash = archive["sha256"] if archive else sha256_bytes(native_kernel)
     validation = validate_manifest(
         root,
         manifest,
         expected_target=target,
         expected_partition="boot",
-        expected_image_sha256=archive["sha256"],
+        expected_image_sha256=expected_hash,
     )
     if not validation["ok"]:
         raise ValueError("module manifest validation failed: {}".format(
             json.dumps(validation, sort_keys=True)
         ))
     source = manifest["source"]
-    if source.get("id") != archive["source_id"]:
-        raise ValueError("module manifest source ID does not match the target archive pin")
+    if source.get("id") != expected_id:
+        raise ValueError("module manifest source ID does not match the selected module source")
     if manifest.get("module_root") != "lib/modules/5.15":
         raise ValueError("module manifest root must be lib/modules/5.15")
     files = manifest["files"]
     module_set = normalized_manifest_module_set(files)
-    expected_set = archive["module_set"]
-    if module_set != {
-        "regular_file_count": expected_set["regular_file_count"],
-        "sha256": expected_set["sha256"],
-    }:
-        raise ValueError("manifest normalized module set does not match the target archive pin")
     ko_count = sum(1 for row in files if row["path"].endswith(".ko"))
     load_count = len(manifest["load_order"]["items"])
     dep_count = len(manifest["dependencies"]["entries"])
-    if ko_count != archive["ko_count"]:
-        raise ValueError("manifest .ko count does not match the target archive pin")
-    if load_count != archive["modules_load_count"]:
-        raise ValueError("manifest modules.load count does not match the target archive pin")
-    if dep_count != archive["modules_dep_count"]:
-        raise ValueError("manifest modules.dep count does not match the target archive pin")
+    if archive is not None:
+        if any(archive["module_set"][k] != v for k, v in module_set.items()):
+            raise ValueError("manifest normalized module set does not match the target archive pin")
+        if ko_count != archive["ko_count"]:
+            raise ValueError("manifest .ko count does not match the target archive pin")
+        if load_count != archive["modules_load_count"]:
+            raise ValueError("manifest modules.load count does not match the target archive pin")
+        if dep_count != archive["modules_dep_count"]:
+            raise ValueError("manifest modules.dep count does not match the target archive pin")
+    else:
+        from native_modules import validate_native_tree
+
+        release = re.search(rb"Linux version (5\.15\.\d+[^\s\x00]*) ", native_kernel)
+        if not release:
+            raise ValueError("native kernel Image has no Linux 5.15 release banner")
+        result = validate_native_tree(root, target, release[1].decode("ascii"))
+        if not result["ok"]:
+            raise ValueError("native board module validation failed: {}".format(result["issues"]))
+        suffix = result["kernel_vermagic_suffix"]
+        if not suffix or b"\0" + release[1] + suffix.encode("ascii") + b"\0" not in native_kernel:
+            raise ValueError("native module vermagic does not match the kernel Image")
     contents = read_verified_module_tree(root, files)
     return {
         "manifest": manifest,
         "validation": validation,
         "archive": archive,
+        "source_id": expected_id,
+        "source_sha256": expected_hash,
         "module_set": module_set,
         "contents": contents,
         "ko_count": ko_count,
@@ -544,6 +559,8 @@ def main() -> None:
                     help="extracted lib/modules/5.15 root validated by --module-manifest")
     ap.add_argument("--module-manifest", required=True, type=Path,
                     help="target-locked boot module manifest")
+    ap.add_argument("--native-modules", action="store_true",
+                    help="use a staged board module tree bound to --kernel-image and --vmlinux-symvers")
     ap.add_argument("--dtb", required=True, type=Path)
     ap.add_argument("--dtc", type=str, help="dtc executable; defaults to PATH lookup")
     ap.add_argument("--enforcing", choices=("yes", "no"), default="yes")
@@ -570,6 +587,10 @@ def main() -> None:
     ap.add_argument("--validate-only", action="store_true",
                     help="run identity and packing gates without writing an image")
     args = ap.parse_args()
+    if args.native_modules and (args.kernel_image is None or args.vmlinux_symvers is None):
+        ap.error("--native-modules requires --kernel-image and --vmlinux-symvers")
+    if args.native_modules and args.allow_crc_mismatch:
+        ap.error("--native-modules cannot use legacy CRC exceptions")
     if args.ksu_lkm and (args.ksuinit is None or args.kernelsu_ko is None):
         ap.error("--ksu-lkm requires both --ksuinit and --kernelsu-ko")
     if not args.ksu_lkm and (args.ksuinit is not None or args.kernelsu_ko is not None):
@@ -614,12 +635,17 @@ def main() -> None:
         input_dirs_list.append(args.vendor_modules_dir)
     validate_output_paths(args.out, args.report, tuple(input_paths), tuple(input_dirs_list))
 
-    module_source = resolve_module_source(args.module_root, args.module_manifest, args.board)
+    if args.kernel_image is not None:
+        kernel = args.kernel_image.read_bytes()
+        validate_arm64_image(kernel)
+    module_source = resolve_module_source(
+        args.module_root, args.module_manifest, args.board,
+        native_kernel=kernel if args.native_modules else None,
+    )
     module_manifest = module_source["manifest"]
     module_archive = module_source["archive"]
     module_files = module_manifest["files"]
     module_contents = module_source["contents"]
-    expected_module_set = module_archive["module_set"]
     donor = None
     donor_footer = b""
     if args.donor_boot is not None:
@@ -644,8 +670,6 @@ def main() -> None:
         kernel_source_mode = "pinned-donor"
         kernel_input_sha256 = donor_kernel_digest
     else:
-        kernel = args.kernel_image.read_bytes()
-        validate_arm64_image(kernel)
         kernel_source_mode = "explicit-image"
         kernel_input_sha256 = sha256_bytes(kernel)
 
@@ -709,14 +733,7 @@ def main() -> None:
     staged_module_set = normalized_manifest_module_set(module_files)
     if staged_module_set != module_source["module_set"]:
         raise ValueError("staged module set does not match its target archive lock")
-    modules_load_text = module_contents["modules.load"].decode("utf-8")
-    modules_dep_text = module_contents["modules.dep"].decode("utf-8")
     load_mods = module_manifest["load_order"]["items"]
-    dep_entries = module_manifest["dependencies"]["entries"]
-    if len(load_mods) != module_archive["modules_load_count"]:
-        raise ValueError("module manifest load order no longer matches the target archive lock")
-    if len(dep_entries) != module_archive["modules_dep_count"]:
-        raise ValueError("module manifest dependency rows no longer match the target archive lock")
 
     # Rebuild cpio + gzip
     trailer_fields = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(TRAILER) + 1, 0]
@@ -853,6 +870,15 @@ def main() -> None:
     abi_report = None
     if args.vmlinux_symvers is not None:
         vmlinux_crcs = load_vmlinux_symvers(args.vmlinux_symvers)
+        if args.native_modules:
+            # First stage cannot use providers loaded later from vendor.
+            if len(boot_ko_elfs) != module_source["ko_count"] or any(
+                not info["versions"] or not info["has_symtab"] for info in boot_ko_elfs.values()
+            ):
+                raise ValueError("native boot requires flat modules with modversions and symbol tables")
+            boot_abi = evaluate_abi_closure(vmlinux_crcs, boot_ko_elfs)
+            if not boot_abi["ok"]:
+                raise ValueError("native boot ABI closure failed: {}".format(boot_abi))
         vendor_ko_elfs: dict[str, dict] = {}
         if args.vendor_modules_dir is not None:
             vendor_raw = load_vendor_module_dir(args.vendor_modules_dir)
@@ -878,8 +904,9 @@ def main() -> None:
         "partition": stock_summary["partition"],
         "stock_identity_sha256": stock_summary["stock_identity_sha256"],
         "stock_boot_sha256": stock_digest,
-        "module_source_id": module_archive["source_id"],
-        "module_source_image_sha256": module_archive["sha256"],
+        "module_source_mode": "native" if args.native_modules else "pinned-donor",
+        "module_source_id": module_source["source_id"],
+        "module_source_image_sha256": module_source["source_sha256"],
         "module_manifest_status": module_source["validation"]["status"],
         "module_manifest_baseline_findings": module_source["validation"]["baseline_findings"],
         "module_source_file_count": module_source["module_set"]["regular_file_count"],
@@ -960,13 +987,14 @@ def main() -> None:
                 and donor_kernel_digest == donor_identity["kernel_sha256"]
             ),
             "module_manifest_source_matches_target": (
-                module_manifest["source"]["id"] == module_archive["source_id"]
-                and module_manifest["source"]["image_sha256"] == module_archive["sha256"]
+                module_manifest["source"]["id"] == module_source["source_id"]
+                and module_manifest["source"]["image_sha256"] == module_source["source_sha256"]
             ),
-            "module_manifest_module_set_matches_archive": module_source["module_set"] == {
-                "regular_file_count": expected_module_set["regular_file_count"],
-                "sha256": expected_module_set["sha256"],
-            },
+            "module_manifest_module_set_matches_archive": (
+                all(module_archive["module_set"][k] == v for k, v in module_source["module_set"].items())
+                if module_archive else None
+            ),
+            "native_board_modules_verified": True if args.native_modules else None,
             "module_manifest_validation_ok": module_source["validation"]["ok"],
             "module_tree_roundtrip_matches": True,
             "modules_load_dep_exact": (
