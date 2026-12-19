@@ -301,21 +301,29 @@ def validate_migration_report(path, target, stock_summary, dtb_path=None, dtc=No
         fail("cannot read migration report {}: {}".format(path, error))
     if not isinstance(report, dict):
         fail("migration report must be a JSON object")
-    if report.get("schema_version") != 1:
+    schema_version = report.get("schema_version")
+    if schema_version not in (1, 2):
         fail("unsupported migration report schema")
     if report.get("target") != target:
         fail("migration report target does not match the requested board")
-    if report.get("fdtoverlay_check") != "PASS":
-        fail("migration report does not record a passing stock-DTBO overlay check")
     for key in ("project_id", "ab_slots", "partition"):
         if report.get(key) != stock_summary[key]:
             fail("migration report {} does not match the stock identity".format(key))
-    if report.get("stock_identity_sha256") != stock_summary["stock_identity_sha256"]:
-        fail("migration report belongs to a different stock identity")
-    if report.get("input_dtb_sha256") != stock_summary["dtb"]["sha256"]:
-        fail("migration report input DTB does not match the selected stock DTB")
-    if report.get("input_dtbo_sha256") != stock_summary["dtbo"]["sha256"]:
-        fail("migration report input DTBO does not match the selected stock overlay")
+    if schema_version == 1:
+        if report.get("fdtoverlay_check") != "PASS":
+            fail("migration report does not record a passing stock-DTBO overlay check")
+        if report.get("stock_identity_sha256") != stock_summary["stock_identity_sha256"]:
+            fail("migration report belongs to a different stock identity")
+        if report.get("input_dtb_sha256") != stock_summary["dtb"]["sha256"]:
+            fail("migration report input DTB does not match the selected stock DTB")
+        if report.get("input_dtbo_sha256") != stock_summary["dtbo"]["sha256"]:
+            fail("migration report input DTBO does not match the selected stock overlay")
+    else:
+        if report.get("source_mode") != "in-tree-dts":
+            fail("schema v2 DTB report must declare source_mode=in-tree-dts")
+        fdt_check = report.get("fdtoverlay_check")
+        if fdt_check not in ("PASS", "SKIPPED"):
+            fail("schema v2 DTB report records an invalid fdtoverlay_check status")
     output_hash = report.get("out_dtb_sha256")
     if not isinstance(output_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", output_hash):
         fail("migration report output DTB hash is missing or malformed")

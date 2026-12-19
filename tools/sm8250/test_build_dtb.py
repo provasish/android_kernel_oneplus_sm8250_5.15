@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Tests for in-tree SM8250 DTB builds (build_dtb.py) and schema v2 report gates."""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import build_dtb
+import target_identity
+
+
+def find_test_dtc() -> str | None:
+    cand = build_dtb.REPO_ROOT / "out" / "core" / "scripts" / "dtc" / "dtc"
+    if cand.is_file() and os.access(cand, os.X_OK):
+        return str(cand)
+    return shutil.which("dtc")
+
+
+class BuildDtbTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dtc = find_test_dtc()
+        if not self.dtc or not shutil.which("cpp"):
+            self.skipTest("dtc or cpp not available on host")
+
+    def test_build_20061_and_19805_and_validate_schema_v2_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            for board, project_id in (("findx3", 20061), ("kebab", 19805)):
+                out_dtb = tmp_dir / f"kona-v2.1-{project_id}.dtb"
+                rep_path = tmp_dir / f"dtb-report-{project_id}.json"
+                rep = build_dtb.build_dtb(
+                    board=board,
+                    out_dtb=out_dtb,
+                    report_path=rep_path,
+                    dtc_bin=self.dtc,
+                )
+                self.assertEqual(rep["schema_version"], 2)
+                self.assertEqual(rep["source_mode"], "in-tree-dts")
+                self.assertEqual(rep["project_id"], project_id)
+                self.assertTrue(out_dtb.is_file())
+                self.assertEqual(rep["fdtoverlay_check"], "SKIPPED")
+
+                profile = target_identity.profile_for(board)
+                synthetic_stock = {
+                    "project_id": profile["project_id"],
+                    "ab_slots": profile["ab_slots"],
+                    "partition": profile["partition"],
+                }
+                validated = target_identity.validate_migration_report(
+                    rep_path,
+                    board,
+                    synthetic_stock,
+                    dtb_path=out_dtb,
+                    dtc=self.dtc,
+                )
+                self.assertEqual(validated["out_dtb_sha256"], rep["out_dtb_sha256"])
+
+                # Cross-board mismatch must fail hard
+                other = "kebab" if board == "findx3" else "findx3"
+                with self.assertRaises(ValueError):
+                    target_identity.validate_migration_report(
+                        rep_path,
+                        other,
+                        synthetic_stock,
+                        dtb_path=out_dtb,
+                        dtc=self.dtc,
+                    )
+
+                # Tampered report hash must fail hard
+                tampered = json.loads(rep_path.read_text(encoding="utf-8"))
+                tampered["out_dtb_sha256"] = "0" * 64
+                bad_rep = tmp_dir / f"bad-{project_id}.json"
+                bad_rep.write_text(json.dumps(tampered), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    target_identity.validate_migration_report(
+                        bad_rep,
+                        board,
+                        synthetic_stock,
+                        dtb_path=out_dtb,
+                        dtc=self.dtc,
+                    )
+
+                # Invalid schema v2 source_mode or fdtoverlay_check must fail hard
+                for field, bad_val in (("source_mode", "unknown"), ("fdtoverlay_check", "FAIL")):
+                    bad_meta = json.loads(rep_path.read_text(encoding="utf-8"))
+                    bad_meta[field] = bad_val
+                    bad_meta_path = tmp_dir / f"bad-{field}-{project_id}.json"
+                    bad_meta_path.write_text(json.dumps(bad_meta), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        target_identity.validate_migration_report(
+                            bad_meta_path,
+                            board,
+                            synthetic_stock,
+                            dtb_path=out_dtb,
+                            dtc=self.dtc,
+                        )
+
+    def test_build_psci_cpuidle_opt_in_passes_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            out_dtb = tmp_dir / "kona-v2.1-20061.dtb"
+            rep = build_dtb.build_dtb(
+                board="findx3",
+                out_dtb=out_dtb,
+                dtc_bin=self.dtc,
+                enable_psci_cpuidle=True,
+                cpuidle_apss_param=0x4100C244,
+            )
+            self.assertTrue(rep["psci_cpuidle"]["enabled"])
+            self.assertEqual(rep["psci_cpuidle"]["apss_off_param"], "0x4100c244")
+
+
+if __name__ == "__main__":
+    unittest.main()
