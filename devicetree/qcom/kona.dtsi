@@ -3720,7 +3720,7 @@
 				      IPCC_MPROC_SIGNAL_GLINK_QMP
 				      IRQ_TYPE_EDGE_RISING>;
 
-			label = "adsp";
+			label = "lpass";
 			qcom,glink-label = "lpass";
 
 			qcom,adsp_qrtr {
@@ -3732,8 +3732,57 @@
 			};
 
 			qcom,apr_tal_rpmsg {
+				compatible = "qcom,apr-v2";
+				qcom,apr-domain = <4>;
+				#address-cells = <1>;
+				#size-cells = <0>;
 				qcom,glink-channels = "apr_audio_svc";
 				qcom,intents = <0x200 20>;
+
+				apr-service@3 {
+					compatible = "qcom,q6core";
+					reg = <3>;
+				};
+
+				apr-service@4 {
+					compatible = "qcom,q6afe";
+					reg = <4>;
+				};
+
+				apr-service@7 {
+					compatible = "qcom,q6asm";
+					reg = <7>;
+				};
+
+				apr-service@8 {
+					compatible = "qcom,q6adm";
+					reg = <8>;
+				};
+
+				apr-service@9 {
+					compatible = "qcom,q6mvm";
+					reg = <9>;
+				};
+
+				apr-service@a {
+					compatible = "qcom,q6cvs";
+					reg = <10>;
+				};
+
+				apr-service@b {
+					compatible = "qcom,q6cvp";
+					reg = <11>;
+				};
+
+				apr-service@c {
+					compatible = "qcom,q6usm";
+					reg = <12>;
+				};
+
+				apr-service@d {
+					compatible = "qcom,q6lsm";
+					reg = <13>;
+				};
 			};
 
 			qcom,msm_fastrpc_rpmsg {
@@ -3905,13 +3954,16 @@
 	};
 
 	qcom,lpass@17300000 {
-		compatible = "qcom,pil-tz-generic";
+		compatible = "qcom,kona-adsp-pas";
 		reg = <0x17300000 0x00100>;
+		reg-names = "vdd_cx", "vdd_mx";
 
 		vdd_cx-supply = <&L11A_LEVEL>;
 		qcom,vdd_cx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
+		vdd_cx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
 		vdd_mx-supply = <&L4A_LEVEL>;
 		qcom,vdd_mx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
+		vdd_mx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
 		qcom,proxy-reg-names = "vdd_cx","vdd_mx";
 
 		clocks = <&clock_rpmh RPMH_CXO_CLK>;
@@ -3925,7 +3977,6 @@
 		qcom,ssctl-instance-id = <0x14>;
 		qcom,firmware-name = "adsp";
 		memory-region = <&pil_adsp_mem>;
-		qcom,signal-aop;
 		qcom,complete-ramdump;
 
 		/* Inputs from lpass */
@@ -3935,27 +3986,26 @@
 				<&adsp_smp2p_in 1 0>,
 				<&adsp_smp2p_in 3 0>;
 
-		interrupt-names = "qcom,wdog",
-				"qcom,err-fatal",
-				"qcom,proxy-unvote",
-				"qcom,err-ready",
-				"qcom,stop-ack";
+		interrupt-names = "wdog",
+				"fatal",
+				"handover",
+				"ready",
+				"stop-ack";
 
 		/* Outputs to lpass */
 		qcom,smem-states = <&adsp_smp2p_out 0>;
-		qcom,smem-state-names = "qcom,force-stop";
-
-		mboxes = <&qmp_aop 0>;
-		mbox-names = "adsp-pil";
+		qcom,smem-state-names = "stop";
 	};
 
 	qcom,turing@8300000 {
-		compatible = "qcom,pil-tz-generic";
+		compatible = "qcom,kona-cdsp-pas";
 		reg = <0x8300000 0x100000>;
+		reg-names = "vdd_cx";
 
 		vdd_cx-supply = <&VDD_CX_LEVEL>;
 		qcom,proxy-reg-names = "vdd_cx";
 		qcom,vdd_cx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 100000>;
+		vdd_cx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 100000>;
 
 		clocks = <&clock_rpmh RPMH_CXO_CLK>;
 		clock-names = "xo";
@@ -3968,7 +4018,6 @@
 		qcom,ssctl-instance-id = <0x17>;
 		qcom,firmware-name = "cdsp";
 		memory-region = <&pil_cdsp_mem>;
-		qcom,signal-aop;
 		qcom,complete-ramdump;
 
 		qcom,msm-bus,name = "pil-cdsp";
@@ -3985,18 +4034,15 @@
 				<&cdsp_smp2p_in 1 0>,
 				<&cdsp_smp2p_in 3 0>;
 
-		interrupt-names = "qcom,wdog",
-				"qcom,err-fatal",
-				"qcom,proxy-unvote",
-				"qcom,err-ready",
-				"qcom,stop-ack";
+		interrupt-names = "wdog",
+				"fatal",
+				"handover",
+				"ready",
+				"stop-ack";
 
 		/* Outputs to turing */
 		qcom,smem-states = <&cdsp_smp2p_out 0>;
-		qcom,smem-state-names = "qcom,force-stop";
-
-		mboxes = <&qmp_aop 0>;
-		mbox-names = "cdsp-pil";
+		qcom,smem-state-names = "stop";
 	};
 
 	qcom,venus@aab0000 {
@@ -4115,6 +4161,7 @@
 		qcom,adsp-remoteheap-vmid = <22 37>;
 		qcom,fastrpc-adsp-audio-pdr;
 		qcom,fastrpc-adsp-sensors-pdr;
+		qcom,fastrpc-slpi-sensors-pdr;
 		qcom,rpc-latency-us = <235>;
 		qcom,qos-cores = <0 1 2 3>;
 
@@ -4684,14 +4731,17 @@
 		hyplog-size-offset = <0x414>;
 	};
 
-	qcom,ssc@5c00000 {
-		compatible = "qcom,pil-tz-generic";
+	slpi_pas: qcom,ssc@5c00000 {
+		compatible = "qcom,kona-slpi-pas";
 		reg = <0x5c00000 0x4000>;
+		reg-names = "vdd_cx", "vdd_mx";
 
 		vdd_cx-supply = <&L11A_LEVEL>;
 		qcom,vdd_cx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
+		vdd_cx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
 		vdd_mx-supply = <&L4A_LEVEL>;
 		qcom,vdd_mx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
+		vdd_mx-uV-uA = <RPMH_REGULATOR_LEVEL_TURBO 0>;
 		qcom,proxy-reg-names = "vdd_cx", "vdd_mx";
 
 		clocks = <&clock_rpmh RPMH_CXO_CLK>;
@@ -4707,7 +4757,6 @@
 		status = "ok";
 		memory-region = <&pil_slpi_mem>;
 		qcom,complete-ramdump;
-		qcom,signal-aop;
 
 		/* Inputs from ssc */
 		interrupts-extended = <&pdc 9 IRQ_TYPE_LEVEL_HIGH>,
@@ -4716,24 +4765,55 @@
 				<&dsps_smp2p_in 1 0>,
 				<&dsps_smp2p_in 3 0>;
 
-		interrupt-names = "qcom,wdog",
-				"qcom,err-fatal",
-				"qcom,proxy-unvote",
-				"qcom,err-ready",
-				"qcom,stop-ack";
+		interrupt-names = "wdog",
+				"fatal",
+				"handover",
+				"ready",
+				"stop-ack";
 
 		/* Outputs to ssc */
 		qcom,smem-states = <&dsps_smp2p_out 0>;
-		qcom,smem-state-names = "qcom,force-stop";
+		qcom,smem-state-names = "stop";
 
-		mboxes = <&qmp_aop 0>;
-		mbox-names = "slpi-pil";
+		glink-edge {
+			interrupt-parent = <&ipcc_mproc>;
+			interrupts = <IPCC_CLIENT_SLPI
+				      IPCC_MPROC_SIGNAL_GLINK_QMP
+				      IRQ_TYPE_EDGE_RISING>;
+			mboxes = <&ipcc_mproc IPCC_CLIENT_SLPI
+				  IPCC_MPROC_SIGNAL_GLINK_QMP>;
+			mbox-names = "dsps_smem";
+			transport = "smem";
+			label = "slpi";
+			qcom,remote-pid = <3>;
+			qcom,glink-label = "dsps";
+
+			qcom,msm_fastrpc_rpmsg {
+				compatible = "qcom,msm-fastrpc-rpmsg";
+				qcom,glink-channels = "fastrpcglink-apps-dsp";
+				qcom,intents = <0x64 64>;
+			};
+
+			qcom,slpi_glink_ssr {
+				qcom,glink-channels = "glink_ssr";
+			};
+
+			qcom,slpi_qrtr {
+				qcom,net-id = <2>;
+				qcom,glink-channels = "IPCRTR";
+				qcom,low-latency;
+				qcom,intents = <0x800  5
+						0x2000 3
+						0x4400 2>;
+			};
+		};
 	};
 
 	ssc_sensors: qcom,msm-ssc-sensors {
 		compatible = "qcom,msm-ssc-sensors";
 		status = "ok";
 		qcom,firmware-name = "slpi";
+		qcom,rproc-handle = <&slpi_pas>;
 //#ifdef OPLUS_BUG_STABILITY
 		//vdd-supply = <&pm8150a_l10>;
 		//vddio-supply = <&pm8150a_l8>;
@@ -4873,9 +4953,10 @@
 		qcom,wlan-rc-num = <0>;
 		qcom,wlan-ramdump-dynamic = <0x420000>;
 		qcom,smmu-s1-enable;
-		qcom,converged-dt;
-                cnss-daemon-support;
-		qcom,cmd_db_name = "smpf2";
+		cnss-daemon-support;
+		cnss-enable-self-recovery;
+		qcom,wlan;
+		qcom,same-dt-multi-dev;
 		qcom,set-wlaon-pwr-ctrl;
 //#ifdef OPLUS_BUG_COMPATIBILITY
 		use-nv-mac;
