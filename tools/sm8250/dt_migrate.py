@@ -689,6 +689,10 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
     if "compatible" not in scm.props:
         scm.props["compatible"] = '"qcom,scm"'
 
+    shmbridge = root.ensure("/firmware/qtee_shmbridge")
+    shmbridge.props["compatible"] = '"qcom,tee-shared-memory-bridge"'
+    shmbridge.props["qcom,skip-mem-protection"] = None
+
     dma_dev = root.ensure("/soc/dma_dev")
     dma_dev.props["compatible"] = '"qcom,iommu-dma"'
     cma_node = root.get("/reserved-memory/linux,cma")
@@ -1856,6 +1860,16 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
     cma_ph = parse_u32_cells(cma_node.props.get("phandle") or "") if cma_node else []
     if not dma_mr or len(dma_mr) != 1 or not cma_ph or dma_mr[0] != cma_ph[0]:
         raise SystemExit("GATE FAIL: /soc/dma_dev memory-region must point to /reserved-memory/linux,cma")
+
+    shmbridge = root.get("/firmware/qtee_shmbridge")
+    if shmbridge is None or shmbridge.props.get("compatible") != '"qcom,tee-shared-memory-bridge"':
+        raise SystemExit(
+            "GATE FAIL: /firmware/qtee_shmbridge must have compatible = qcom,tee-shared-memory-bridge"
+        )
+    if "qcom,skip-mem-protection" not in shmbridge.props:
+        raise SystemExit(
+            "GATE FAIL: /firmware/qtee_shmbridge missing qcom,skip-mem-protection"
+        )
 
     cam_smmu = root.get("/soc/qcom,cam_smmu")
     if cam_smmu is not None and "simple-bus" not in (cam_smmu.props.get("compatible") or ""):
