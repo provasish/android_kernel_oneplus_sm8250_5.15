@@ -4246,7 +4246,7 @@ int ufshcd_uic_hibern8_exit(struct ufs_hba *hba)
 }
 EXPORT_SYMBOL_GPL(ufshcd_uic_hibern8_exit);
 
-static bool sm8250_ufs_no_pm __ro_after_init;
+static bool sm8250_ufs_no_pm __ro_after_init = true;
 
 void ufshcd_auto_hibern8_update(struct ufs_hba *hba, u32 ahit)
 {
