@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OPPO Find X3 (PEDM00 / 20061, SM8250-AC) stock 4.19 base DTS deltas */
+
+/ {
+	aliases {
+		/delete-property/ i2c3;
+		/delete-property/ i2c6;
+	};
+
+	midas_pdev {
+		compatible = "oplus,midas-pdev";
+	};
+};
+
+&{/reserved-memory/qseecom_region} {
+	size = <0x0 0x1400000>;
+};
+
+/* SM8250-AC CPU capacity, power coefficients and cpufreq tables */
+&CPU0 {
+	capacity-dmips-mhz = <448>;
+	dynamic-power-coefficient = <103>;
+};
+
+&CPU1 {
+	capacity-dmips-mhz = <448>;
+	dynamic-power-coefficient = <103>;
+};
+
+&CPU2 {
+	capacity-dmips-mhz = <448>;
+	dynamic-power-coefficient = <103>;
+};
+
+&CPU3 {
+	capacity-dmips-mhz = <448>;
+	dynamic-power-coefficient = <103>;
+};
+
+&CPU4 {
+	capacity-dmips-mhz = <1024>;
+	dynamic-power-coefficient = <340>;
+};
+
+&CPU5 {
+	capacity-dmips-mhz = <1024>;
+	dynamic-power-coefficient = <340>;
+};
+
+&CPU6 {
+	capacity-dmips-mhz = <1024>;
+	dynamic-power-coefficient = <340>;
+};
+
+&CPU7 {
+	capacity-dmips-mhz = <1024>;
+	dynamic-power-coefficient = <409>;
+};
+
+&{/soc/qcom,cpufreq-hw} {
+	qcom,cpufreq-table-0 =
+		< 691200>,
+		< 883200>,
+		<1075200>,
+		<1248000>,
+		<1708800>;
+
+	qcom,cpufreq-table-1 =
+		< 710400>,
+		<1286400>,
+		<1478400>,
+		<1766400>,
+		<2054400>,
+		<2150400>,
+		<2246400>,
+		<2342400>,
+		<2419200>;
+
+	qcom,cpufreq-table-2 =
+		< 844800>,
+		<1862400>,
+		<2073600>,
+		<2457600>,
+		<2553600>,
+		<2649600>,
+		<2745600>,
+		<2841600>;
+};
+
+/* Regulators */
+&L7C {
+	regulator-min-microvolt = <2800000>;
+	qcom,init-voltage = <2800000>;
+};
+
+/* PCIe RC0 */
+&pcie0 {
+	qcom,config-recovery;
+};
+
+/* USB OTG speed cap & PHY tuning */
+&dwc0 {
+	maximum-speed = "super-speed";
+};
+
+&usb2_phy0 {
+	qcom,param-override-seq = <0x66 0x6c
+				   0x2d 0x70
+				   0x1c 0x74
+				   0x00 0x78>;
+	qcom,param-override-seq-host = <0x66 0x6c
+					0x2d 0x70
+					0x1c 0x74
+					0x00 0x78>;
+};
+
+&usb2_phy1 {
+	qcom,param-override-seq = <0x66 0x6c
+				   0x2d 0x70
+				   0x1c 0x74
+				   0x00 0x78>;
+	qcom,param-override-seq-host = <0x66 0x6c
+					0x2d 0x70
+					0x1c 0x74
+					0x00 0x78>;
+};
+
+/* Audio: FSA4480 hs-det & swapped TFA98xx channels/reset GPIOs */
+&tlmm {
+	fsa_hs_det: fsa_hs_det {
+		mux {
+			pins = "gpio11";
+			function = "gpio";
+		};
+
+		config {
+			pins = "gpio11";
+			drive-strength = <2>;
+			bias-disable;
+			output-high;
+		};
+	};
+};
+
+&fsa4480 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&fsa_hs_det>;
+	fsa4480,hs-det-gpio = <&tlmm 11 0x00>;
+};
+
+&qupv3_se15_i2c {
+	tfa98xx@34 {
+		reset-gpio = <&tlmm 99 0x00>;
+		tfa_channel = <1>;
+	};
+
+	tfa98xx@35 {
+		reset-gpio = <&tlmm 91 0x00>;
+		tfa_channel = <0>;
+	};
+};
+
+/* SLPI sensors supplies */
+&ssc_sensors {
+	vdd-supply = <&pm8150a_l10>;
+	vddio-supply = <&pm8150a_l8>;
+};
+
+/* CNSS2 QCA6390 */
+&wlan {
+	qcom,bt-en-gpio = <&tlmm 21 0>;
+	/delete-property/ qcom,converged-dt;
+	/delete-property/ qcom,cmd_db_name;
+	cnss-enable-self-recovery;
+	/delete-property/ vdd-wlan-dig-supply;
+	/delete-property/ qcom,vdd-wlan-dig-config;
+	qcom,vdd-wlan-rfa1-config = <1900000 1900000 0 0 1>;
+	/delete-property/ wlan-ant-switch-supply;
+	/delete-property/ qcom,wlan-ant-switch-config;
+};
+
+/* Legacy wil6210 & rtc6226 */
+&wil6210 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&wil6210_refclk_en_pin>;
+};
+
+&qupv3_se15_i2c {
+	nq@64 {
+		/delete-property/ status;
+	};
+};
+
+/* Camera PM8008 on qupv3_se2_i2c */
+&qupv3_se2_i2c {
+	status = "ok";
+	#include "../../qcom/pm8008.dtsi"
+};
+
+&pm8008_8 {
+	interrupt-parent = <&tlmm>;
+	interrupts = <63 IRQ_TYPE_EDGE_RISING>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pm8008_active &pm8008_interrupt>;
+};
+
+&pm8008_regulators {
+	vdd_l1_l2-supply = <&S8C>;
+	vdd_l3_l4-supply = <&BOB>;
+	vdd_l5-supply = <&S5A>;
+	vdd_l6-supply = <&BOB>;
+	vdd_l7-supply = <&BOB>;
+};
+
+&L1P {
+	regulator-min-microvolt = <1050000>;
+	regulator-max-microvolt = <1100000>;
+	qcom,min-dropout-voltage = <10000>;
+};
+
+&L2P {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	qcom,min-dropout-voltage = <10000>;
+};
+
+&L3P {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <2900000>;
+	qcom,min-dropout-voltage = <136000>;
+};
+
+&L4P {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	qcom,min-dropout-voltage = <160000>;
+};
+
+&L5P {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	qcom,min-dropout-voltage = <100000>;
+};
+
+&L6P {
+	regulator-max-microvolt = <2800000>;
+	qcom,min-dropout-voltage = <10000>;
+};
+
+&L7P {
+	regulator-max-microvolt = <2900000>;
+	qcom,min-dropout-voltage = <10000>;
+};
