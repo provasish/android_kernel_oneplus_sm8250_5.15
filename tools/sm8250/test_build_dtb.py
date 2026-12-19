@@ -117,6 +117,9 @@ class BuildDtbTests(unittest.TestCase):
                 self.assertEqual(rep["target"], spec["board"])
                 self.assertEqual(rep["out_dtb_metadata"], spec["metadata"])
                 self.assertTrue(out_dtb.is_file())
+                pp_dts = out_dtb.with_suffix(".pp.dts").read_text(encoding="utf-8")
+                self.assertIn('compatible = "qcom,tee-shared-memory-bridge";', pp_dts)
+                self.assertIn("qcom,skip-mem-protection;", pp_dts)
 
         # Conflicting board + project_id must fail hard
         with self.assertRaises(ValueError):

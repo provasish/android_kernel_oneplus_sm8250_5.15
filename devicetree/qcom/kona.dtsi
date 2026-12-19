@@ -361,6 +361,11 @@
 			compatible = "qcom,scm";
 		};
 
+		qtee_shmbridge: qtee_shmbridge {
+			compatible = "qcom,tee-shared-memory-bridge";
+			qcom,skip-mem-protection;
+		};
+
 		android {
 			compatible = "android,firmware";
 			vbmeta {

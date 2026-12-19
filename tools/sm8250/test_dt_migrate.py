@@ -19,6 +19,10 @@ def _build_minimal_dts() -> str:
         "\treserved-memory {\n"
         "\t\tlinux,cma {\n\t\t\tphandle = <0x05>;\n\t\t};\n"
         "\t};\n"
+        "\tfirmware {\n"
+        '\t\tqcom_scm {\n\t\t\tcompatible = "qcom,scm";\n\t\t};\n'
+        '\t\tqtee_shmbridge {\n\t\t\tcompatible = "qcom,tee-shared-memory-bridge";\n\t\t\tqcom,skip-mem-protection;\n\t\t};\n'
+        "\t};\n"
         "\tsoc {\n"
         '\t\tdma_dev {\n\t\t\tcompatible = "qcom,iommu-dma";\n\t\t\tmemory-region = <0x05>;\n\t\t};\n'
         "\t};\n"
@@ -624,6 +628,47 @@ class UnboundSyncStateTests(unittest.TestCase):
         gate_root.get("/soc").children[mdp.name] = mdp
         dt_migrate.gate_migrated_dt(gate_root)
         mdp.props["qcom,sde-highest-bank-bit"] = "<0x00 0x03>"
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(gate_root)
+
+    def test_qtee_shmbridge_node_injected_and_gated(self):
+        root = dt_migrate.parse_dts(
+            """
+            /dts-v1/;
+            / {
+                reserved-memory {
+                    linux,cma {
+                        phandle = <0x05>;
+                    };
+                };
+                soc {
+                    qcom,gcc@100000 {
+                        compatible = "qcom,gcc-kona";
+                        phandle = <0x16>;
+                    };
+                    qcom,rpmhcc@18200000 {
+                        compatible = "qcom,rpmhcc-kona";
+                        phandle = <0x15>;
+                    };
+                };
+            };
+            """
+        )
+        dt_migrate.migrate_tree(root, dt_migrate.PhandleAllocator(set()), {})
+        bridge = root.get("/firmware/qtee_shmbridge")
+        self.assertIsNotNone(bridge)
+        self.assertEqual(bridge.props.get("compatible"), '"qcom,tee-shared-memory-bridge"')
+        self.assertIn("qcom,skip-mem-protection", bridge.props)
+
+        gate_root = dt_migrate.parse_dts(_build_minimal_dts())
+        gate_root.children["firmware"] = root.get("/firmware")
+        dt_migrate.gate_migrated_dt(gate_root)
+
+        del bridge.props["qcom,skip-mem-protection"]
+        with self.assertRaises(SystemExit):
+            dt_migrate.gate_migrated_dt(gate_root)
+
+        del gate_root.get("/firmware").children["qtee_shmbridge"]
         with self.assertRaises(SystemExit):
             dt_migrate.gate_migrated_dt(gate_root)
 
