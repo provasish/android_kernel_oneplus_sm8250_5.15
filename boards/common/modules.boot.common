@@ -1,26 +1,164 @@
 # Shared first-stage ramdisk modules (/lib/modules/5.15/) for all SM8250 targets.
-# Keep minimal to stay well within the 96 MiB (100,663,296 B) boot partition cap.
+# Ordered in verified topological boot-load order (oplus_kmsg_wb.ko MUST stay first).
 # Every entry added to modules.load MUST have a matching entry in modules.dep.
+# Board-specific first-stage extras (e.g. oplus_fastchg.ko on kebab) are staged per board.
 
-# Core SoC / SPMI / PMIC / Clocks / IOMMU / Storage / USB
+# Crash capture (must load first)
+oplus_kmsg_wb.ko
+
+# IPC logging & SPMI / PMIC / RTC / ADC / PMIC GPIO
+qcom_ipc_logging.ko
+regmap-spmi.ko
+spmi-pmic-arb.ko
+qti-regmap-debugfs.ko
+qcom-spmi-pmic.ko
+rtc-pm8xxx.ko
+qcom-vadc-common.ko
+qcom-spmi-adc5.ko
 pinctrl-spmi-gpio.ko
 
-# Display & GPU
+# Core SoC, RPMh, clocks, SCM, IOMMU / SMMU, GCC & PDC
+qcom_hwspinlock.ko
+smem.ko
+cmd-db.ko
+qcom_rpmh.ko
+clk-rpmh.ko
+gdsc-regulator.ko
+rpmh-regulator.ko
+clk-qcom.ko
+qcom-scm.ko
+secure_buffer.ko
+iommu-logger.ko
+qcom_iommu_util.ko
+arm_smmu.ko
+gcc-sm8250.ko
+qcom-pdc.ko
+device_info.ko
+minidump.ko
+
+# Storage (UFS + ICE inline crypto) & ZRAM
+crypto-qti-tz.ko
+crypto-qti-common.ko
+ufshcd-crypto-qti.ko
+phy-qcom-ufs.ko
+phy-qcom-ufs-qmp-v4.ko
+phy-qcom-ufs-qmp-v4-kona.ko
+ufs_qcom.ko
+zsmalloc.ko
+zram.ko
+
+# Thermal, SoC info, NoC interconnect & TLMM pinctrl
+msm-tsens-driver.ko
+socinfo.ko
+icc-debug.ko
+icc-bcm-voter.ko
+icc-rpmh.ko
+qnoc-qos.ko
+qnoc-kona.ko
+pinctrl-msm.ko
+pinctrl-kona.ko
+
+# USB, charging & USB-PD
+phy-msm-snps-hs.ko
+oplus_bq28z610_bms.ko
+qpnp-smb5-main.ko
+usbpd.ko
+qpnp-pdphy.ko
+phy-msm-ssusb-qmp.ko
+phy-generic.ko
+redriver.ko
+eud.ko
+dwc3-msm.ko
+
+# TEE / QSEECOM & SCSI generic (RPMB)
+qseecom.ko
+sg.ko
+
+# Display / GPU / video clock providers, LLCC, DMA-buf heaps, perf & DRM / KGSL
+dispcc-sm8250.ko
+gpucc-sm8250.ko
+videocc-sm8250.ko
+mdss-pll.ko
+llcc-qcom.ko
+mem_buf_dev.ko
+msm_dma_iommu_mapping.ko
+qcom_dma_heaps.ko
+qcom_dma_heap_probe.ko
+qcom-dcvs.ko
+mdt_loader.ko
+refgen.ko
+qcom_llcc_pmu.ko
+qcom-pmu-lib.ko
+qcom-cpufreq-hw.ko
+sched-walt.ko
+msm_performance.ko
+qcom_va_minidump.ko
+boot_mode.ko
 panel_event_notifier.ko
 msm_drm.ko
 msm_kgsl.ko
 
-# Audio / DSP native boot
-adsp_loader_dlkm.ko
+# IPC / remoteproc / QRTR / MHI core
+qcom_ipcc.ko
+smp2p.ko
+qcom_aoss.ko
+qcom_smd.ko
+qcom_glink.ko
+qcom_glink_smem.ko
+qcom_glink_spss.ko
+rproc_qcom_common.ko
+glink_probe.ko
+qrtr.ko
+qrtr-smd.ko
+qmi_helpers.ko
+qcom_sysmon.ko
+qcom_pil_info.ko
+qcom_ramdump.ko
+oplus_mdmrst.ko
+qcom_q6v5.ko
+qcom_q6v5_pas.ko
+pdr_interface.ko
+frpc-adsprpc.ko
+qcom_apr.ko
+mhi.ko
+
+# Touch base & audio DLKMs
+touchpanel_common_driver.ko
+ak4376_dlkm.ko
+audio_extend_dlkm.ko
+hdmi_dlkm.ko
+pinctrl_wcd_dlkm.ko
+q6_pdr_dlkm.ko
+snd_event_dlkm.ko
+stub_dlkm.ko
+swr_dlkm.ko
+wcd_core_dlkm.ko
+mbhc_dlkm.ko
+q6_notifier_dlkm.ko
+wcd938x_slave_dlkm.ko
+wsa881x_dlkm.ko
 q6_dlkm.ko
+adsp_loader_dlkm.ko
 bolero_cdc_dlkm.ko
-sm8250_cdsp_boot.ko
+pinctrl_lpi_dlkm.ko
+platform_dlkm.ko
+swr_ctrl_dlkm.ko
+tfa98xx-v6_dlkm.ko
+usf_dlkm.ko
+wcd9xxx_dlkm.ko
+native_dlkm.ko
+rx_macro_dlkm.ko
+tx_macro_dlkm.ko
+va_macro_dlkm.ko
+wcd938x_dlkm.ko
+wsa_macro_dlkm.ko
+machine_dlkm.ko
 
-# TEE / Secure Heap
-qcom_dma_heaps.ko
-qcom_dma_heap_probe.ko
-qseecom.ko
-
-# Crash capture & reboot mode
-oplus_kmsg_wb.ko
+# Haptics, platform services, sensors SSC, reboot mode, CDSP & video codec
+haptic_feedback.ko
+aw8697.ko
+oplus_hans.ko
+sensors_ssc.ko
 fx3_reboot_mode.ko
+sm8250_cdsp_boot.ko
+msm-vidc.ko
