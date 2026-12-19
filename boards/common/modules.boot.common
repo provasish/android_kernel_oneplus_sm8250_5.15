@@ -159,6 +159,6 @@ haptic_feedback.ko
 aw8697.ko
 oplus_hans.ko
 sensors_ssc.ko
-fx3_reboot_mode.ko
+sm8250_reboot_mode.ko
 sm8250_cdsp_boot.ko
 msm-vidc.ko
