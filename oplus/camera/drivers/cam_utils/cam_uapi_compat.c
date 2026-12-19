@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/module.h>
 #include <linux/of.h>
+#include <soc/oplus/sm8250_project.h>
 #include "cam_uapi_compat.h"
 
 enum cam_uapi_profile cam_uapi_profile;
@@ -15,7 +16,7 @@ int cam_uapi_init(void)
 {
 	struct device_node *root;
 	const char *model;
-	u32 project = 0;
+	u32 project;
 
 	cam_uapi_check_layout();
 	if (!strcmp(compat_profile, "native_515"))
@@ -31,17 +32,15 @@ int cam_uapi_init(void)
 	if (strcmp(compat_profile, "auto"))
 		return -EINVAL;
 
+	cam_uapi_profile = CAM_UAPI_NATIVE_515;
+	project = oplus_sm8250_dt_project_id();
 	root = of_find_node_by_path("/");
-	if (!root)
-		return 0;
-	if (of_property_read_u32(root, "oplus,project-id", &project) || !project)
-		of_property_read_u32(root, "oplus,dtsi_no", &project);
 	if (project == 20061 || project == 20062 ||
 	    project == 21615 || project == 21619 ||
 	    of_machine_is_compatible("oppo,pedm00") ||
 	    of_machine_is_compatible("realme,rmx3366") ||
 	    of_machine_is_compatible("realme,bitra") ||
-	    (!of_property_read_string(root, "model", &model) &&
+	    (root && !of_property_read_string(root, "model", &model) &&
 	     (strstr(model, "PEDM00") || strstr(model, "Find X3") ||
 	      strstr(model, "RMX3366") || strstr(model, "RMX3370"))))
 		cam_uapi_profile = CAM_UAPI_OPPO_419;
@@ -53,6 +52,9 @@ int cam_uapi_init(void)
 		 of_machine_is_compatible("oneplus,instantnoodle") ||
 		 of_machine_is_compatible("oneplus,instantnoodlep"))
 		cam_uapi_profile = CAM_UAPI_ONEPLUS_419;
+	else
+		pr_warn("camera: auto UAPI profile unknown (project=%u), using native 5.15 ABI\n",
+			project);
 	of_node_put(root);
 	pr_info("camera: selected UAPI profile %u (project=%u)\n",
 		cam_uapi_profile, project);

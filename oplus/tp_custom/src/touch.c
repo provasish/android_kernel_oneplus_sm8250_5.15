@@ -10,6 +10,7 @@
 #include <linux/input.h>
 #include <linux/serio.h>
 #include <linux/regulator/consumer.h>
+#include <soc/oplus/sm8250_project.h>
 #ifndef CONFIG_REMOVE_OPLUS_FUNCTION
 #include <soc/oplus/system/oplus_project.h>
 #endif
@@ -62,22 +63,11 @@ struct tp_dev_name tp_dev_names[] = {
 static int sm8250_get_project_id(void)
 {
 	int prj_id = get_project();
-	struct device_node *root;
-	u32 dt_prj = 0;
 
 	if (prj_id > 0)
 		return prj_id;
 
-	root = of_find_node_by_path("/");
-	if (root) {
-		if (of_property_read_u32(root, "oplus,project-id", &dt_prj) || !dt_prj)
-			of_property_read_u32(root, "oplus,dtsi_no", &dt_prj);
-		of_node_put(root);
-		if (dt_prj)
-			prj_id = (int)dt_prj;
-	}
-
-	return prj_id;
+	return (int)oplus_sm8250_dt_project_id();
 }
 
 static void sm8250_populate_dsi_display_primary(void)
