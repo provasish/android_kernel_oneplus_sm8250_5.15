@@ -48,6 +48,40 @@ declaration order, then target-specific extra list. Feature lists live at
 `boards/features/<feature>/modules.<partition>`. Disabled features contribute
 no entries. Duplicate names remain visible as findings.
 
+## Stage a native first-stage tree
+
+Use the verified core output and directories containing the assembled build
+artifacts for one board. Point each input at its artifact directory to avoid
+collecting duplicate copies from intermediate build trees. Set `STOCK_DIR` to
+the matching `extract-stock` directory containing the summary and selected DTBO.
+
+```sh
+export OPLUS_TARGET=kebab  # or findx3
+work=$(mktemp -d)
+export DTB_OUT_DIR="$work/dtb"
+./build.sh dtb --stock-dir "$STOCK_DIR"
+./build.sh stage-boot-modules --kernel-out "$KDIR" \
+  --artifact-dir "$OPLUS_ARTIFACTS" --artifact-dir "$QCOM_ARTIFACTS" \
+  --module-root "$work/modules" --manifest "$work/native.json"
+./build.sh pack-boot --native-modules --stock-dir "$STOCK_DIR" \
+  --stock-boot "$STOCK_BOOT" --kernel-image "$KDIR/arch/arm64/boot/Image" \
+  --vmlinux-symvers "$KDIR/vmlinux.symvers" --module-root "$work/modules" \
+  --module-manifest "$work/native.json" --strip-debug --validate-only
+```
+
+Use repeated `--artifact-dir` or individual `--artifact FILE.ko` inputs as
+needed. The output contains the selected modules and generated `modules.load`
+and `modules.dep`. It does not import donor options or overrides. The manifest
+binds the tree to the kernel Image SHA-256. Packaging rechecks the board lists,
+module metadata, kernel vermagic and first-stage symbol CRC closure before
+considering optional vendor providers. Use the matching core's
+`vmlinux.symvers`. The native path rejects legacy CRC exceptions.
+
+Standalone DT builds may skip overlay validation. Packaging requires the
+selected stock overlay to have passed and the report to match its hash.
+Choose an explicit `--dtb` and `--dtb-report` if both legacy and native pairs
+exist. Without `--native-modules`, the historical archive locks still apply.
+
 ## Extract a pinned boot archive
 
 Use the target's pinned historical boot image from the inventory as input. The

@@ -87,6 +87,31 @@ class ModuleManifestPackingTests(unittest.TestCase):
         self.assertEqual(by_name["lib/modules/5.15/modules.options"][0][1] & 0o777, 0o664)
         self.assertEqual(by_name["lib/modules/5.15/beta.ko"][0][2:4], [0, 0])
 
+    def test_native_tree_requires_matching_kernel_and_current_board(self) -> None:
+        kernel = b"Linux version 5.15.197-test (host)\0" + b"5.15.197-test SMP modversions aarch64\0"
+        manifest = module_manifest.build_manifest(
+            self.root, "findx3", "boot", source_id="native-findx3",
+            image_sha256=hashlib.sha256(kernel).hexdigest(),
+        )
+        self.manifest_path.write_text(json.dumps(manifest))
+
+        def resolve(image):
+            return pack_boot.resolve_module_source(
+                self.root, self.manifest_path, "findx3", native_kernel=image
+            )
+
+        with self.assertRaisesRegex(ValueError, "source_image_hash_mismatch"):
+            resolve(kernel + b"changed")
+        with patch("native_modules.validate_native_tree") as check:
+            check.return_value = {"ok": False, "issues": ["board changed"]}
+            with self.assertRaisesRegex(ValueError, "board changed"):
+                resolve(kernel)
+            check.return_value = {"ok": True, "kernel_vermagic_suffix": " SMP modversions other"}
+            with self.assertRaisesRegex(ValueError, "vermagic"):
+                resolve(kernel)
+            check.return_value["kernel_vermagic_suffix"] = " SMP modversions aarch64"
+            self.assertIsNone(resolve(kernel)["archive"])
+
     def test_rejects_wrong_source_identity_or_normalized_digest(self) -> None:
         wrong_source = copy.deepcopy(self.manifest)
         wrong_source["source"]["id"] = "kebab-v61"

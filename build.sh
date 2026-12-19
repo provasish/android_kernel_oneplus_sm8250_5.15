@@ -31,11 +31,13 @@ Commands:
   core              Build shared arm64 Image and modules in a fresh KERNEL_OUT
   modules           Build enabled oplus/ kernel modules against shared KDIR
   qcom-modules      Build enabled qcom/ SoC DLKMs against shared KDIR
+  stage-boot-modules  Select board .ko files from --artifact-dir and create a native manifest
   dtb               Build 5.15 DTB (kona-v2.1-<project_id>.dtb) from in-tree devicetree/
   extract-stock     Unpack stock boot.img and dtbo.img into stock/<target>/
   dt-migrate        Legacy: migrate stock 4.19 DTB to 5.15 and verify with fdtoverlay
                     Kebab opt-in: --disable-gpu-coresight --kernel-config PATH
   pack-boot         Pack with a raw kernel Image or a pinned 5.15 donor boot
+                    Use --native-modules with --kernel-image and --vmlinux-symvers
   help              Show this message
 
 Environment overrides:
@@ -944,7 +946,7 @@ cmd_pack_boot() {
 			extra_pack_args+=("$1" "$2")
 			shift 2
 			;;
-		--strip-debug|--ksu-lkm) extra_pack_args+=("$1"); shift ;;
+		--strip-debug|--ksu-lkm|--native-modules) extra_pack_args+=("$1"); shift ;;
 		--validate-only) validate_only=1; shift ;;
 		*) echo "error: unknown pack-boot argument: $1" >&2; return 2 ;;
 		esac
@@ -1060,6 +1062,10 @@ info)          cmd_info "$@" ;;
 core)          cmd_core "$@" ;;
 modules)       cmd_modules "$@" ;;
 qcom-modules)  cmd_qcom_modules "$@" ;;
+stage-boot-modules)
+	target="$(require_explicit_target)" || exit $?
+	python3 -B "$ROOT_DIR/tools/sm8250/native_modules.py" stage "$@" --target "$target"
+	;;
 dtb)           cmd_dtb "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;
 dt-migrate)    cmd_dt_migrate "$@" ;;

@@ -218,7 +218,7 @@ def parse_elf64_modinfo(data: bytes) -> dict[str, str]:
                 k_b, v_b = item.split(b"=", 1)
                 k = k_b.decode("utf-8", "replace")
                 v = v_b.decode("utf-8", "replace")
-                if k in ("vermagic", "scmversion", "srcversion", "intree", "name"):
+                if k in ("vermagic", "scmversion", "srcversion", "intree", "name", "depends"):
                     out[k] = v
             break
     return out
