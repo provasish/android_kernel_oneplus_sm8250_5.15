@@ -24,6 +24,8 @@ DEFAULT_OPLUS_SUBDIRS += rq_stats
 
 DEFAULT_OPLUS_SUBDIRS += cdsp_boot
 
+DEFAULT_OPLUS_SUBDIRS += reboot_mode
+
 DEFAULT_OPLUS_SUBDIRS += horae_shell_temp
 
 DEFAULT_OPLUS_SUBDIRS += mm_osvelte
