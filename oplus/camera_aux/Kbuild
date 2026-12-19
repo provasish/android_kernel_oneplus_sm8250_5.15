@@ -3,9 +3,6 @@ ccflags-y += -I$(src)/include -I$(srctree)/drivers/clk/qcom \
 	-DCONFIG_LEDS_QPNP_FLASH_V2_MODULE=1
 
 CFLAGS_pm8008/pm8008-pinctrl-gpio.o := -I$(srctree)/drivers/pinctrl
-ifeq ($(OPLUS_FEATURE_PM8008_NOMINAL_MAX),yes)
-CFLAGS_pm8008/qcom_pm8008-regulator.o := -DCONFIG_OPLUS_PM8008_NOMINAL_MAX=1
-endif
 CFLAGS_camcc/camcc-sm8250.o := -I$(src)/camcc
 CFLAGS_videocc/videocc-sm8250.o := -I$(src)/videocc
 CFLAGS_flash_led/leds-qpnp-flash-v2.o := -I$(src)/flash_led

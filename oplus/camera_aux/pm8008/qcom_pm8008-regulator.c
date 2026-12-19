@@ -307,23 +307,27 @@ static int pm8008_list_voltage(struct regulator_dev *rdev, unsigned int selector
 static void pm8008_init_nominal_max(struct pm8008_regulator *reg,
 				    unsigned int ldo, int max_uv)
 {
-#ifdef CONFIG_OPLUS_PM8008_NOMINAL_MAX
 	struct device_node *root;
 	u32 project = 0;
 
 	if (reg->pmic_subtype != PM8008_SUBTYPE)
 		return;
+	if (reg->of_node &&
+	    of_property_read_bool(reg->of_node, "oplus,pm8008-nominal-max")) {
+		reg->nominal_max_uv = max_uv;
+		return;
+	}
 	if (!((ldo == 0 && max_uv == 1100000) ||
 	      ((ldo == 2 || ldo == 6) && max_uv == 2900000)))
 		return;
 	root = of_find_node_by_path("/");
 	if (!root)
 		return;
-	of_property_read_u32(root, "oplus,project-id", &project);
+	if (of_property_read_u32(root, "oplus,project-id", &project) || !project)
+		of_property_read_u32(root, "oplus,dtsi_no", &project);
 	of_node_put(root);
 	if (project == 20061)
 		reg->nominal_max_uv = max_uv;
-#endif
 }
 
 static int pm8008_regulator_get_voltage(struct regulator_dev *rdev)
