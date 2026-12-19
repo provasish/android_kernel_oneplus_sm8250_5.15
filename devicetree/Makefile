@@ -15,7 +15,14 @@ DT_INCLUDES := \
 	-I$(SRCTREE)/include \
 	-I$(DT_ROOT)/qcom
 
-TARGETS := kona-v2.1-20061.dtb kona-v2.1-19805.dtb
+TARGETS := \
+	kona-v2.1-20061.dtb \
+	kona-v2.1-19805.dtb \
+	kona-v2.1-19811.dtb \
+	kona-v2.1-19821.dtb \
+	kona-v2.1-19855.dtb \
+	kona-v2.1-20809.dtb \
+	kona-v2.1-20828.dtb
 
 .PHONY: all clean $(TARGETS)
 
@@ -33,6 +40,11 @@ endef
 
 $(eval $(call BUILD_DTB_RULE,kona-v2.1-20061.dtb,20061))
 $(eval $(call BUILD_DTB_RULE,kona-v2.1-19805.dtb,19805))
+$(eval $(call BUILD_DTB_RULE,kona-v2.1-19811.dtb,19811))
+$(eval $(call BUILD_DTB_RULE,kona-v2.1-19821.dtb,19821))
+$(eval $(call BUILD_DTB_RULE,kona-v2.1-19855.dtb,19855))
+$(eval $(call BUILD_DTB_RULE,kona-v2.1-20809.dtb,20809))
+$(eval $(call BUILD_DTB_RULE,kona-v2.1-20828.dtb,20828))
 
 clean:
 	rm -rf $(OUT_DIR)/*.dtb $(OUT_DIR)/*.pp.dts

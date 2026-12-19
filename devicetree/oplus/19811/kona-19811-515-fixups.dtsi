@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OnePlus 8 Pro (19811) Linux 5.15 board fixups and stock-DTBO stubs */
+
+#include "../common/kona-oneplus-515-fixups.dtsi"
+
+/ {
+	oplus,project-id = <19811>;
+};
+
+&wil6210 {
+	status = "disabled";
+	/delete-property/ compatible;
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	/delete-property/ qcom,use-ext-supply;
+	/delete-property/ vdd-ldo-supply;
+	/delete-property/ vddio-supply;
+};
+
+&qupv3_se1_i2c {
+	magnachip@0C {
+		status = "disabled";
+	};
+
+	magnachip@0D {
+		status = "disabled";
+	};
+};

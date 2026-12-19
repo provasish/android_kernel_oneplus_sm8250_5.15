@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OnePlus 8 (19821/19855) board base deltas */
+
+&L1F {
+	regulator-min-microvolt = <1104000>;
+	regulator-max-microvolt = <1104000>;
+	qcom,init-voltage = <1104000>;
+};
+
+&L3F {
+	regulator-min-microvolt = <1056000>;
+	regulator-max-microvolt = <1056000>;
+	qcom,init-voltage = <1056000>;
+};
+
+&L4F {
+	regulator-min-microvolt = <1056000>;
+	regulator-max-microvolt = <1056000>;
+	qcom,init-voltage = <1056000>;
+};
+
+&ssc_sensors {
+	vdd-supply = <&pm8150a_l10>;
+	vddio-supply = <&pm8150a_l8>;
+};
+
+&wlan {
+	vdd-wlan-dig-supply = <&pm8009_s2>;
+	qcom,vdd-wlan-dig-config = <950000 952000 0 0 1>;
+};
+
+&msm_gpu {
+	qcom,gpu-pwrlevel-bins {
+		/delete-node/ qcom,gpu-pwrlevels-3;
+	};
+};
