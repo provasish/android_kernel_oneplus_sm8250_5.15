@@ -320,7 +320,8 @@ void sde_rm_init_hw_iter(
  */
 bool sde_rm_get_hw(struct sde_rm *rm, struct sde_rm_hw_iter *iter);
 int sde_rm_quiesce_boot_cmd(struct sde_rm *rm,
-		const struct sde_splash_display *splash);
+		const struct sde_splash_display *splash,
+		const struct sde_mdss_cfg *cat);
 
 /**
  * sde_rm_request_hw_blk - retrieve the requested hardware block

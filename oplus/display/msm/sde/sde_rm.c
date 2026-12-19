@@ -2248,6 +2248,23 @@ static int _sde_rm_get_hw_blk_for_cont_splash(struct sde_rm *rm,
 	return splash_display->lm_cnt;
 }
 
+static enum sde_intf sde_rm_get_primary_dsi_intf(
+		const struct sde_mdss_cfg *cat)
+{
+	int i;
+
+	if (!cat)
+		return SDE_NONE;
+
+	for (i = 0; i < cat->intf_count; i++) {
+		if (cat->intf[i].type == INTF_DSI &&
+		    cat->intf[i].controller_id == 0)
+			return cat->intf[i].id;
+	}
+
+	return SDE_NONE;
+}
+
 int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 				struct sde_rm *rm,
 				struct sde_splash_data *splash_data,
@@ -2258,7 +2275,8 @@ int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 	struct sde_kms *sde_kms = NULL;
 	struct sde_hw_mdp *hw_mdp;
 	struct sde_splash_display *splash_display;
-	u32 intf_sel, primary_intf = 0;
+	u32 intf_sel;
+	enum sde_intf primary_intf = SDE_NONE;
 
 	if (!priv || !rm || !cat || !splash_data) {
 		SDE_ERROR("invalid input parameters\n");
@@ -2284,17 +2302,8 @@ int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 	if (splash_data->num_splash_displays == 1 &&
 	    splash_data->splash_display[0].splash &&
 	    splash_data->splash_display[0].splash->domain_owned) {
-		int i;
-
-		for (i = 0; i < cat->intf_count; i++) {
-			if (cat->intf[i].type == INTF_DSI &&
-			    cat->intf[i].controller_id == 0) {
-				primary_intf = BIT(cat->intf[i].id - INTF_0);
-				break;
-			}
-		}
-
-		if (!primary_intf)
+		primary_intf = sde_rm_get_primary_dsi_intf(cat);
+		if (primary_intf < INTF_0 || primary_intf >= INTF_MAX)
 			return -ENODEV;
 	}
 
@@ -2316,7 +2325,8 @@ int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 		if (splash_data->num_splash_displays == 1)
 			pr_info("sm8250_disp: E5T ctl_read_after ctl=%d intf=%#x\n",
 					ctl->idx, intf_sel);
-		if (intf_sel && (!primary_intf || intf_sel == primary_intf)) {
+		if (intf_sel && (!primary_intf ||
+			intf_sel == BIT(primary_intf - INTF_0))) {
 			splash_display =
 				&splash_data->splash_display[
 					splash_data->num_splash_displays == 1 ?
@@ -2342,14 +2352,16 @@ int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 }
 
 int sde_rm_quiesce_boot_cmd(struct sde_rm *rm,
-		const struct sde_splash_display *splash)
+		const struct sde_splash_display *splash,
+		const struct sde_mdss_cfg *cat)
 {
 	struct sde_hw_autorefresh disabled = { 0 };
 	struct sde_hw_pingpong *pp[2] = { NULL, NULL };
 	struct sde_hw_intf *intf = NULL;
 	struct sde_hw_ctl *ctl = NULL;
 	struct sde_rm_hw_iter iter;
-	u32 route = BIT(INTF_1 - INTF_0);
+	u32 route;
+	enum sde_intf intf_idx;
 	int i, rc;
 
 	if (splash->ctl_cnt != 1 || !splash->lm_cnt ||
@@ -2368,7 +2380,11 @@ int sde_rm_quiesce_boot_cmd(struct sde_rm *rm,
 	}
 	if (!ctl)
 		return -ENODEV;
-
+	intf_idx = sde_rm_get_primary_dsi_intf(cat);
+	if (intf_idx < INTF_0 || intf_idx >= INTF_MAX)
+		return -ENODEV;
+	/* check_boot_cmd verifies this exact primary route before any writes. */
+	route = BIT(intf_idx - INTF_0);
 	rc = sde_hw_ctl_check_boot_cmd(ctl, route);
 	if (rc)
 		return rc;
@@ -2377,7 +2393,7 @@ int sde_rm_quiesce_boot_cmd(struct sde_rm *rm,
 	while (sde_rm_get_hw(rm, &iter)) {
 		struct sde_hw_intf *candidate = to_sde_hw_intf(iter.hw);
 
-		if (candidate->idx == INTF_1) {
+		if (candidate->idx == intf_idx) {
 			intf = candidate;
 			break;
 		}
