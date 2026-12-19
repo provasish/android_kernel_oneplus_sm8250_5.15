@@ -99,19 +99,45 @@ class BuildDtbTests(unittest.TestCase):
                             dtc=self.dtc,
                         )
 
+    def test_build_all_nine_in_tree_sm8250_projects(self) -> None:
+        self.assertEqual(
+            sorted(build_dtb.IN_TREE_PROJECTS),
+            [19805, 19811, 19821, 19855, 20061, 20809, 20828, 21615, 21619],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            for pid, spec in sorted(build_dtb.IN_TREE_PROJECTS.items()):
+                out_dtb = tmp_dir / f"kona-v2.1-{pid}.dtb"
+                rep = build_dtb.build_dtb(
+                    project_id=pid,
+                    out_dtb=out_dtb,
+                    dtc_bin=self.dtc,
+                )
+                self.assertEqual(rep["project_id"], pid)
+                self.assertEqual(rep["target"], spec["board"])
+                self.assertEqual(rep["out_dtb_metadata"], spec["metadata"])
+                self.assertTrue(out_dtb.is_file())
+
+        # Conflicting board + project_id must fail hard
+        with self.assertRaises(ValueError):
+            build_dtb.resolve_target(board="findx3", project_id=19805)
+        with self.assertRaises(ValueError):
+            build_dtb.resolve_target(project_id=20801)
+
     def test_build_psci_cpuidle_opt_in_passes_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
-            out_dtb = tmp_dir / "kona-v2.1-20061.dtb"
-            rep = build_dtb.build_dtb(
-                board="findx3",
-                out_dtb=out_dtb,
-                dtc_bin=self.dtc,
-                enable_psci_cpuidle=True,
-                cpuidle_apss_param=0x4100C244,
-            )
-            self.assertTrue(rep["psci_cpuidle"]["enabled"])
-            self.assertEqual(rep["psci_cpuidle"]["apss_off_param"], "0x4100c244")
+            for pid in (20061, 19811, 21619):
+                out_dtb = tmp_dir / f"kona-v2.1-{pid}.dtb"
+                rep = build_dtb.build_dtb(
+                    project_id=pid,
+                    out_dtb=out_dtb,
+                    dtc_bin=self.dtc,
+                    enable_psci_cpuidle=True,
+                    cpuidle_apss_param=0x4100C244,
+                )
+                self.assertTrue(rep["psci_cpuidle"]["enabled"])
+                self.assertEqual(rep["psci_cpuidle"]["apss_off_param"], "0x4100c244")
 
 
 if __name__ == "__main__":

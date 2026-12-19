@@ -30,6 +30,136 @@ from target_identity import (  # noqa: E402
     validate_environment,
 )
 
+# All SM8250 (Kona v2.1) boards with in-tree 5.15 DTS under devicetree/oplus/<project_id>/.
+IN_TREE_PROJECTS: dict[int, dict] = {
+    20061: {
+        "board": "findx3",
+        "device_name": "OPPO Find X3 (PEDM00)",
+        "profile_locked": True,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x4e5d>",
+        },
+    },
+    19805: {
+        "board": "kebab",
+        "device_name": "OnePlus 8T (KB2000)",
+        "profile_locked": True,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC 19805",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x4d5d>",
+        },
+    },
+    19811: {
+        "board": "instantnoodlep",
+        "device_name": "OnePlus 8 Pro",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC 19811",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x4d63>",
+        },
+    },
+    19821: {
+        "board": "instantnoodle",
+        "device_name": "OnePlus 8",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC 19821",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x4d6d>",
+        },
+    },
+    19855: {
+        "board": "instantnoodle_tmo",
+        "device_name": "OnePlus 8 T-Mobile",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC 19855",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x4d8f>",
+        },
+    },
+    20809: {
+        "board": "kebab_tmo",
+        "device_name": "OnePlus 8T T-Mobile",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC 20809",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x5149>",
+        },
+    },
+    20828: {
+        "board": "lemonades",
+        "device_name": "OnePlus 9R",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC 20828",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x515c>",
+        },
+    },
+    21615: {
+        "board": "rmx3366",
+        "device_name": "Realme GT Master Explorer Edition",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x546f>",
+        },
+    },
+    21619: {
+        "board": "bitra",
+        "device_name": "Realme GT Neo 2",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x5473>",
+        },
+    },
+}
+
+BOARD_TO_PROJECT: dict[str, int] = {
+    spec["board"]: pid for pid, spec in IN_TREE_PROJECTS.items()
+}
+
+
+def resolve_target(
+    board: str | None = None,
+    project_id: int | None = None,
+) -> tuple[str, int, dict]:
+    if board is None and project_id is None:
+        raise ValueError("either board or project_id must be specified")
+    if project_id is not None:
+        if project_id not in IN_TREE_PROJECTS:
+            raise ValueError(f"unsupported SM8250 project_id: {project_id}")
+        spec = IN_TREE_PROJECTS[project_id]
+        if board is not None and spec["board"] != board:
+            raise ValueError(
+                f"board={board!r} conflicts with project_id={project_id} "
+                f"(expected {spec['board']!r})"
+            )
+        return spec["board"], project_id, spec
+    assert board is not None
+    if board not in BOARD_TO_PROJECT:
+        raise ValueError(f"unsupported SM8250 board: {board}")
+    pid = BOARD_TO_PROJECT[board]
+    return board, pid, IN_TREE_PROJECTS[pid]
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -56,7 +186,8 @@ def resolve_tool(explicit: str | None, name: str, fallbacks: tuple[Path, ...] = 
 
 def build_dtb(
     *,
-    board: str,
+    board: str | None = None,
+    project_id: int | None = None,
     out_dtb: Path,
     report_path: Path | None = None,
     dtc_bin: str | None = None,
@@ -69,10 +200,12 @@ def build_dtb(
     kernel_config: Path | None = None,
     kdir: Path | None = None,
 ) -> dict:
+    resolved_board, resolved_pid, spec = resolve_target(board=board, project_id=project_id)
+
     if disable_gpu_coresight != (kernel_config is not None):
         raise ValueError("--disable-gpu-coresight and --kernel-config must be supplied together")
     if disable_gpu_coresight:
-        check_gpu_coresight_config(board, kernel_config)
+        check_gpu_coresight_config(resolved_board, kernel_config)
     if cpuidle_apss_param is not None and not enable_psci_cpuidle:
         raise ValueError("--cpuidle-apss-param requires --enable-psci-cpuidle")
     if cpuidle_apss_param is not None and not (0 <= cpuidle_apss_param <= 0xFFFFFFFF):
@@ -80,10 +213,18 @@ def build_dtb(
     if out_dtb.suffix != ".dtb":
         raise SystemExit("GATE FAIL: --out-dtb must use the .dtb suffix")
 
-    profile = profile_for(board)
-    validate_environment(board, profile)
-    project_id = int(profile["project_id"])
-    dts_entry = DEVICETREE_ROOT / "oplus" / str(project_id) / f"kona-v2.1-{project_id}.dts"
+    if spec["profile_locked"]:
+        profile = profile_for(resolved_board)
+        validate_environment(resolved_board, profile)
+        expected_meta = profile["stock"]["dtb"]["metadata"]
+        ab_slots = profile["ab_slots"]
+        partition = profile["partition"]
+    else:
+        expected_meta = spec["metadata"]
+        ab_slots = None
+        partition = None
+
+    dts_entry = DEVICETREE_ROOT / "oplus" / str(resolved_pid) / f"kona-v2.1-{resolved_pid}.dts"
     if not dts_entry.is_file():
         raise SystemExit(f"GATE FAIL: missing in-tree DTS entry: {dts_entry}")
 
@@ -137,7 +278,7 @@ def build_dtb(
         text=True,
     )
     metadata = parse_dts_metadata(output_dts)
-    require_dts_identity(metadata, profile["stock"]["dtb"]["metadata"], "built DTB")
+    require_dts_identity(metadata, expected_meta, "built DTB")
     root = parse_dts(output_dts)
     gate_migrated_dt(root, expect_psci_cpuidle=enable_psci_cpuidle)
     if disable_gpu_coresight:
@@ -167,10 +308,11 @@ def build_dtb(
     report = {
         "schema_version": 2,
         "source_mode": "in-tree-dts",
-        "target": board,
-        "project_id": project_id,
-        "ab_slots": profile["ab_slots"],
-        "partition": profile["partition"],
+        "target": resolved_board,
+        "project_id": resolved_pid,
+        "device_name": spec["device_name"],
+        "ab_slots": ab_slots,
+        "partition": partition,
         "dts_entry": str(dts_entry.relative_to(REPO_ROOT)),
         "out_dtb": str(out_dtb),
         "out_dtb_size": out_dtb.stat().st_size,
@@ -202,7 +344,12 @@ def build_dtb(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--board", required=True, choices=("findx3", "kebab"))
+    ap.add_argument("--list", action="store_true", help="list all supported in-tree SM8250 projects")
+    ap.add_argument("--all", action="store_true", help="build all supported in-tree SM8250 DTBs")
+    ap.add_argument("--board", choices=tuple(sorted(BOARD_TO_PROJECT)))
+    ap.add_argument("--project", type=int, choices=tuple(sorted(IN_TREE_PROJECTS)),
+                    help="numeric Oplus project ID (e.g. 20061, 19805, 19811, 21619)")
+    ap.add_argument("--out-dir", type=Path, help="output directory for --all (default: out/dtb)")
     ap.add_argument("--out-dtb", type=Path, help="defaults to out/<board>/dtb/kona-v2.1-<project_id>.dtb")
     ap.add_argument("--report", type=Path, help="defaults to dtb-report.json next to --out-dtb")
     ap.add_argument("--dtc", type=str)
@@ -216,14 +363,54 @@ def main() -> None:
     ap.add_argument("--kernel-config", type=Path)
     args = ap.parse_args()
 
-    profile = profile_for(args.board)
-    project_id = int(profile["project_id"])
-    out_dtb = args.out_dtb or (REPO_ROOT / "out" / args.board / "dtb" / f"kona-v2.1-{project_id}.dtb")
-    report_path = args.report or (out_dtb.parent / "dtb-report.json")
+    if args.list:
+        for pid, spec in sorted(IN_TREE_PROJECTS.items()):
+            locked = "profile-locked" if spec["profile_locked"] else "dt-only"
+            print(f"{pid}: board={spec['board']} ({spec['device_name']}) [{locked}]")
+        return
+
     apss_param = int(args.cpuidle_apss_param, 0) if args.cpuidle_apss_param is not None else None
 
+    if args.all:
+        if args.board or args.project or args.out_dtb or args.report or args.stock_dtbo:
+            ap.error("--all cannot be combined with --board, --project, --out-dtb, --report, or --stock-dtbo")
+        out_dir = args.out_dir or (REPO_ROOT / "out" / "dtb")
+        reports = []
+        for pid in sorted(IN_TREE_PROJECTS):
+            out_dtb = out_dir / f"kona-v2.1-{pid}.dtb"
+            rep_path = out_dir / f"dtb-report-{pid}.json"
+            reports.append(
+                build_dtb(
+                    project_id=pid,
+                    out_dtb=out_dtb,
+                    report_path=rep_path,
+                    dtc_bin=args.dtc,
+                    cpp_bin=args.cpp,
+                    fdtoverlay_bin=args.fdtoverlay,
+                    enable_psci_cpuidle=args.enable_psci_cpuidle,
+                    cpuidle_apss_param=apss_param,
+                    disable_gpu_coresight=args.disable_gpu_coresight,
+                    kernel_config=args.kernel_config,
+                    kdir=args.kdir,
+                )
+            )
+        print(json.dumps({"count": len(reports), "reports": reports}, indent=2))
+        return
+
+    if args.board is None and args.project is None:
+        ap.error("one of --board, --project, --all, or --list is required")
+
+    resolved_board, resolved_pid, _ = resolve_target(board=args.board, project_id=args.project)
+    out_dtb = args.out_dtb or (
+        (args.out_dir / f"kona-v2.1-{resolved_pid}.dtb")
+        if args.out_dir is not None
+        else (REPO_ROOT / "out" / resolved_board / "dtb" / f"kona-v2.1-{resolved_pid}.dtb")
+    )
+    report_path = args.report or (out_dtb.parent / "dtb-report.json")
+
     report = build_dtb(
-        board=args.board,
+        board=resolved_board,
+        project_id=resolved_pid,
         out_dtb=out_dtb,
         report_path=report_path,
         dtc_bin=args.dtc,
