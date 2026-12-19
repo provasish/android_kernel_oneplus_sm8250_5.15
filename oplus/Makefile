@@ -26,6 +26,18 @@ DEFAULT_OPLUS_SUBDIRS += cdsp_boot
 
 DEFAULT_OPLUS_SUBDIRS += reboot_mode
 
+DEFAULT_OPLUS_SUBDIRS += boot_mode
+
+DEFAULT_OPLUS_SUBDIRS += device_info
+
+DEFAULT_OPLUS_SUBDIRS += touchpanel_common
+
+DEFAULT_OPLUS_SUBDIRS += hans
+
+DEFAULT_OPLUS_SUBDIRS += cmdline_parser
+
+DEFAULT_OPLUS_SUBDIRS += fw_update
+
 DEFAULT_OPLUS_SUBDIRS += horae_shell_temp
 
 DEFAULT_OPLUS_SUBDIRS += mm_osvelte

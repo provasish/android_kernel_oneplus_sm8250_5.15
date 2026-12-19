@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := oplus_project.o
+ccflags-y += -I$(src)/include -DCONFIG_OPLUS_COMMON_SOFT=1 -DCONFIG_OPLUS_SYSTEM_KERNEL_QCOM=1

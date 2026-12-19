@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += oplus_bsp_fw_update.o
+oplus_bsp_fw_update-y := kernelFwUpdate.o
+ccflags-y += -I$(src)
