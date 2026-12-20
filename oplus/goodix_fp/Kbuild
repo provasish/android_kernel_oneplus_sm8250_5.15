@@ -6,3 +6,6 @@ oplus_fp_common-objs := oplus_fp_common/oplus_fp_common.o oplus_fp_common/finger
 
 obj-m += goodix_optical_fp.o
 goodix_optical_fp-objs := goodix_optical_fp/gf_spi.o goodix_optical_fp/gf_platform.o goodix_optical_fp/gf_netlink.o
+
+obj-m += jiiov_optical_fp.o
+jiiov_optical_fp-objs := jiiov_optical_fp/jiiov_platform.o jiiov_optical_fp/jiiov_netlink.o
