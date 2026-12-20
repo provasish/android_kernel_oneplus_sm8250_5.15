@@ -29,6 +29,7 @@ FEATURE_NAMES = (
     "OPLUS_FEATURE_KMSG_WB",
     "OPLUS_FEATURE_TOUCH_SYNA",
     "OPLUS_FEATURE_TOUCH_SEC",
+    "OPLUS_FEATURE_TOUCH_FOCAL",
     "OPLUS_FEATURE_CHG_2S_65W",
     "OPLUS_FEATURE_CHG_1S_30W",
     "OPLUS_FEATURE_WIRELESS_CHG",
@@ -54,8 +55,8 @@ def load_profiles():
         fail("cannot load target profile {}: {}".format(PROFILE_PATH, error))
     if data.get("schema_version") != 1 or not isinstance(data.get("targets"), dict):
         fail("unsupported or malformed target profile schema")
-    if set(data["targets"]) != {"findx3", "kebab"}:
-        fail("target profile must define exactly findx3 and kebab")
+    if set(data["targets"]) != {"findx3", "kebab", "rmx3371"}:
+        fail("target profile must define exactly findx3, kebab and rmx3371")
     return data["targets"]
 
 
@@ -437,7 +438,7 @@ def print_target_info(target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="list read-only target profiles")
-    parser.add_argument("--target", choices=("findx3", "kebab"))
+    parser.add_argument("--target", choices=("findx3", "kebab", "rmx3371"))
     parser.add_argument("--check-environment", action="store_true")
     parser.add_argument("--info", action="store_true", help="print resolved identity and feature matrix")
     args = parser.parse_args()

@@ -1,0 +1,3 @@
+# Shared FocalTech touch cohort; keep focal_common before the IC driver.
+oplus_bsp_tp_focal_common.ko
+oplus_bsp_tp_ft3658u.ko

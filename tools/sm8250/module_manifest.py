@@ -16,7 +16,7 @@ from typing import Any
 
 SCHEMA = "sm8250.module-manifest"
 VERSION = 1
-TARGETS = {"findx3", "kebab"}
+TARGETS = {"findx3", "kebab", "rmx3371"}
 PARTITIONS = {"boot", "vendor"}
 MODULE_ROOT = "lib/modules/5.15"
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")

@@ -25,6 +25,7 @@ Usage: OPLUS_TARGET=<board> $0 <command> [args]
 Supported OPLUS_TARGET boards:
   findx3    OPPO Find X3 (PEDM00, Project 20061, A-only)
   kebab     OnePlus 8T (KB2000, Project 19805, A/B)
+  rmx3371   Realme RMX3371 (Project 21623, A/B; info, dtb, modules and qcom-modules only)
 
 Commands:
   info              List targets, or print the selected target feature matrix
@@ -44,7 +45,7 @@ Environment overrides:
   OPLUS_TARGET, KDIR (verified core O= output), MODULES_OUT, CLANG_PATH,
   KERNEL_OUT, JOBS, DTC, CPP, FDTOVERLAY, STOCK_DIR, DTB_OUT_DIR, MIGRATION_DIR
   OPLUS_FEATURE_SELINUX_ENFORCING, OPLUS_FEATURE_KSU, OPLUS_FEATURE_KMSG_WB
-  OPLUS_FEATURE_TOUCH_SYNA, OPLUS_FEATURE_TOUCH_SEC
+  OPLUS_FEATURE_TOUCH_SYNA, OPLUS_FEATURE_TOUCH_SEC, OPLUS_FEATURE_TOUCH_FOCAL
   OPLUS_FEATURE_CHG_2S_65W, OPLUS_FEATURE_CHG_1S_30W, OPLUS_FEATURE_WIRELESS_CHG
   OPLUS_FEATURE_TRI_STATE_KEY, OPLUS_FEATURE_PM8008
 EOF
@@ -66,10 +67,11 @@ cmd_info() {
 
 require_explicit_target() {
 	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
-		echo "error: set OPLUS_TARGET explicitly to findx3 or kebab" >&2
+		echo "error: set OPLUS_TARGET explicitly to findx3, kebab or rmx3371" >&2
 		return 2
 	fi
-	if [[ "$REQUESTED_OPLUS_TARGET" != findx3 && "$REQUESTED_OPLUS_TARGET" != kebab ]]; then
+	if [[ "$REQUESTED_OPLUS_TARGET" != findx3 && "$REQUESTED_OPLUS_TARGET" != kebab &&
+	      "$REQUESTED_OPLUS_TARGET" != rmx3371 ]]; then
 		echo "error: unsupported OPLUS_TARGET: $REQUESTED_OPLUS_TARGET" >&2
 		return 2
 	fi
@@ -342,13 +344,14 @@ cmd_modules() {
 		esac
 	done
 	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
-		echo "error: set OPLUS_TARGET explicitly to findx3 or kebab" >&2
+		echo "error: set OPLUS_TARGET explicitly to findx3, kebab or rmx3371" >&2
 		return 2
 	fi
 	local target="$REQUESTED_OPLUS_TARGET"
 	case "$target" in
 	findx3) local project_id=20061 ;;
 	kebab) local project_id=19805 ;;
+	rmx3371) local project_id=21623 ;;
 	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
 	esac
 	if [[ "${OPLUS_FEATURE_KMSG_WB:-yes}" != yes ]]; then
@@ -603,13 +606,14 @@ cmd_qcom_modules() {
 		esac
 	done
 	if [[ -z "$REQUESTED_OPLUS_TARGET" ]]; then
-		echo "error: set OPLUS_TARGET explicitly to findx3 or kebab" >&2
+		echo "error: set OPLUS_TARGET explicitly to findx3, kebab or rmx3371" >&2
 		return 2
 	fi
 	local target="$REQUESTED_OPLUS_TARGET"
 	case "$target" in
 	findx3) local project_id=20061 ;;
 	kebab) local project_id=19805 ;;
+	rmx3371) local project_id=21623 ;;
 	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
 	esac
 	if [[ -z "${KDIR:-}" ]]; then
@@ -828,6 +832,7 @@ cmd_dtb() {
 	case "$target" in
 	findx3) project_id=20061 ;;
 	kebab)  project_id=19805 ;;
+	rmx3371) project_id=21623 ;;
 	*) echo "error: unsupported OPLUS_TARGET: $target" >&2; return 2 ;;
 	esac
 	out_dir="${out_dir:-$ROOT_DIR/out/$target/dtb}"

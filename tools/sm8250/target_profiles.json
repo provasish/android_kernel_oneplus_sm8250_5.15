@@ -138,6 +138,39 @@
           }
         }
       }
+    },
+    "rmx3371": {
+      "board_name": "rmx3371",
+      "device_model": "RMX3371",
+      "project_id": 21623,
+      "ab_slots": 1,
+      "partition": "kernel_log",
+      "panel_family": "ams662zs01",
+      "packaging_donors": [],
+      "stock": {
+        "boot_images": [],
+        "dtbo_images": [],
+        "dtb": {
+          "index": 0,
+          "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x5477>"
+          }
+        },
+        "dtbo": {
+          "index": 9,
+          "count": 11,
+          "sha256": "280135fd543a978d635b742be4fcc935ee1490db9c51beeff997ea0817196cf6",
+          "size": 715315,
+          "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona MTP",
+            "qcom,board-id": "<0x10008 0x00>",
+            "oplus,dtsi_no": "<0x5477>"
+          }
+        }
+      }
     }
   }
 }

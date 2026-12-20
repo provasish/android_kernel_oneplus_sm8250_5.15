@@ -80,7 +80,7 @@ def main():
     parser.add_argument("--kernel-out", required=True)
     parser.add_argument("--module-out", required=True)
     parser.add_argument("--source-copy", required=True)
-    parser.add_argument("--target", choices=("findx3", "kebab"), required=True)
+    parser.add_argument("--target", choices=("findx3", "kebab", "rmx3371"), required=True)
     parser.add_argument("--core-identity", required=True)
     parser.add_argument("--clang-path", required=True)
     parser.add_argument("--tree", choices=("oplus", "qcom"), default="oplus")
@@ -113,7 +113,7 @@ def main():
         fail("module metadata source copy path does not match")
     if Path(required(metadata, "clang_path")).resolve() != Path(args.clang_path).resolve():
         fail("module metadata clang path does not match the core toolchain")
-    expected_project = {"findx3": "20061", "kebab": "19805"}[args.target]
+    expected_project = {"findx3": "20061", "kebab": "19805", "rmx3371": "21623"}[args.target]
     if required(metadata, "project_id") != expected_project:
         fail("module metadata project ID does not match the target board")
     core_metadata = read_kv(kernel_out / "build-metadata.txt")

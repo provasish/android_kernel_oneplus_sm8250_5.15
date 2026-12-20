@@ -1,0 +1,4 @@
+# Realme RMX3371 (21623) incremental vendor modules
+# JIIOV under-display fingerprint. The phone ships with either this sensor or
+# the Goodix one; each driver checks the sensor ID pin and backs off.
+jiiov_optical_fp.ko
