@@ -40,9 +40,14 @@ struct device *soc_device_to_device(struct soc_device *soc);
 #ifdef CONFIG_SOC_BUS
 const struct soc_device_attribute *soc_device_match(
 	const struct soc_device_attribute *matches);
+size_t soc_device_get_hardware_name(char *buf, size_t size);
 #else
 static inline const struct soc_device_attribute *soc_device_match(
 	const struct soc_device_attribute *matches) { return NULL; }
+static inline size_t soc_device_get_hardware_name(char *buf, size_t size)
+{
+	return 0;
+}
 #endif
 
 #endif /* __SOC_BUS_H */
