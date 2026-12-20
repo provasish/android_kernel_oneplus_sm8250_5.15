@@ -6,3 +6,11 @@
 / {
 	oplus,project-id = <21623>;
 };
+
+/*
+ * The main camera asks for exactly 1.1 V, the limit of this rail. The PMIC can
+ * only be set to 1.104 V, which the stock driver writes. Let 5.15 accept it.
+ */
+&L2P {
+	oplus,pm8008-nominal-max;
+};
