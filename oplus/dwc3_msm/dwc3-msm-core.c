@@ -3956,7 +3956,7 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse)
 	ret = dwc3_msm_prepare_suspend(mdwc, force_power_collapse);
 	if (ret) {
 		mutex_unlock(&mdwc->suspend_resume_mutex);
-		if (mdwc->in_host_mode && dwc)
+		if (mdwc->in_host_mode && dwc && dwc->xhci)
 			pm_request_resume(&dwc->xhci->dev);
 
 		return ret;
@@ -5223,7 +5223,7 @@ static ssize_t xhci_test_store(struct device *dev,
 
 	dwc = platform_get_drvdata(mdwc->dwc3);
 	cur_role = dwc3_msm_get_role(mdwc);
-	if (cur_role != USB_ROLE_HOST) {
+	if (cur_role != USB_ROLE_HOST || !dwc || !dwc->xhci) {
 		dev_err(dev, "USB is not in host mode\n");
 		return count;
 	}
@@ -5643,6 +5643,11 @@ static int dwc3_msm_core_init(struct dwc3_msm *mdwc)
 		dev_err(mdwc->dev, "failed to find dwc3 drd role switch\n");
 		ret = PTR_ERR(mdwc->dwc3_drd_sw);
 		goto depopulate;
+	}
+	if (!mdwc->dwc3_drd_sw && mdwc->dr_mode == USB_DR_MODE_OTG) {
+		dev_warn(mdwc->dev,
+			 "dwc3 core missing usb-role-switch (dwc->dr_mode=%d); OTG host mode disabled\n",
+			 dwc->dr_mode);
 	}
 
 	mdwc->dwc3_pm_ops = kzalloc(sizeof(struct dev_pm_ops), GFP_ATOMIC);
@@ -6402,7 +6407,7 @@ static int dwc3_msm_host_notifier(struct notifier_block *nb,
 	 * i.e. dwc -> xhci -> root_hub -> udev
 	 * root_hub's udev->parent==NULL, so traverse struct device hierarchy
 	 */
-	if (udev->parent && !udev->parent->parent &&
+	if (dwc && dwc->xhci && udev->parent && !udev->parent->parent &&
 			udev->dev.parent->parent == &dwc->xhci->dev) {
 		if (event == USB_DEVICE_ADD) {
 			if (!dwc3_msm_is_ss_rhport_connected(mdwc)) {
@@ -6536,7 +6541,18 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 #endif
 	u32 reg;
 
+	if (!dwc) {
+		dev_err(mdwc->dev, "%s: dwc3 drvdata not ready\n", __func__);
+		return -ENODEV;
+	}
+
 	if (on) {
+		if (!mdwc->dwc3_drd_sw || dwc->dr_mode != USB_DR_MODE_OTG) {
+			dev_err(mdwc->dev,
+				"%s: refusing host start without dwc3 usb-role-switch (dr_mode=%d)\n",
+				__func__, dwc->dr_mode);
+			return -ENODEV;
+		}
 		dev_dbg(mdwc->dev, "%s: turn on host\n", __func__);
 		mdwc->hs_phy->flags |= PHY_HOST_MODE;
 		dbg_event(0xFF, "hs_phy_flag:", mdwc->hs_phy->flags);
@@ -6608,6 +6624,27 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 		usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_HOST);
 		if (dwc->dr_mode == USB_DR_MODE_OTG)
 			flush_work(&dwc->drd_work);
+		if (!dwc->xhci) {
+			dev_err(mdwc->dev,
+				"%s: dwc3 failed to instantiate xhci; aborting host mode\n",
+				__func__);
+			usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_DEVICE);
+			if (dwc->dr_mode == USB_DR_MODE_OTG)
+				flush_work(&dwc->drd_work);
+			usb_unregister_notify(&mdwc->host_nb);
+			usb_phy_notify_disconnect(mdwc->hs_phy, USB_SPEED_HIGH);
+			if (mdwc->ss_phy->flags & PHY_HOST_MODE) {
+				usb_phy_notify_disconnect(mdwc->ss_phy, USB_SPEED_SUPER);
+				mdwc->ss_phy->flags &= ~PHY_HOST_MODE;
+			}
+			usb_redriver_notify_disconnect(mdwc->redriver);
+			mdwc->hs_phy->flags &= ~PHY_HOST_MODE;
+			pm_runtime_put_sync_autosuspend(mdwc->dev);
+			if (mdwc->wcd_usbss)
+				wcd_usbss_switch_update(WCD_USBSS_USB,
+							WCD_USBSS_CABLE_DISCONNECT);
+			return -ENODEV;
+		}
 		dwc3_msm_override_pm_ops(&dwc->xhci->dev, mdwc->xhci_pm_ops, true);
 		mdwc->in_host_mode = true;
 		pm_runtime_use_autosuspend(&dwc->xhci->dev);
@@ -6678,7 +6715,8 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 			dwc3_msm_clear_dp_only_params(mdwc);
 		}
 
-		usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_DEVICE);
+		if (mdwc->dwc3_drd_sw)
+			usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_DEVICE);
 		if (dwc->dr_mode == USB_DR_MODE_OTG)
 			flush_work(&dwc->drd_work);
 
@@ -6801,7 +6839,8 @@ static int dwc3_otg_start_peripheral(struct dwc3_msm *mdwc, int on)
 					DWC31_LINK_LU3LFPSRXTIM(0)));
 		}
 
-		usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_DEVICE);
+		if (mdwc->dwc3_drd_sw)
+			usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_DEVICE);
 		cpu_latency_qos_add_request(&mdwc->pm_qos_req_dma,
 					    PM_QOS_DEFAULT_VALUE);
 		clk_set_rate(mdwc->core_clk, mdwc->core_clk_rate);
@@ -7080,7 +7119,7 @@ static void dwc3_otg_sm_work(struct work_struct *w)
 			dwc3_otg_start_host(mdwc, 0);
 			mdwc->drd_state = DRD_STATE_IDLE;
 			work = true;
-		} else if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_HOST) {
+		} else if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_HOST && dwc->xhci) {
 			dev_dbg(mdwc->dev, "still in a_host state. Resuming root hub.\n");
 			dbg_event(0xFF, "XHCIResume", 0);
 			ret = pm_runtime_resume(&dwc->xhci->dev);

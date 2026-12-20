@@ -347,30 +347,36 @@ static void smblib_notify_device_mode(struct smb_charger *chg, bool enable)
 	extcon_set_state_sync(chg->extcon, EXTCON_USB, enable);
 }
 
+static bool smb5_has_external_mp2650(void);
+
 static void smblib_notify_usb_host(struct smb_charger *chg, bool enable)
 {
 	int rc = 0;
 
 	if (enable) {
-		smblib_dbg(chg, PR_OTG, "enabling VBUS in OTG mode\n");
-		rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
-					OTG_EN_BIT, OTG_EN_BIT);
-		if (rc < 0) {
-			smblib_err(chg,
-				"Couldn't enable VBUS in OTG mode rc=%d\n", rc);
-			return;
+		if (!smb5_has_external_mp2650()) {
+			smblib_dbg(chg, PR_OTG, "enabling VBUS in OTG mode\n");
+			rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
+						OTG_EN_BIT, OTG_EN_BIT);
+			if (rc < 0) {
+				smblib_err(chg,
+					"Couldn't enable VBUS in OTG mode rc=%d\n", rc);
+				return;
+			}
 		}
 
 		smblib_notify_extcon_props(chg, EXTCON_USB_HOST);
 	} else {
-		smblib_dbg(chg, PR_OTG, "disabling VBUS in OTG mode\n");
-		rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
-					OTG_EN_BIT, 0);
-		if (rc < 0) {
-			smblib_err(chg,
-				"Couldn't disable VBUS in OTG mode rc=%d\n",
-				rc);
-			return;
+		if (!smb5_has_external_mp2650()) {
+			smblib_dbg(chg, PR_OTG, "disabling VBUS in OTG mode\n");
+			rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
+						OTG_EN_BIT, 0);
+			if (rc < 0) {
+				smblib_err(chg,
+					"Couldn't disable VBUS in OTG mode rc=%d\n",
+					rc);
+				return;
+			}
 		}
 	}
 
