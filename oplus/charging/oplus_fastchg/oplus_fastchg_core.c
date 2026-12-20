@@ -554,14 +554,29 @@ static ssize_t online_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(online);
 
+static int oplus_get_effective_ibus_ma(void)
+{
+	int ibus;
+
+	/*
+	 * During SuperVOOC 10V direct charge, MP2650 is bypassed (susp=1), so
+	 * its IBUS ADC only reads ~20mA quiescent draw. In 2S direct charge,
+	 * adapter input current closely tracks pack charging current.
+	 */
+	if (g_oplus_chg.sv_ing &&
+	    g_oplus_chg.protocol_type == OPLUS_CHG_SUBTYPE_SVOOC)
+		return max(0, g_oplus_chg.telem.ibatt_ma);
+
+	ibus = g_oplus_chg.mp2650_ready ? oplus_mp2650_get_ibus_ma() : -ENODEV;
+	if (ibus < 0)
+		ibus = g_oplus_chg.telem.usb_ibus_ma;
+	return max(0, ibus);
+}
+
 static ssize_t input_current_now_show(struct device *dev,
 				      struct device_attribute *attr, char *buf)
 {
-	int ibus = oplus_mp2650_get_ibus_ma();
-
-	if (ibus < 0)
-		ibus = g_oplus_chg.telem.usb_ibus_ma;
-	return sysfs_emit(buf, "%d\n", ibus);
+	return sysfs_emit(buf, "%d\n", oplus_get_effective_ibus_ma());
 }
 static DEVICE_ATTR_RO(input_current_now);
 
@@ -849,11 +864,7 @@ static const struct proc_ops oplus_hmac_proc_ops = {
 
 static int oplus_ibus_proc_show(struct seq_file *m, void *v)
 {
-	int ibus = g_oplus_chg.mp2650_ready ? oplus_mp2650_get_ibus_ma() : 0;
-
-	if (ibus < 0)
-		ibus = 0;
-	seq_printf(m, "%d\n", ibus);
+	seq_printf(m, "%d\n", oplus_get_effective_ibus_ma());
 	return 0;
 }
 
@@ -869,6 +880,24 @@ static const struct proc_ops oplus_ibus_proc_ops = {
 	.proc_release = single_release,
 };
 
+static int oplus_zero_proc_show(struct seq_file *m, void *v)
+{
+	seq_puts(m, "0\n");
+	return 0;
+}
+
+static int oplus_zero_proc_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, oplus_zero_proc_show, NULL);
+}
+
+static const struct proc_ops oplus_zero_proc_ops = {
+	.proc_open = oplus_zero_proc_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
 static void oplus_create_charger_proc(void)
 {
 	oplus_proc_charger_dir = proc_mkdir("charger", NULL);
@@ -876,14 +905,18 @@ static void oplus_create_charger_proc(void)
 		return;
 	proc_create("hmac", 0444, oplus_proc_charger_dir, &oplus_hmac_proc_ops);
 	proc_create("input_current_now", 0444, oplus_proc_charger_dir, &oplus_ibus_proc_ops);
+	proc_create("passedchg", 0444, oplus_proc_charger_dir, &oplus_zero_proc_ops);
+	proc_create("passedchg_reset_count", 0444, oplus_proc_charger_dir, &oplus_zero_proc_ops);
 }
 
 static void oplus_destroy_charger_proc(void)
 {
 	if (!oplus_proc_charger_dir)
 		return;
-	remove_proc_entry("hmac", oplus_proc_charger_dir);
+	remove_proc_entry("passedchg_reset_count", oplus_proc_charger_dir);
+	remove_proc_entry("passedchg", oplus_proc_charger_dir);
 	remove_proc_entry("input_current_now", oplus_proc_charger_dir);
+	remove_proc_entry("hmac", oplus_proc_charger_dir);
 	proc_remove(oplus_proc_charger_dir);
 	oplus_proc_charger_dir = NULL;
 }

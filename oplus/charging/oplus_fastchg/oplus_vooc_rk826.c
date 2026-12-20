@@ -142,6 +142,8 @@ struct oplus_rk826_dev {
 	int ramp_lvl;
 	int volt_taper_lvl;
 	int taper_cap_lvl;
+	u8 vlow_streak;
+	u8 unplug_debounce;
 	unsigned long early_full_until_jiffies;
 	u8 early_full_retries;
 	unsigned long unplug_since_jiffies;
@@ -378,24 +380,44 @@ static int rk826_compute_current_level(struct oplus_rk826_dev *rk,
 	}
 
 	/*
-	 * Adaptive IR-aware soft-start + monotonic voltage ceiling for 2S 4.45V/cell pack:
-	 * ramps smoothly on low-IR packs and holds max safe level without tripping RK826 0x5a.
+	 * Adaptive IR-aware soft-start + immediate voltage ceiling with safe
+	 * hysteresis recovery for 2S 4.45V/cell packs:
+	 * - Immediately caps current when pack/cell voltage approaches 4.45V/cell
+	 *   so aged/high-IR cells do not overshoot into RK826 0x5a (early full).
+	 * - Allows slow +1 recovery only when SOC <= 75% and voltage stays below
+	 *   8550 mV for 3 consecutive samples (healthy pack recovering from a brief
+	 *   handshake transient).
 	 */
 	{
 		int vcheck = t->cells_valid ?
 			     max(t->vpack_mv, t->vcell_max_mv * OPLUS_CELL_COUNT) :
 			     t->vpack_mv;
 
-		if (vcheck < 8620 && rk->ramp_lvl < cap_lvl)
-			rk->ramp_lvl++;
-		else if (vcheck >= 8860)
+		if (vcheck >= 8860) {
+			rk->vlow_streak = 0;
 			rk->volt_taper_lvl = min(rk->volt_taper_lvl, 1);
-		else if (vcheck >= 8800)
+		} else if (vcheck >= 8800) {
+			rk->vlow_streak = 0;
 			rk->volt_taper_lvl = min(rk->volt_taper_lvl, 2);
-		else if (vcheck >= 8740)
+		} else if (vcheck >= 8740) {
+			rk->vlow_streak = 0;
 			rk->volt_taper_lvl = min(rk->volt_taper_lvl, 3);
-		else if (vcheck >= 8680)
+		} else if (vcheck >= 8680) {
+			rk->vlow_streak = 0;
 			rk->volt_taper_lvl = min(rk->volt_taper_lvl, 4);
+		} else {
+			if (vcheck < 8620 && t->ibatt_ma >= 500 && rk->ramp_lvl < cap_lvl)
+				rk->ramp_lvl++;
+			if (vcheck < 8550 && t->ibatt_ma >= 500 && t->soc <= 75) {
+				if (++rk->vlow_streak >= 3) {
+					if (rk->volt_taper_lvl < cap_lvl)
+						rk->volt_taper_lvl++;
+					rk->vlow_streak = 0;
+				}
+			} else {
+				rk->vlow_streak = 0;
+			}
+		}
 	}
 	if (rk->ramp_lvl > 0)
 		lvl = min(lvl, rk->ramp_lvl);
@@ -450,8 +472,10 @@ static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *re
 	rk->adapter_model_pending = false;
 	rk->normalchg_disabled = false;
 	rk->w_soc_temp_to_mcu = false;
-	rk->ramp_lvl = 3;
+	rk->ramp_lvl = 1;
 	rk->volt_taper_lvl = rk->strategy_normal_cur;
+	rk->vlow_streak = 0;
+	rk->unplug_debounce = 0;
 
 	oplus_bms_set_allow_reading(true);
 	g_oplus_chg.allow_i2c_reading = true;
@@ -578,8 +602,10 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		if (rk->ws)
 			__pm_stay_awake(rk->ws);
 		rk->pre_ret_info = rk->strategy_normal_cur;
-		rk->ramp_lvl = 3;
+		rk->ramp_lvl = 1;
 		rk->volt_taper_lvl = rk->strategy_normal_cur;
+		rk->vlow_streak = 0;
+		rk->unplug_debounce = 0;
 		rk->normalchg_disabled = false;
 		rk->adapter_model_pending = (rk->vooc_version >= 5);
 		g_oplus_chg.allow_i2c_reading = false;
@@ -784,8 +810,14 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		return;
 	}
 
-	/* If unplugged, return D+/D- to NORMAL_CHARGER_MODE; debounce 3s before clearing sv_to_normal */
+	/* If unplugged, return D+/D- to NORMAL_CHARGER_MODE; debounce 1 tick during active SVOOC */
 	if (!t->usb_present) {
+		if (g_oplus_chg.sv_active && rk->unplug_debounce < 1) {
+			rk->unplug_debounce++;
+			oplus_chg_kick_monitor_now();
+			mutex_unlock(&rk->proto_lock);
+			return;
+		}
 		if (g_oplus_chg.sv_active || rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
 			rk826_exit_fastchg_locked(rk, "usb_unplug", false, false);
 		if (!rk->unplug_since_jiffies)
@@ -800,6 +832,7 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
+	rk->unplug_debounce = 0;
 	rk->unplug_since_jiffies = 0;
 
 	/* Never disrupt PC USB (SDP) data connection */
