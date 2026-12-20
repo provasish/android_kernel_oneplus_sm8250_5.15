@@ -10970,7 +10970,11 @@ static enum led_brightness aw8697_haptic_brightness_get(struct led_classdev *cde
     return aw8697->amplitude;
 }
 
-static void aw8697_haptic_brightness_set(struct led_classdev *cdev,
+/*
+ * This takes a mutex and talks I2C, so it must be the blocking LED callback:
+ * the transient trigger turns the vibrator off from a timer.
+ */
+static int aw8697_haptic_brightness_set(struct led_classdev *cdev,
                 enum led_brightness level)
 {
     int rtp_is_going_on = 0;
@@ -10980,7 +10984,7 @@ static void aw8697_haptic_brightness_set(struct led_classdev *cdev,
     rtp_is_going_on = aw8697_haptic_juge_RTP_is_going_on(aw8697);
     if (rtp_is_going_on)
     {
-        return ;
+        return 0;
     }
 
     aw8697->amplitude = level;
@@ -10995,6 +10999,7 @@ static void aw8697_haptic_brightness_set(struct led_classdev *cdev,
 
     mutex_unlock(&aw8697->lock);
 
+    return 0;
 }
 #endif
 
@@ -13429,7 +13434,7 @@ static int aw8697_vibrator_init(struct aw8697 *aw8697)
 #else
     aw8697->cdev.name = "vibrator";
     aw8697->cdev.brightness_get = aw8697_haptic_brightness_get;
-    aw8697->cdev.brightness_set = aw8697_haptic_brightness_set;
+    aw8697->cdev.brightness_set_blocking = aw8697_haptic_brightness_set;
 
     ret = devm_led_classdev_register(&aw8697->i2c->dev, &aw8697->cdev);
     if (ret < 0){
