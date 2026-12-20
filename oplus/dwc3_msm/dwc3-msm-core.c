@@ -6927,6 +6927,8 @@ static void dwc3_msm_iommu_get_domain(struct dwc3_msm *mdwc,
 				struct iommu_domain *dwc3_msm_domain)
 {
 	dwc3_msm_domain = iommu_get_domain_for_dev(&mdwc->dwc3->dev);
+	if (!dwc3_msm_domain)
+		dwc3_msm_domain = iommu_get_domain_for_dev(mdwc->dev);
 
 	if (dwc3_msm_domain) {
 		iommu_set_fault_handler(dwc3_msm_domain,
