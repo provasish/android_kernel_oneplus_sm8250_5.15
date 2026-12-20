@@ -256,6 +256,8 @@ int mode_switch_health(struct touchpanel_data *ts, work_mode mode, int flag)
 
 void operate_mode_switch(struct touchpanel_data *ts)
 {
+	int ret = 0;
+
 	if (!ts->ts_ops->mode_switch) {
 		TP_INFO(ts->tp_index, "not support ts_ops->mode_switch callback\n");
 		return;
@@ -265,8 +267,13 @@ void operate_mode_switch(struct touchpanel_data *ts)
 	if (ts->is_suspended) {
 		if (TP_ALL_GESTURE_SUPPORT) {
 			if (TP_ALL_GESTURE_ENABLE) {
-				mode_switch_health(ts, MODE_GESTURE, ts->gesture_enable
+				ret = mode_switch_health(ts, MODE_GESTURE, ts->gesture_enable
 							|| ts->fp_enable);
+				if (ret < 0) {
+					TP_INFO(ts->tp_index, "%s: MODE_GESTURE failed (%d), aborting remaining suspend mode switches\n",
+						__func__, ret);
+					return;
+				}
 				mode_switch_health(ts, MODE_NORMAL, true);
 
 				if (ts->fingerprint_underscreen_support) {
@@ -4763,7 +4770,7 @@ static void tp_suspend_direct(struct touchpanel_data *ts)
 	mutex_lock(&ts->mutex);
 
 	if (!ts->is_suspended) {
-		ts->is_suspended = 1;
+		WRITE_ONCE(ts->is_suspended, 1);
 		ts->suspend_state = TP_SUSPEND_COMPLETE;
 
 	} else {
@@ -4780,6 +4787,11 @@ static void tp_suspend_direct(struct touchpanel_data *ts)
 	/*step4:cancel esd test*/
 	if (ts->esd_handle_support) {
 		esd_handle_switch(&ts->esd_info, false);
+	}
+
+	if (!ts->bus_ready) {
+		TP_INFO(ts->tp_index, "%s: bus not ready, skip suspend mode switches\n", __func__);
+		goto EXIT;
 	}
 
 
@@ -4893,30 +4905,47 @@ static void tp_resume(struct device *dev)
 	struct device_node *src_chip_np = NULL;
 	int i = 0;
 	TP_INFO(ts->tp_index, "%s start.\n", __func__);
-	if (!ts->is_suspended && (!ts->in_aod_flag && !ts->out_aod_flag)) {
+	if (!READ_ONCE(ts->is_suspended) && (!ts->in_aod_flag && !ts->out_aod_flag)) {
 		TP_INFO(ts->tp_index, "%s: do not resume twice.\n", __func__);
 		goto NO_NEED_RESUME;
 	}
 
 	touchpanel_trusted_touch_completion(ts);
 
-	ts->is_suspended = 0;
+	if (READ_ONCE(ts->loading_fw)) {
+		WRITE_ONCE(ts->is_suspended, 0);
+		ts->suspend_state = TP_RESUME_COMPLETE;
+		ts->disable_gesture_ctrl = false;
+		goto NO_NEED_RESUME;
+	}
+
+	mutex_lock(&ts->mutex);
+	if (!ts->is_suspended && (!ts->in_aod_flag && !ts->out_aod_flag)) {
+		TP_INFO(ts->tp_index, "%s: do not resume twice.\n", __func__);
+		mutex_unlock(&ts->mutex);
+		goto NO_NEED_RESUME;
+	}
+
+	WRITE_ONCE(ts->is_suspended, 0);
 	ts->suspend_state = TP_RESUME_COMPLETE;
 	ts->disable_gesture_ctrl = false;
 
 	if (ts->loading_fw) {
+		mutex_unlock(&ts->mutex);
 		goto NO_NEED_RESUME;
 	}
 
 	/*free irq at first*/
 	if (!(ts->tp_ic_type == TYPE_TDDI_TCM && ts->is_noflash_ic)  && !ts->out_aod_flag) {
 		if (ts->int_mode == UNBANNABLE) {
-			mutex_lock(&ts->mutex);
-		}
-		devm_free_irq(ts->dev, ts->irq, ts);
-		if (ts->int_mode == UNBANNABLE) {
+			devm_free_irq(ts->dev, ts->irq, ts);
 			mutex_unlock(&ts->mutex);
+		} else {
+			mutex_unlock(&ts->mutex);
+			devm_free_irq(ts->dev, ts->irq, ts);
 		}
+	} else {
+		mutex_unlock(&ts->mutex);
 	}
 
 	if (ts->tp_ic_type == TYPE_TDDI_TCM && ts->is_noflash_ic) {
@@ -5021,10 +5050,26 @@ static void speedup_resume(struct work_struct *work)
 	/*step3:Reset IC && switch work mode, ft8006 is reset by lcd, no more reset needed*/
 	if (!ts->skip_reset_in_resume && !ts->fp_info.touch_state) {
 		if (!ts->lcd_trigger_load_tp_fw_support) {
+			if (!ts->bus_ready) {
+				long wait_ret = wait_event_interruptible_timeout(ts->wait,
+						ts->bus_ready, msecs_to_jiffies(300));
+				TP_INFO(ts->tp_index, "%s: wait bus_ready done (bus_ready=%d, rem=%ld)\n",
+					__func__, ts->bus_ready, wait_ret);
+			}
 			if (ts->ts_ops->fingerprint_health_info && ts->fp_enable) {
 				ts->ts_ops->fingerprint_health_info(ts->chip_data);
 			}
-			ts->ts_ops->reset(ts->chip_data);
+			ret = ts->ts_ops->reset(ts->chip_data);
+			if (ret < 0 && ts->bus_ready) {
+				TP_INFO(ts->tp_index, "%s: reset failed (%d), retrying once\n",
+					__func__, ret);
+				msleep(20);
+				ret = ts->ts_ops->reset(ts->chip_data);
+				if (ret < 0) {
+					TP_INFO(ts->tp_index, "%s: reset retry failed (%d)\n",
+						__func__, ret);
+				}
+			}
 		}
 	}
 
@@ -5565,11 +5610,7 @@ OUT:
 		ts->monitor_data.pm_resume_count++;
 	}
 
-	if ((ts->black_gesture_support || ts->fingerprint_underscreen_support)) {
-		if ((ts->gesture_enable == 1 || ts->fp_enable)) {
-			wake_up_interruptible(&ts->wait);
-		}
-	}
+	wake_up_interruptible_all(&ts->wait);
 }
 EXPORT_SYMBOL(tp_pm_resume);
 
