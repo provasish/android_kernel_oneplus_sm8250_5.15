@@ -16,6 +16,7 @@
 #include <linux/qcom-geni-se.h>
 #include <linux/spinlock.h>
 
+#define SE_I2C_NOISE_CANCEL_CTL		0x234
 #define SE_I2C_TX_TRANS_LEN		0x26c
 #define SE_I2C_RX_TRANS_LEN		0x270
 #define SE_I2C_SCL_COUNTERS		0x278
@@ -82,6 +83,7 @@ struct geni_i2c_dev {
 	int err;
 	struct i2c_adapter adap;
 	struct completion done;
+	struct completion cancel_done;
 	struct completion abort_done;
 	struct completion rx_reset_done;
 	struct completion tx_reset_done;
@@ -91,8 +93,12 @@ struct geni_i2c_dev {
 	spinlock_t lock;
 	u32 clk_freq_out;
 	const struct geni_i2c_clk_fld *clk_fld;
+	u32 noise_rjct_scl;
+	u32 noise_rjct_sda;
+	bool noise_rjct_support;
 	int suspended;
 	int addr_nack;
+	bool need_bus_clear;
 	void *dma_buf;
 	size_t xfer_len;
 	dma_addr_t dma_addr;
@@ -138,7 +144,7 @@ struct geni_i2c_clk_fld {
  */
 static const struct geni_i2c_clk_fld geni_i2c_clk_map[] = {
 	{KHZ(100), 7, 10, 11, 26},
-	{KHZ(400), 2,  5, 12, 24},
+	{KHZ(400), 2,  7, 10, 24},
 	{KHZ(1000), 1, 3,  9, 18},
 };
 
@@ -170,6 +176,14 @@ static void qcom_geni_i2c_conf(struct geni_i2c_dev *gi2c)
 	val |= itr->t_low_cnt << LOW_COUNTER_SHFT;
 	val |= itr->t_cycle_cnt;
 	writel_relaxed(val, gi2c->se.base + SE_I2C_SCL_COUNTERS);
+
+	if (gi2c->noise_rjct_support) {
+		val = (gi2c->noise_rjct_scl << 1) | (gi2c->noise_rjct_sda << 3);
+		writel_relaxed(val, gi2c->se.base + SE_I2C_NOISE_CANCEL_CTL);
+	}
+
+	/* Ensure clock and noise-cancel configuration commits before M_CMD. */
+	mb();
 }
 
 static void geni_i2c_err_misc(struct geni_i2c_dev *gi2c)
@@ -232,7 +246,8 @@ static irqreturn_t geni_i2c_irq(int irq, void *dev)
 	cur = gi2c->cur;
 
 	if (!cur ||
-	    m_stat & (M_CMD_FAILURE_EN | M_CMD_ABORT_EN) ||
+	    m_stat & (M_CMD_FAILURE_EN | M_CMD_ABORT_EN | M_CMD_CANCEL_EN |
+		      M_GP_IRQ_1_EN | M_GP_IRQ_3_EN | M_GP_IRQ_4_EN) ||
 	    dm_rx_st & (DM_I2C_CB_ERR)) {
 		if (m_stat & M_GP_IRQ_1_EN) {
 			if (!readl_relaxed(base + SE_GENI_M_GP_LENGTH))
@@ -241,8 +256,10 @@ static irqreturn_t geni_i2c_irq(int irq, void *dev)
 		}
 		if (m_stat & M_GP_IRQ_3_EN)
 			geni_i2c_err(gi2c, BUS_PROTO);
-		if (m_stat & M_GP_IRQ_4_EN)
+		if (m_stat & M_GP_IRQ_4_EN) {
+			gi2c->need_bus_clear = true;
 			geni_i2c_err(gi2c, ARB_LOST);
+		}
 		if (m_stat & M_CMD_OVERRUN_EN)
 			geni_i2c_err(gi2c, GENI_OVERRUN);
 		if (m_stat & M_ILLEGAL_CMD_EN)
@@ -302,9 +319,14 @@ static irqreturn_t geni_i2c_irq(int irq, void *dev)
 	if (dma && dm_rx_st)
 		writel_relaxed(dm_rx_st, base + SE_DMA_RX_IRQ_CLR);
 
-	/* if this is err with done-bit not set, handle that through timeout. */
-	if (m_stat & M_CMD_DONE_EN)
+	/* Wake waiters on completion, error, cancel, abort, or DMA FSM reset. */
+	if (m_stat & M_CMD_DONE_EN ||
+	    (cur && (m_stat & (M_CMD_FAILURE_EN | M_GP_IRQ_1_EN |
+			       M_GP_IRQ_3_EN | M_GP_IRQ_4_EN) ||
+		     dm_rx_st & DM_I2C_CB_ERR)))
 		complete(&gi2c->done);
+	if (m_stat & M_CMD_CANCEL_EN)
+		complete(&gi2c->cancel_done);
 	if (m_stat & M_CMD_ABORT_EN)
 		complete(&gi2c->abort_done);
 	if (dm_tx_st & TX_DMA_DONE)
@@ -321,15 +343,27 @@ static irqreturn_t geni_i2c_irq(int irq, void *dev)
 	return IRQ_HANDLED;
 }
 
-static void geni_i2c_abort_xfer(struct geni_i2c_dev *gi2c)
+static void geni_i2c_cancel_or_abort(struct geni_i2c_dev *gi2c, bool is_timeout)
 {
 	unsigned long time_left;
 	unsigned long flags;
 
 	spin_lock_irqsave(&gi2c->lock, flags);
-	geni_i2c_err(gi2c, GENI_TIMEOUT);
+	if (is_timeout) {
+		geni_i2c_err(gi2c, GENI_TIMEOUT);
+		gi2c->addr_nack = 0;
+		gi2c->need_bus_clear = true;
+	}
 	gi2c->cur = NULL;
-	gi2c->addr_nack = 0;
+	reinit_completion(&gi2c->cancel_done);
+	geni_se_cancel_m_cmd(&gi2c->se);
+	spin_unlock_irqrestore(&gi2c->lock, flags);
+
+	time_left = wait_for_completion_timeout(&gi2c->cancel_done, ABORT_TIMEOUT);
+	if (time_left)
+		return;
+
+	spin_lock_irqsave(&gi2c->lock, flags);
 	reinit_completion(&gi2c->abort_done);
 	geni_se_abort_m_cmd(&gi2c->se);
 	spin_unlock_irqrestore(&gi2c->lock, flags);
@@ -337,6 +371,36 @@ static void geni_i2c_abort_xfer(struct geni_i2c_dev *gi2c)
 	time_left = wait_for_completion_timeout(&gi2c->abort_done, ABORT_TIMEOUT);
 	if (!time_left)
 		dev_err(gi2c->se.dev, "Timeout abort_m_cmd\n");
+}
+
+static void geni_i2c_abort_xfer(struct geni_i2c_dev *gi2c)
+{
+	geni_i2c_cancel_or_abort(gi2c, true);
+}
+
+static void geni_i2c_bus_clear(struct geni_i2c_dev *gi2c)
+{
+	u32 ios_before, ios_after;
+	unsigned long time_left;
+
+	ios_before = readl_relaxed(gi2c->se.base + SE_GENI_IOS);
+	if ((ios_before & (IO2_DATA_IN | RX_DATA_IN)) == (IO2_DATA_IN | RX_DATA_IN))
+		return;
+
+	geni_se_select_mode(&gi2c->se, GENI_SE_FIFO);
+	reinit_completion(&gi2c->done);
+	geni_se_setup_m_cmd(&gi2c->se, I2C_BUS_CLEAR, 0);
+	mb();
+
+	time_left = wait_for_completion_timeout(&gi2c->done, ABORT_TIMEOUT);
+	if (!time_left)
+		geni_i2c_cancel_or_abort(gi2c, false);
+
+	ios_after = readl_relaxed(gi2c->se.base + SE_GENI_IOS);
+	dev_warn_ratelimited(gi2c->se.dev,
+			     "I2C_BUS_CLEAR: ios 0x%x -> 0x%x%s\n",
+			     ios_before, ios_after,
+			     time_left ? "" : " (timeout)");
 }
 
 static void geni_i2c_rx_fsm_rst(struct geni_i2c_dev *gi2c)
@@ -403,7 +467,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	size_t len = msg->len;
 	struct i2c_msg *cur;
 
-	dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+	dma_buf = len > 32 ? i2c_get_dma_safe_msg_buf(msg, 32) : NULL;
 	if (dma_buf)
 		geni_se_select_mode(se, GENI_SE_DMA);
 	else
@@ -422,10 +486,14 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 		gi2c->dma_buf = dma_buf;
 	}
 
+	mb();
 	cur = gi2c->cur;
 	time_left = wait_for_completion_timeout(&gi2c->done, XFER_TIMEOUT);
 	if (!time_left)
 		geni_i2c_abort_xfer(gi2c);
+	else if (gi2c->err &&
+		 (readl_relaxed(se->base + SE_GENI_STATUS) & M_GENI_CMD_ACTIVE))
+		geni_i2c_cancel_or_abort(gi2c, false);
 
 	geni_i2c_rx_msg_cleanup(gi2c, cur);
 
@@ -442,7 +510,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	size_t len = msg->len;
 	struct i2c_msg *cur;
 
-	dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+	dma_buf = len > 32 ? i2c_get_dma_safe_msg_buf(msg, 32) : NULL;
 	if (dma_buf)
 		geni_se_select_mode(se, GENI_SE_DMA);
 	else
@@ -464,10 +532,14 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	if (!dma_buf) /* Get FIFO IRQ */
 		writel_relaxed(1, se->base + SE_GENI_TX_WATERMARK_REG);
 
+	mb();
 	cur = gi2c->cur;
 	time_left = wait_for_completion_timeout(&gi2c->done, XFER_TIMEOUT);
 	if (!time_left)
 		geni_i2c_abort_xfer(gi2c);
+	else if (gi2c->err &&
+		 (readl_relaxed(se->base + SE_GENI_STATUS) & M_GENI_CMD_ACTIVE))
+		geni_i2c_cancel_or_abort(gi2c, false);
 
 	geni_i2c_tx_msg_cleanup(gi2c, cur);
 
@@ -499,14 +571,18 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 
 		gi2c->cur = &msgs[i];
 		gi2c->addr_nack = 0;
+		gi2c->need_bus_clear = false;
 		reinit_completion(&gi2c->done);
 		if (msgs[i].flags & I2C_M_RD)
 			ret = geni_i2c_rx_one_msg(gi2c, &msgs[i], m_param);
 		else
 			ret = geni_i2c_tx_one_msg(gi2c, &msgs[i], m_param);
 
-		if (ret)
+		if (ret) {
+			if (gi2c->need_bus_clear)
+				geni_i2c_bus_clear(gi2c);
 			break;
+		}
 	}
 	if (ret == 0)
 		ret = num;
@@ -624,9 +700,15 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		ret = device_property_read_u32(dev, "qcom,clk-freq-out",
 					       &gi2c->clk_freq_out);
 	if (ret) {
-		dev_info(dev, "Bus frequency not specified, default to 100kHz.\n");
-		gi2c->clk_freq_out = KHZ(100);
+		dev_info(dev, "Bus frequency not specified, default to 400kHz.\n");
+		gi2c->clk_freq_out = KHZ(400);
 	}
+
+	if (!device_property_read_u32(dev, "qcom,noise-rjct-scl",
+				      &gi2c->noise_rjct_scl) &&
+	    !device_property_read_u32(dev, "qcom,noise-rjct-sda",
+				      &gi2c->noise_rjct_sda))
+		gi2c->noise_rjct_support = true;
 
 	if (has_acpi_companion(dev))
 		ACPI_COMPANION_SET(&gi2c->adap.dev, ACPI_COMPANION(dev));
@@ -644,6 +726,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	gi2c->adap.algo = &geni_i2c_algo;
 	init_completion(&gi2c->done);
+	init_completion(&gi2c->cancel_done);
 	init_completion(&gi2c->abort_done);
 	init_completion(&gi2c->rx_reset_done);
 	init_completion(&gi2c->tx_reset_done);
@@ -691,6 +774,8 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	}
 	gi2c->tx_wm = tx_depth - 1;
 	geni_se_init(&gi2c->se, gi2c->tx_wm, tx_depth);
+	writel_relaxed(readl_relaxed(gi2c->se.base + SE_GENI_M_IRQ_EN) |
+		       SE_I2C_ERR, gi2c->se.base + SE_GENI_M_IRQ_EN);
 	geni_se_config_packing(&gi2c->se, BITS_PER_BYTE, PACKING_BYTES_PW,
 							true, true, true);
 	ret = geni_se_resources_off(&gi2c->se);
