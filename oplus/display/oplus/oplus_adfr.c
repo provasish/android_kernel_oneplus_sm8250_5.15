@@ -2613,6 +2613,72 @@ int oplus_adfr_timing_te_source_vsync_switch(void *dsi_panel)
 	return rc;
 }
 
+int oplus_adfr_defer_te_source_vsync_switch(void *dsi_panel)
+{
+	unsigned int te_source = OPLUS_ADFR_TE_SOURCE_TP;
+	unsigned int h_skew = STANDARD_ADFR;
+	struct dsi_panel *panel = dsi_panel;
+	struct dsi_display *display = NULL;
+	struct drm_encoder *drm_enc = NULL;
+	struct sde_encoder_virt *sde_enc = NULL;
+	struct oplus_adfr_params *p_oplus_adfr_params = NULL;
+
+	if (!panel || !panel->cur_mode)
+		return -EINVAL;
+
+#if defined(CONFIG_PXLW_IRIS)
+	if (iris_is_chip_supported() && (!strcmp(panel->type, "secondary")))
+		return 0;
+#endif /* CONFIG_PXLW_IRIS */
+
+	p_oplus_adfr_params = oplus_adfr_get_params(panel);
+	if (!p_oplus_adfr_params)
+		return -EINVAL;
+
+	if (!oplus_adfr_is_supported(p_oplus_adfr_params) ||
+	    !oplus_adfr_vsync_switch_is_enabled(p_oplus_adfr_params) ||
+	    (oplus_adfr_get_vsync_switch_mode(p_oplus_adfr_params) !=
+	     OPLUS_ADFR_TE_SOURCE_VSYNC_SWITCH))
+		return 0;
+
+	if (panel->power_mode == SDE_MODE_DPMS_LP1 ||
+	    panel->power_mode == SDE_MODE_DPMS_LP2)
+		return 0;
+
+	display = to_dsi_display(panel->host);
+	if (!display || !display->bridge || !display->bridge->base.encoder)
+		return -EINVAL;
+
+	drm_enc = display->bridge->base.encoder;
+	sde_enc = to_sde_encoder_virt(drm_enc);
+	if (!sde_enc)
+		return -EINVAL;
+
+	h_skew = panel->cur_mode->timing.h_skew;
+	if (panel->cur_mode->vsync_source <= OPLUS_ADFR_TE_SOURCE_TE)
+		te_source = panel->cur_mode->vsync_source;
+	else if (h_skew == OPLUS_ADFR || h_skew == OPLUS_MFR)
+		te_source = OPLUS_ADFR_TE_SOURCE_TE;
+	else
+		te_source = OPLUS_ADFR_TE_SOURCE_TP;
+
+	if (sde_enc->te_source != te_source) {
+		/*
+		 * Defer TE source switch until after the first frame completes
+		 * and continuous splash is released so toggling TE mid-handoff
+		 * does not cause bottom-half flash on command-mode panels.
+		 */
+		p_oplus_adfr_params->need_switch_vsync = true;
+		ADFR_INFO("defer oplus_adfr_te_source %u -> %u until frame done (fps:%u, h_skew:%u)\n",
+			  sde_enc->te_source, te_source,
+			  panel->cur_mode->timing.refresh_rate, h_skew);
+		OPLUS_ADFR_TRACE_INT("oplus_adfr_need_switch_vsync",
+				     p_oplus_adfr_params->need_switch_vsync);
+	}
+
+	return 0;
+}
+
 int oplus_adfr_frame_done_te_source_vsync_switch(void *drm_connector)
 {
 	int rc = 0;

@@ -277,6 +277,7 @@ int oplus_adfr_te_source_vsync_switch_get_modes_helper(void *dsi_display, void *
 int oplus_adfr_te_source_vsync_switch_pinctrl_init(void *dsi_panel);
 int oplus_adfr_te_source_vsync_switch_set_pinctrl_state(void *dsi_panel, bool enable);
 int oplus_adfr_timing_te_source_vsync_switch(void *dsi_panel);
+int oplus_adfr_defer_te_source_vsync_switch(void *dsi_panel);
 int oplus_adfr_frame_done_te_source_vsync_switch(void *drm_connector);
 int oplus_adfr_aod_fod_te_source_vsync_switch(void *dsi_display, unsigned int te_source);
 /* ----- mux vsync switch ----- */
