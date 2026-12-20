@@ -881,8 +881,11 @@ def migrate_tree(root: DTNode, alloc: PhandleAllocator, gcc_map: dict[int, int])
         ssphy2.props["status"] = '"disabled"'
 
     dwc3 = root.get("/soc/ssusb@a600000/dwc3@a600000")
-    if dwc3 and dwc3.props.get("dr_mode") == '"drd"':
-        dwc3.props["dr_mode"] = '"otg"'
+    if dwc3:
+        if dwc3.props.get("dr_mode") == '"drd"':
+            dwc3.props["dr_mode"] = '"otg"'
+        if dwc3.props.get("dr_mode") == '"otg"' and "usb-role-switch" not in dwc3.props:
+            dwc3.props["usb-role-switch"] = None
 
     mdp = root.get("/soc/qcom,mdss_mdp@ae00000")
     if mdp:
@@ -1851,6 +1854,14 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
         raise SystemExit(
             "GATE FAIL: ssusb@a600000 missing qcom,msm-probe-core-init "
             "(dwc3 OTG state machine would never populate dwc3@a600000)")
+
+    dwc3_gate = root.get("/soc/ssusb@a600000/dwc3@a600000")
+    if (dwc3_gate is not None
+            and dwc3_gate.props.get("dr_mode") == '"otg"'
+            and "usb-role-switch" not in dwc3_gate.props):
+        raise SystemExit(
+            "GATE FAIL: dwc3@a600000 has dr_mode = otg without usb-role-switch "
+            "(dwc3 core >= 3.30a forces gadget mode and dwc3-msm crashes on OTG host)")
 
     dma_dev = root.get("/soc/dma_dev")
     if dma_dev is None or dma_dev.props.get("compatible") != '"qcom,iommu-dma"':

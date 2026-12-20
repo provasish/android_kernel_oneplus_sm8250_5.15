@@ -677,6 +677,51 @@ class UnboundSyncStateTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             dt_migrate.gate_migrated_dt(gate_root)
 
+    def test_dwc3_otg_injects_and_gates_usb_role_switch(self):
+        root = dt_migrate.parse_dts(
+            """
+            /dts-v1/;
+            / {
+                reserved-memory {
+                    linux,cma {
+                        phandle = <0x05>;
+                    };
+                };
+                soc {
+                    qcom,gcc@100000 {
+                        compatible = "qcom,gcc-kona";
+                        phandle = <0x16>;
+                    };
+                    qcom,rpmhcc@18200000 {
+                        compatible = "qcom,rpmhcc-kona";
+                        phandle = <0x15>;
+                    };
+                    ssusb@a600000 {
+                        compatible = "qcom,dwc-usb3-msm";
+                        dwc3@a600000 {
+                            compatible = "snps,dwc3";
+                            dr_mode = "drd";
+                        };
+                    };
+                };
+            };
+            """
+        )
+        dt_migrate.migrate_tree(root, dt_migrate.PhandleAllocator(set()), {})
+        ssusb = root.get("/soc/ssusb@a600000")
+        dwc3 = root.get("/soc/ssusb@a600000/dwc3@a600000")
+        self.assertIsNotNone(dwc3)
+        self.assertEqual(dwc3.props.get("dr_mode"), '"otg"')
+        self.assertIn("usb-role-switch", dwc3.props)
+
+        gate_root = dt_migrate.parse_dts(_build_minimal_dts())
+        gate_root.get("/soc").children[ssusb.name] = ssusb
+        dt_migrate.gate_migrated_dt(gate_root)
+
+        del dwc3.props["usb-role-switch"]
+        with self.assertRaisesRegex(SystemExit, "usb-role-switch"):
+            dt_migrate.gate_migrated_dt(gate_root)
+
 
 if __name__ == "__main__":
     unittest.main()
