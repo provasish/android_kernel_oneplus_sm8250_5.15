@@ -296,6 +296,8 @@ static void __camera_exit(int i, int j)
 	}
 }
 
+static bool camera_ready;
+
 static int camera_init(void)
 {
 	int rc;
@@ -331,15 +333,24 @@ static int camera_init(void)
 		}
 	}
 
+	camera_ready = true;
 	CAM_DBG(CAM_UTIL, "Camera initcalls done");
 
 end_init:
-	return rc;
+	/*
+	 * This module is loaded from the boot ramdisk, where first-stage init
+	 * reboots the device if a module fails to load. Everything has been
+	 * unwound here, so boot without a camera instead.
+	 */
+	if (rc)
+		CAM_ERR(CAM_UTIL, "Camera disabled, init failed rc = %d", rc);
+	return 0;
 }
 
 static void camera_exit(void)
 {
-	__camera_exit(ARRAY_SIZE(submodule_table), 0);
+	if (camera_ready)
+		__camera_exit(ARRAY_SIZE(submodule_table), 0);
 	cam_debugfs_deinit();
 
 	CAM_INFO(CAM_UTIL, "Spectra camera driver exited!");
