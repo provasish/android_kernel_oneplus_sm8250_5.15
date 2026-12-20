@@ -22,6 +22,7 @@
 #include <drm/drm_crtc.h>
 #include <drm/drm_fixed.h>
 #include <drm/drm_panel.h>
+#include <linux/clk-provider.h>
 #include <linux/debugfs.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
@@ -4783,19 +4784,50 @@ static int _sde_kms_mmu_destroy(struct sde_kms *sde_kms)
 	return 0;
 }
 
-static bool splash_trace;
+static bool splash_trace = true;
 module_param(splash_trace, bool, 0400);
-MODULE_PARM_DESC(splash_trace, "Space out and log the splash handoff steps (default: false)");
+MODULE_PARM_DESC(splash_trace, "Space out and log the splash handoff steps (default: true)");
 
 bool sde_kms_splash_trace(void)
 {
 	return splash_trace;
 }
 
-/* Each step sleeps long enough for the crash log to reach storage. */
+/* What the driver believes it holds while the splash is still scanned out. */
+static void sde_kms_trace_votes(struct sde_kms *sde_kms, const char *stage)
+{
+	struct msm_drm_private *priv = sde_kms->dev->dev_private;
+	struct dss_module_power *mp = &priv->phandle.mp;
+	struct device *dev = sde_kms->dev->dev;
+	int i;
+
+	if (!splash_trace)
+		return;
+
+	pr_info("splash_trace: %s rpm active=%d usage=%d\n", stage,
+		pm_runtime_active(dev), atomic_read(&dev->power.usage_count));
+	for (i = 0; i < mp->num_vreg; i++)
+		pr_info("splash_trace: %s supply %s on=%d\n", stage,
+			mp->vreg_config[i].vreg_name,
+			mp->vreg_config[i].vreg ?
+			regulator_is_enabled(mp->vreg_config[i].vreg) : -1);
+	for (i = 0; i < mp->num_clk; i++)
+		pr_info("splash_trace: %s clk %s on=%d rate=%lu\n", stage,
+			mp->clk_config[i].clk_name,
+			mp->clk_config[i].clk ?
+			__clk_is_enabled(mp->clk_config[i].clk) : -1,
+			clk_get_rate(mp->clk_config[i].clk));
+	msleep(30);
+}
+
+/*
+ * Each step sleeps long enough for the crash log to reach storage. The read
+ * is the CTL_0 INTF_ACTIVE one that the splash route lookup starts with.
+ */
 static void sde_kms_trace_steps(struct sde_kms *sde_kms, const char *stage,
 		int steps, bool read)
 {
+	void __iomem *ctl = sde_kms->mmio + sde_kms->catalog->ctl[0].base;
 	int i;
 
 	if (!splash_trace)
@@ -4806,7 +4838,7 @@ static void sde_kms_trace_steps(struct sde_kms *sde_kms, const char *stage,
 		msleep(30);
 		if (read)
 			pr_info("splash_trace: %s %d/%d value=%#x\n", stage,
-				i + 1, steps, readl(sde_kms->mmio + 0x0));
+				i + 1, steps, readl(ctl + 0xf4));
 	}
 }
 
@@ -4883,6 +4915,7 @@ static int _sde_kms_mmu_init(struct sde_kms *sde_kms)
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
 		if (i == MSM_SMMU_DOMAIN_UNSECURE) {
 			sde_kms_trace_steps(sde_kms, "before_s1_idle", 10, false);
+			sde_kms_trace_votes(sde_kms, "before_s1");
 			sde_kms_trace_steps(sde_kms, "before_s1_read", 3, true);
 		}
 		ret = mmu->funcs->enable_smmu_translations(mmu);
@@ -4892,6 +4925,7 @@ static int _sde_kms_mmu_init(struct sde_kms *sde_kms)
 		}
 		if (i == MSM_SMMU_DOMAIN_UNSECURE) {
 			sde_kms_trace_steps(sde_kms, "after_s1_idle", 10, false);
+			sde_kms_trace_votes(sde_kms, "after_s1");
 			sde_kms_trace_steps(sde_kms, "after_s1_read", 3, true);
 		}
 #else

@@ -44,6 +44,8 @@
 #define CRASH_LOOP_MSEC		10
 #define CRASH_HOLD_MSEC		2000
 #define MODULE_FLUSH_TIMEOUT_MS	200
+#define HEARTBEAT_NS		(50ULL * NSEC_PER_MSEC)
+#define HEARTBEAT_STOP_NS	(60ULL * NSEC_PER_SEC)
 
 #define BUF_SIZE_OF_LINE	2048
 #define WB_BLOCK_SIZE		4096
@@ -59,9 +61,9 @@ static bool continuous = true;
 module_param(continuous, bool, 0644);
 MODULE_PARM_DESC(continuous, "Keep flushing kmsg continuously (default: true)");
 
-static bool crash_log;
+static bool crash_log = true;
 module_param(crash_log, bool, 0444);
-MODULE_PARM_DESC(crash_log, "Flush often and hold panic() until the log is written (default: false)");
+MODULE_PARM_DESC(crash_log, "Flush often and hold panic() until the log is written (default: true)");
 
 static char *part_name = "auto";
 module_param(part_name, charp, 0444);
@@ -122,6 +124,18 @@ static void crash_wdt_pet(void)
 	if (crash_wdt_armed)
 		writel(1, crash_wdt + KONA_WDT_RST);
 }
+
+/* Lines that go on after a driver's last message mean a hang, not a reset. */
+static void crash_heartbeat(void)
+{
+	static u64 last;
+	u64 now = ktime_get_mono_fast_ns();
+
+	if (!crash_log || now > HEARTBEAT_STOP_NS || now < last + HEARTBEAT_NS)
+		return;
+	last = now;
+	pr_info(OPRKL_TAG "alive %llu ms\n", div_u64(now, NSEC_PER_MSEC));
+}
 static DECLARE_WAIT_QUEUE_HEAD(wb_wq);
 static DECLARE_WAIT_QUEUE_HEAD(flush_done_wq);
 static atomic_t force_flush_req = ATOMIC_INIT(0);
@@ -147,7 +161,7 @@ static DEFINE_PER_CPU(struct freeze_cpu, freeze_cpus);
 static u64 writer_tick;
 static u64 session_id;
 static u64 writer_boot;
-static bool freeze_diag;
+static bool freeze_diag = true;
 static bool diag_ready;
 static int diag_state = -1;
 
@@ -258,7 +272,7 @@ static const struct kernel_param_ops freeze_ops = {
 	.get = param_get_bool,
 };
 module_param_cb(freeze_diag, &freeze_ops, &freeze_diag, 0600);
-MODULE_PARM_DESC(freeze_diag, "Sample CPU stacks and writer progress (high overhead, default off)");
+MODULE_PARM_DESC(freeze_diag, "Sample CPU stacks and writer progress (high overhead, default on)");
 
 static void setup_bdev_file(struct file *filp, struct block_device *bdev)
 {
@@ -574,6 +588,7 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 
 		WRITE_ONCE(writer_tick, ktime_get_mono_fast_ns());
 		crash_wdt_pet();
+		crash_heartbeat();
 
 		while ((!ring || drained < FRAME_BATCH_LINES) &&
 		       kmsg_dump_get_line(&dumper, true, line_buf,
@@ -816,8 +831,9 @@ static int __init oplus_kmsg_wb_init(void)
 {
 	int err;
 
-	pr_info(OPRKL_TAG "init enter part_name=%s continuous=%d\n",
-		part_name ? part_name : "null", continuous);
+	pr_info(OPRKL_TAG "init enter part_name=%s continuous=%d crash_log=%d freeze_diag=%d\n",
+		part_name ? part_name : "null", continuous, crash_log,
+		freeze_diag);
 
 	session_id = get_random_u64();
 	if (crash_log)
