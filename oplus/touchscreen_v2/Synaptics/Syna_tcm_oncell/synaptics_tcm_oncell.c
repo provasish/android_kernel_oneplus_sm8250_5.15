@@ -1042,15 +1042,18 @@ static void syna_tcm_resize_chunk_size(struct syna_tcm_data *tcm_info)
 	unsigned int max_write_size;
 
 	max_write_size = le2_to_uint(tcm_info->id_info.max_write_size);
-	tcm_info->wr_chunk_size = MIN(max_write_size, WR_CHUNK_SIZE);
-
-	if (tcm_info->wr_chunk_size == 0) {
+	if (WR_CHUNK_SIZE > 0) {
+		tcm_info->wr_chunk_size = max_write_size ?
+			MIN(max_write_size, (unsigned int)WR_CHUNK_SIZE) :
+			(unsigned int)WR_CHUNK_SIZE;
+	} else {
 		tcm_info->wr_chunk_size = max_write_size;
 	}
 }
 
 static int syna_async_work_callback(struct syna_tcm_data *tcm_info)
 {
+	suspend_resume_state state;
 
 	if (!tcm_info) {
 		return 0;
@@ -1062,24 +1065,30 @@ static int syna_async_work_callback(struct syna_tcm_data *tcm_info)
 		return 0;
 	}
 	//reinit_completion(&tcm_info->resume_complete);
-	if (tcm_info->suspend_state == TP_RESUME_COMPLETE) {
-		TPD_INFO("%s: *tcm_info->suspend_state %d \n", __func__, tcm_info->suspend_state);
+	state = tcm_info->ts ? READ_ONCE(tcm_info->ts->suspend_state) : tcm_info->suspend_state;
+	if (state == TP_RESUME_COMPLETE || tcm_info->suspend_state == TP_RESUME_COMPLETE) {
+		TPD_INFO("%s: suspend_state %d (cached %d)\n", __func__, state, tcm_info->suspend_state);
 		complete(&tcm_info->resume_complete);
 		return 0;
 	}
 
-	if (tcm_info->in_test_process) {
+	if (tcm_info->in_test_process || (tcm_info->ts && tcm_info->ts->in_test_process)) {
 		TPD_INFO("%s: In test process, do not switch mode\n", __func__);
-		return 0 ;
+		return 0;
 	}
-	if (atomic_read(&tcm_info->bad_marker_recovery_in_progress)) {
-		TPD_INFO("%s: recovery reset in progress, skip async work\n", __func__);
+	if (atomic_read(&tcm_info->bad_marker_recovery_in_progress) ||
+	    mutex_is_locked(&tcm_info->reset_mutex)) {
+		TPD_INFO("%s: reset/recovery in progress, skip async work\n", __func__);
+		complete(&tcm_info->resume_complete);
+		return 0;
+	}
+	if (atomic_read(&tcm_info->recovery_disabled)) {
 		return 0;
 	}
 	TPD_INFO("%s: async work exit\n", __func__);
 
 	queue_work(tcm_info->async_workqueue, &tcm_info->async_work);
-	return 0 ;
+	return 0;
 }
 
 /**
@@ -1406,6 +1415,10 @@ static int syna_tcm_continued_read(struct syna_tcm_data *tcm_info)
 						 tcm_info->temp.buf);
 
 		if (retval < 0) {
+			if (!atomic_read(&tcm_info->bad_marker_recovery_in_progress) &&
+			    !mutex_is_locked(&tcm_info->reset_mutex)) {
+				atomic_inc(&tcm_info->i2c_err_cnt);
+			}
 			tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "continued_read_err_i2crd");
 			TPD_INFO("Failed to read from device\n");
 			TPD_INFO("Failed to read from device.#1 ATTN:%d\n", gpio_get_value(tcm_info->hw_res->irq_gpio));
@@ -2551,6 +2564,8 @@ static int syna_report_refresh_switch(void *chip_data, int fps)
 		retval = syna_tcm_set_dynamic_config(tcm_info, DC_SET_REPORT_FRE, send_value);
 		if (retval < 0) {
 			TPD_INFO("Failed to set dynamic report frequence config\n");
+			syna_schedule_recovery(tcm_info, "refresh switch failed",
+					       "refresh_mode_hd_reset", false);
 		}
 		TPD_INFO("%s: refresh_switch: %d HZ %s!\n", __func__, fps, retval < 0 ? "failed" : "success");
 	}
@@ -3440,13 +3455,11 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 				tcm_info->error_state_count++;
 				TPD_INFO("normal mode switch failed\n");
 				if (tcm_info->error_state_count >= ERROR_STATE_MAX) {
-					syna_tcm_reset(tcm_info); /*ic state err, need to reset the IC*/
 					tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "ic state err rest");
 					tcm_info->error_state_count = 0;
-				} else {
-					syna_schedule_recovery(tcm_info, "normal mode switch failed",
-							       "normal_mode_hd_reset", false);
 				}
+				syna_schedule_recovery(tcm_info, "normal mode switch failed",
+						       "normal_mode_hd_reset", false);
 			} else {
 				tcm_info->error_state_count = 0;
 			}
@@ -3485,6 +3498,8 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 
 		if (ret < 0) {
 			TPD_INFO("%s:failed to set charger mode\n", __func__);
+			syna_schedule_recovery(tcm_info, "charger mode switch failed",
+					       "charge_mode_hd_reset", false);
 		}
 
 		break;
@@ -3493,6 +3508,8 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 		ret = syna_enable_edge_limit(tcm_info, flag);
 		if (ret < 0) {
 			TPD_INFO("%s: failed to enable edg limit.\n", __func__);
+			syna_schedule_recovery(tcm_info, "edge limit switch failed",
+					       "edge_mode_hd_reset", false);
 		}
 
 		break;
@@ -3502,6 +3519,8 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 
 		if (ret < 0) {
 			TPD_INFO("%s:failed to set game mode\n", __func__);
+			syna_schedule_recovery(tcm_info, "game mode switch failed",
+					       "game_mode_hd_reset", false);
 		}
 
 		break;
@@ -6437,6 +6456,8 @@ static int syna_resume_prepare(void *chip_data)
 	tcm_info->bad_marker_window_jiffies = jiffies;
 	tcm_info->last_bad_marker_reset_jiffies = jiffies - SYNA_BAD_MARKER_RESET_COOLDOWN;
 	tcm_info->unk_gesture_window_jiffies = jiffies;
+	tcm_info->suspend_state = tcm_info->ts ?
+		READ_ONCE(tcm_info->ts->suspend_state) : TP_RESUME_COMPLETE;
 	TPD_DEBUG("%s: clear palm_hold_report.\n", __func__);
 	reinit_completion(&tcm_info->resume_complete);
 	return 0;
@@ -6587,20 +6608,26 @@ static int syna_tcm_smooth_lv_set(void *chip_data, int level)
 	if (retval < 0) {
 		TPD_INFO("Failed to get smooth config\n");
 		tcm_info->error_state_count++;
-		return 0;
+		syna_schedule_recovery(tcm_info, "smooth lv get failed",
+				       "smooth_lv_hd_reset", false);
+		return retval;
 	}
 	tcm_info->error_state_count = 0;
 
 	retval = syna_tcm_set_dynamic_config(tcm_info, DC_ERROR_PRIORITY, (level<<4)|(regval&0x01));
 	if (retval < 0) {
 		TPD_INFO("Failed to set smooth config\n");
-		return 0;
+		syna_schedule_recovery(tcm_info, "smooth lv set failed",
+				       "smooth_lv_hd_reset", false);
+		return retval;
 	}
 
 	retval = syna_tcm_get_dynamic_config(tcm_info, DC_ERROR_PRIORITY, &regval);
 	if (retval < 0) {
 		TPD_INFO("Failed to get smooth config\n");
-		return 0;
+		syna_schedule_recovery(tcm_info, "smooth lv readback failed",
+				       "smooth_lv_hd_reset", false);
+		return retval;
 	}
 	TPD_INFO("OK synaptics smooth lv to %d, now reg_val:0x%x", level, regval);
 	return 0;
@@ -6616,14 +6643,18 @@ static int syna_tcm_sensitive_lv_set(void *chip_data, int level)
 	if (retval < 0) {
 		TPD_INFO("Failed to set sensitive config\n");
 		tcm_info->error_state_count++;
-		return 0;
+		syna_schedule_recovery(tcm_info, "sensitive lv set failed",
+				       "sensitive_lv_hd_reset", false);
+		return retval;
 	}
 	tcm_info->error_state_count = 0;
 
 	retval = syna_tcm_get_dynamic_config(tcm_info, DC_NOISE_LENGTH, &regval);
 	if (retval < 0) {
 		TPD_INFO("Failed to get sensitive config\n");
-		return 0;
+		syna_schedule_recovery(tcm_info, "sensitive lv readback failed",
+				       "sensitive_lv_hd_reset", false);
+		return retval;
 	}
 	TPD_INFO("OK synaptics sensitive lv to %d, now reg_val:%d", level, regval);
 
@@ -7566,8 +7597,26 @@ static void syna_async_work_lock(struct work_struct *work)
 {
 	struct syna_tcm_data *tcm_info = container_of(work, struct syna_tcm_data,
 					 async_work);
+	struct touchpanel_data *ts = tcm_info->ts;
 
+	if (!ts) {
+		return;
+	}
+
+	mutex_lock(&ts->mutex);
+	if (atomic_read(&tcm_info->recovery_disabled) ||
+	    atomic_read(&tcm_info->bad_marker_recovery_in_progress) ||
+	    !ts->bus_ready || ts->loading_fw ||
+	    tcm_info->in_test_process || ts->in_test_process) {
+		TPD_INFO("%s: skip async work (bus_ready=%d loading_fw=%d test=%d)\n",
+			 __func__, ts->bus_ready, ts->loading_fw,
+			 tcm_info->in_test_process || ts->in_test_process);
+		goto out_unlock;
+	}
 	syna_tcm_async_work(tcm_info);
+
+out_unlock:
+	mutex_unlock(&ts->mutex);
 }
 
 static void init_chip_dts(struct device *dev, void *chip_data)
@@ -7952,6 +8001,7 @@ static void syna_tcm_tp_shutdown(struct i2c_client *client)
 
 		atomic_set(&tcm_info->recovery_disabled, 1);
 		cancel_work_sync(&tcm_info->bad_marker_work);
+		cancel_work_sync(&tcm_info->async_work);
 	}
 	tp_shutdown(ts);
 }
