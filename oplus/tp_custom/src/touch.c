@@ -118,6 +118,18 @@ static void sm8250_populate_dsi_display_primary(void)
 				MAX_CMDLINE_PARAM_LEN);
 			pr_info("[TP] kebab fallback dsi_display0=%s (prj=%d)\n",
 				tp_dsi_display_primary, prj_id);
+		} else if (prj_id == 21615) {
+			strlcpy(tp_dsi_display_primary,
+				"mdss_dsi_oppo21615samsung_amb655xl16_1080_2400_cmd",
+				MAX_CMDLINE_PARAM_LEN);
+			pr_info("[TP] rivena fallback dsi_display0=%s (prj=%d)\n",
+				tp_dsi_display_primary, prj_id);
+		} else if (prj_id == 21619) {
+			strlcpy(tp_dsi_display_primary,
+				"mdss_dsi_oppo21619samsung_ams662zs01_1080_2400_cmd",
+				MAX_CMDLINE_PARAM_LEN);
+			pr_info("[TP] bitra fallback dsi_display0=%s (prj=%d)\n",
+				tp_dsi_display_primary, prj_id);
 		}
 	}
 }
@@ -136,9 +148,11 @@ bool tp_judge_ic_match(char *tp_ic_name)
 		return true;
 	}
 
-	if (strstr("synaptics-s3908", tp_ic_name) &&
+	if ((strstr("synaptics-s3908", tp_ic_name) ||
+	     strstr("sec-s6sy792", tp_ic_name)) &&
 	    of_machine_is_compatible("qcom,kona")) {
-		pr_err("[TP] tp_judge_ic_match sm8250 s3908 match ok (prj=%d)\n", prj_id);
+		pr_err("[TP] tp_judge_ic_match sm8250 %s match ok (prj=%d)\n",
+		       tp_ic_name, prj_id);
 		return true;
 	}
 
@@ -164,8 +178,19 @@ int tp_judge_ic_match_commandline(struct panel_info *panel_data)
 	if (prj_id == 0 &&
 	    (strstr(tp_dsi_display_primary, "oplus20828") ||
 	     strstr(tp_dsi_display_primary, "amb655x"))) {
-		prj_id = 19805;
-		pr_info("[TP] kebab fallback prj_id=19805 from dsi_display0\n");
+		if (strstr(tp_dsi_display_primary, "oppo21615") ||
+		    strstr(tp_dsi_display_primary, "amb655xl16")) {
+			prj_id = 21615;
+			pr_info("[TP] rivena fallback prj_id=21615 from dsi_display0\n");
+		} else {
+			prj_id = 19805;
+			pr_info("[TP] kebab fallback prj_id=19805 from dsi_display0\n");
+		}
+	} else if (prj_id == 0 &&
+		   (strstr(tp_dsi_display_primary, "oppo21619") ||
+		    strstr(tp_dsi_display_primary, "ams662zs01"))) {
+		prj_id = 21619;
+		pr_info("[TP] bitra fallback prj_id=21619 from dsi_display0\n");
 	}
 
 	p_touch_custom_data = kzalloc(sizeof(struct touch_custom_data), GFP_KERNEL|GFP_DMA);
