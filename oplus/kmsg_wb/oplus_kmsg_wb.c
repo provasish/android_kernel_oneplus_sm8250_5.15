@@ -17,15 +17,19 @@
 #include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/init.h>
+#include <linux/io.h>
 #include <linux/kdev_t.h>
 #include <linux/kernel.h>
 #include <linux/kmsg_dump.h>
+#include <linux/kprobes.h>
 #include <linux/kthread.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/notifier.h>
+#include <linux/of.h>
 #include <linux/reboot.h>
 #include <linux/random.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/types.h>
@@ -37,6 +41,9 @@
 #define WAIT_GET_DEVICE_MS	100
 #define PER_LOOP_MSEC		500
 #define REBOOT_FLUSH_TIMEOUT_MS	1000
+#define CRASH_LOOP_MSEC		10
+#define CRASH_HOLD_MSEC		2000
+#define MODULE_FLUSH_TIMEOUT_MS	200
 
 #define BUF_SIZE_OF_LINE	2048
 #define WB_BLOCK_SIZE		4096
@@ -51,6 +58,10 @@
 static bool continuous = true;
 module_param(continuous, bool, 0644);
 MODULE_PARM_DESC(continuous, "Keep flushing kmsg continuously (default: true)");
+
+static bool crash_log;
+module_param(crash_log, bool, 0444);
+MODULE_PARM_DESC(crash_log, "Flush often and hold panic() until the log is written (default: false)");
 
 static char *part_name = "auto";
 module_param(part_name, charp, 0444);
@@ -74,6 +85,43 @@ struct kernel_log_thread_header {
 };
 
 static struct task_struct *wb_tsk;
+
+/*
+ * No driver owns the application watchdog in this tree. Report how the
+ * bootloader left it and, if it is running, pet it from the writer.
+ */
+#define KONA_WDT_BASE		0x17c10000
+#define KONA_WDT_RST		0x04
+#define KONA_WDT_EN		0x08
+#define KONA_WDT_STS		0x0c
+#define KONA_WDT_BARK		0x10
+#define KONA_WDT_BITE		0x14
+
+static void __iomem *crash_wdt;
+static bool crash_wdt_armed;
+
+static void crash_wdt_start(void)
+{
+	u32 en;
+
+	if (!of_machine_is_compatible("qcom,kona"))
+		return;
+	crash_wdt = ioremap(KONA_WDT_BASE, SZ_4K);
+	if (!crash_wdt)
+		return;
+	en = readl(crash_wdt + KONA_WDT_EN);
+	crash_wdt_armed = en & 1;
+	pr_info(OPRKL_TAG "apps watchdog en=%#x sts=%#x bark=%#x bite=%#x\n",
+		en, readl(crash_wdt + KONA_WDT_STS),
+		readl(crash_wdt + KONA_WDT_BARK),
+		readl(crash_wdt + KONA_WDT_BITE));
+}
+
+static void crash_wdt_pet(void)
+{
+	if (crash_wdt_armed)
+		writel(1, crash_wdt + KONA_WDT_RST);
+}
 static DECLARE_WAIT_QUEUE_HEAD(wb_wq);
 static DECLARE_WAIT_QUEUE_HEAD(flush_done_wq);
 static atomic_t force_flush_req = ATOMIC_INIT(0);
@@ -525,6 +573,7 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 		bool forced = atomic_xchg(&force_flush_req, 0) != 0;
 
 		WRITE_ONCE(writer_tick, ktime_get_mono_fast_ns());
+		crash_wdt_pet();
 
 		while ((!ring || drained < FRAME_BATCH_LINES) &&
 		       kmsg_dump_get_line(&dumper, true, line_buf,
@@ -596,7 +645,8 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 		wait_event_interruptible_timeout(wb_wq,
 			kthread_should_stop() || atomic_read(&force_flush_req) > 0,
 			msecs_to_jiffies(ring && drained == FRAME_BATCH_LINES ?
-					 1 : PER_LOOP_MSEC));
+					 1 : crash_log ? CRASH_LOOP_MSEC :
+					 PER_LOOP_MSEC));
 	}
 
 	if (temp_size > 0)
@@ -641,6 +691,78 @@ static struct notifier_block oplus_reboot_nb = {
 	.notifier_call = oplus_reboot_notifier_cb,
 	.priority = -100,
 };
+
+/*
+ * panic() stops the other CPUs and restarts without a reboot notifier, so
+ * the writer never sees the last records. Spin before panic() does that:
+ * the writer polls on another CPU and commits the oops meanwhile. This is
+ * best effort, the storage interrupt may belong to the spinning CPU.
+ */
+static int crash_panic_pre(struct kprobe *kp, struct pt_regs *regs)
+{
+	static atomic_t once = ATOMIC_INIT(0);
+
+	if (atomic_xchg(&once, 1) || !atomic_read(&wb_ready))
+		return 0;
+
+	pr_emerg(OPRKL_TAG "panic on cpu%u pid=%d comm=%s caller=%pS, holding %ums\n",
+		 raw_smp_processor_id(), current->pid, current->comm,
+		 (void *)procedure_link_pointer(regs), CRASH_HOLD_MSEC);
+	dump_stack();
+	mdelay(CRASH_HOLD_MSEC);
+	return 0;
+}
+
+static struct kprobe crash_panic_kp = {
+	.symbol_name = "panic",
+	.pre_handler = crash_panic_pre,
+};
+
+/* Commit the log before each module runs, so a hard reset names it. */
+static int crash_module_cb(struct notifier_block *nb, unsigned long state,
+			   void *data)
+{
+	struct module *mod = data;
+	int seq;
+
+	if (state != MODULE_STATE_COMING || !atomic_read(&wb_ready))
+		return NOTIFY_DONE;
+
+	pr_info(OPRKL_TAG "module %s coming\n", mod->name);
+	seq = atomic_read(&flush_done_seq);
+	atomic_set(&force_flush_req, 1);
+	wake_up_interruptible(&wb_wq);
+	wait_event_timeout(flush_done_wq,
+			   atomic_read(&flush_done_seq) != seq ||
+			   !atomic_read(&wb_ready),
+			   msecs_to_jiffies(MODULE_FLUSH_TIMEOUT_MS));
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block crash_module_nb = {
+	.notifier_call = crash_module_cb,
+};
+
+static void crash_log_start(void)
+{
+	int err;
+
+	err = register_kprobe(&crash_panic_kp);
+	if (err) {
+		crash_panic_kp.addr = NULL;
+		pr_warn(OPRKL_TAG "panic probe unavailable: %d\n", err);
+	}
+	err = register_module_notifier(&crash_module_nb);
+	if (err)
+		pr_warn(OPRKL_TAG "module notifier unavailable: %d\n", err);
+}
+
+static void crash_log_stop(void)
+{
+	unregister_module_notifier(&crash_module_nb);
+	if (crash_panic_kp.addr)
+		unregister_kprobe(&crash_panic_kp);
+}
 
 static int reserve_log_main(void *arg)
 {
@@ -698,6 +820,8 @@ static int __init oplus_kmsg_wb_init(void)
 		part_name ? part_name : "null", continuous);
 
 	session_id = get_random_u64();
+	if (crash_log)
+		crash_wdt_start();
 	err = register_reboot_notifier(&oplus_reboot_nb);
 	if (err)
 		pr_warn(OPRKL_TAG "reboot_notifier register err=%d\n", err);
@@ -707,12 +831,16 @@ static int __init oplus_kmsg_wb_init(void)
 		err = PTR_ERR(wb_tsk);
 		wb_tsk = NULL;
 		unregister_reboot_notifier(&oplus_reboot_nb);
+		if (crash_wdt)
+			iounmap(crash_wdt);
 		return err;
 	}
 
 	/* The writer may exit on a missing partition or an I/O error. */
 	get_task_struct(wb_tsk);
 	wake_up_process(wb_tsk);
+	if (crash_log)
+		crash_log_start();
 
 	kernel_param_lock(THIS_MODULE);
 	diag_ready = true;
@@ -731,12 +859,16 @@ static void __exit oplus_kmsg_wb_exit(void)
 	diag_ready = false;
 	freeze_switch(false);
 	kernel_param_unlock(THIS_MODULE);
+	if (crash_log)
+		crash_log_stop();
 	unregister_reboot_notifier(&oplus_reboot_nb);
 	if (wb_tsk) {
 		kthread_stop(wb_tsk);
 		put_task_struct(wb_tsk);
 		wb_tsk = NULL;
 	}
+	if (crash_wdt)
+		iounmap(crash_wdt);
 }
 
 module_init(oplus_kmsg_wb_init);
