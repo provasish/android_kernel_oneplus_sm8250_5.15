@@ -59,6 +59,12 @@
 #define SYNA_BAD_MARKER_RESET_COOLDOWN   msecs_to_jiffies(2000)
 #define SYNA_BAD_MARKER_WINDOW           msecs_to_jiffies(60000)
 #define SYNA_BAD_MARKER_THROTTLE_MS      50
+#define SYNA_I2C_ERR_THRESHOLD           2
+#define SYNA_UNK_GESTURE_LOG_BURST       3
+#define SYNA_UNK_GESTURE_THRESHOLD       8
+#define SYNA_UNK_GESTURE_NOGEST_THRESH   4
+#define SYNA_UNK_GESTURE_WINDOW          msecs_to_jiffies(500)
+#define SYNA_RESET_ID_WAIT_MS            100
 
 #define MAX_READ_LENGTH 64*1024
 
@@ -539,12 +545,16 @@ struct syna_tcm_data {
 	struct work_struct bad_marker_work;
 	struct wakeup_source *recovery_ws;
 	atomic_t bad_marker_cnt;
+	atomic_t i2c_err_cnt;
+	atomic_t unk_gesture_cnt;
+	atomic_t unk_gesture_storm;
 	atomic_t bad_marker_recovery_pending;
 	atomic_t bad_marker_recovery_in_progress;
 	atomic_t recovery_disabled;
 	unsigned int bad_marker_reset_cnt;
 	unsigned long bad_marker_window_jiffies;
 	unsigned long last_bad_marker_reset_jiffies;
+	unsigned long unk_gesture_window_jiffies;
 
 	struct completion      response_complete;
 	struct completion      report_complete;

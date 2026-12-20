@@ -95,6 +95,9 @@ static int syna_tcm_write_message(struct syna_tcm_data *tcm_info,
 static void syna_tcm_test_report(struct syna_tcm_data *tcm_info);
 static int syna_tcm_helper(struct syna_tcm_data *tcm_info);
 static void syna_bad_marker_recovery_work(struct work_struct *work);
+static void syna_schedule_recovery(struct syna_tcm_data *tcm_info,
+				   const char *reason, const char *health_tag,
+				   bool throttle_irq);
 static void syna_handle_bad_marker(struct syna_tcm_data *tcm_info);
 static int syna_tcm_enable_report(struct syna_tcm_data *tcm_info,
 				  enum report_type report_type, bool enable);
@@ -287,6 +290,7 @@ static int syna_parse_report(struct syna_tcm_data *tcm_info)
 	report_size = tcm_info->report.buffer.data_length;
 	size = sizeof(*object_data) * touch_hcd->max_objects;
 	memset(touch_hcd->touch_data.object_data, 0x00, size);
+	touch_data->lpwg_gesture = 0;
 
 	while (idx < config_size) {
 		code = config_data[idx++];
@@ -1115,9 +1119,38 @@ static void syna_tcm_dispatch_report(struct syna_tcm_data *tcm_info)
 		}
 
 		if (*tcm_info->in_suspend) {
-			syna_set_trigger_reason(tcm_info, IRQ_GESTURE);
+			if (touch_data->lpwg_gesture == 0) {
+				unsigned long now = jiffies;
+				unsigned int cnt;
+				bool gesture_active = tcm_info->ts &&
+					(((tcm_info->ts->gesture_enable & 0x01) == 1) ||
+					 tcm_info->ts->fp_enable);
+				unsigned int thresh = gesture_active ?
+					SYNA_UNK_GESTURE_THRESHOLD :
+					SYNA_UNK_GESTURE_NOGEST_THRESH;
+
+				if (time_after(now, tcm_info->unk_gesture_window_jiffies + SYNA_UNK_GESTURE_WINDOW)) {
+					tcm_info->unk_gesture_window_jiffies = now;
+					atomic_set(&tcm_info->unk_gesture_cnt, 0);
+				}
+				cnt = atomic_inc_return(&tcm_info->unk_gesture_cnt);
+				if (gesture_active && cnt <= SYNA_UNK_GESTURE_LOG_BURST) {
+					syna_set_trigger_reason(tcm_info, IRQ_GESTURE);
+				} else {
+					pr_info_ratelimited("[TP]synaptics-s3908: suppress suspended lpwg:0x0 report (cnt=%u, gesture_active=%d)\n",
+							    cnt, gesture_active);
+					syna_set_trigger_reason(tcm_info, IRQ_IGNORE);
+				}
+				if (cnt >= thresh) {
+					atomic_set(&tcm_info->unk_gesture_storm, 1);
+				}
+			} else {
+				atomic_set(&tcm_info->unk_gesture_cnt, 0);
+				syna_set_trigger_reason(tcm_info, IRQ_GESTURE);
+			}
 
 		} else {
+			atomic_set(&tcm_info->unk_gesture_cnt, 0);
 			syna_set_trigger_reason(tcm_info, IRQ_TOUCH);
 
 			if (tcm_info->palm_to_sleep_state == PALM_TO_SLEEP) {
@@ -1231,7 +1264,7 @@ static void syna_tcm_dispatch_message(struct syna_tcm_data *tcm_info)
 	unsigned int payload_length;
 
 	if (tcm_info->report_code == REPORT_IDENTIFY) {
-		tcm_info->identify_state = 1;
+		WRITE_ONCE(tcm_info->identify_state, 1);
 		payload_length = tcm_info->payload_length;
 
 		LOCK_BUFFER(tcm_info->in);
@@ -1688,12 +1721,17 @@ static int syna_tcm_read_message(struct syna_tcm_data *tcm_info,
 					 tcm_info->in.buf);
 
 	if (retval < 0) {
+		if (!atomic_read(&tcm_info->bad_marker_recovery_in_progress) &&
+		    !mutex_is_locked(&tcm_info->reset_mutex)) {
+			atomic_inc(&tcm_info->i2c_err_cnt);
+		}
 		tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "read_msg_err_i2crd");
 		TPD_INFO("Failed to read from device\n");
 		TPD_INFO("Failed to read from device. #3 ATTN:%d\n", gpio_get_value(tcm_info->hw_res->irq_gpio));
 		UNLOCK_BUFFER(tcm_info->in);
 		goto exit;
 	}
+	atomic_set(&tcm_info->i2c_err_cnt, 0);
 	if (*tcm_info->loading_fw) {
 		syna_print_transfer_data(tcm_info->in.buf, tcm_info->read_length, SYNA_TRANSFER_READ);
 	}
@@ -2461,6 +2499,24 @@ static int syna_tcm_sleep(struct syna_tcm_data *tcm_info, bool en)
 					&resp_length,
 					0);
 
+	if (retval < 0 && en && tcm_info->ts && tcm_info->ts->bus_ready &&
+	    !atomic_read(&tcm_info->bad_marker_recovery_in_progress)) {
+		TPD_INFO("Failed to write command %s (%d), retrying once\n",
+			 STR(CMD_ENTER_DEEP_SLEEP), retval);
+		tp_kfree((void **)&resp_buf);
+		resp_buf_size = 0;
+		resp_length = 0;
+		msleep(20);
+		retval = syna_tcm_write_message(tcm_info,
+						command,
+						NULL,
+						0,
+						&resp_buf,
+						&resp_buf_size,
+						&resp_length,
+						0);
+	}
+
 	if (retval < 0) {
 		TPD_INFO("Failed to write command %s\n",
 			 en ? STR(CMD_ENTER_DEEP_SLEEP) : STR(CMD_EXIT_DEEP_SLEEP));
@@ -2563,6 +2619,7 @@ static int syna_tcm_reset(void *chip_data)
 	mutex_lock(&tcm_info->reset_mutex);
 
 #ifndef CONFIG_ARCH_QTI_VM
+	WRITE_ONCE(tcm_info->identify_state, 0);
 	TPD_INFO("start hd reset...\n");
 	synaptics_resetgpio_set(tcm_info->hw_res, false);
 	msleep(POWEWRUP_TO_RESET_TIME);
@@ -2570,7 +2627,29 @@ static int syna_tcm_reset(void *chip_data)
 	msleep(RESET_TO_NORMAL_TIME);
         TPD_INFO("End hd reset...\n");
 
+	if (tcm_info->probe_done && tcm_info->ts) {
+		unsigned long deadline;
+
+		if (!tcm_info->ts->bus_ready) {
+			wait_event_interruptible_timeout(tcm_info->ts->wait,
+							 tcm_info->ts->bus_ready,
+							 msecs_to_jiffies(300));
+		}
+		deadline = jiffies + msecs_to_jiffies(SYNA_RESET_ID_WAIT_MS);
+		while (!READ_ONCE(tcm_info->identify_state) &&
+		       tcm_info->ts->bus_ready &&
+		       time_before(jiffies, deadline)) {
+			msleep(5);
+		}
+	}
+
 	retval = syna_tcm_identify(tcm_info, false);
+	if (retval < 0 && tcm_info->report_code == REPORT_IDENTIFY &&
+	    tcm_info->ts && tcm_info->ts->bus_ready) {
+		TPD_INFO("%s: identify collided with REPORT_IDENTIFY, retrying once\n", __func__);
+		msleep(10);
+		retval = syna_tcm_identify(tcm_info, false);
+	}
 #else
 	retval = syna_tcm_identify(tcm_info, true);
 #endif
@@ -2613,6 +2692,9 @@ dispatch_reset:
 exit:
 	if (retval == 0) {
 		atomic_set(&tcm_info->bad_marker_cnt, 0);
+		atomic_set(&tcm_info->i2c_err_cnt, 0);
+		atomic_set(&tcm_info->unk_gesture_cnt, 0);
+		atomic_set(&tcm_info->unk_gesture_storm, 0);
 	}
 	mutex_unlock(&tcm_info->reset_mutex);
 
@@ -2684,6 +2766,18 @@ static u32 syna_trigger_reason(void *chip_data, int gesture_enable,
 	ret = syna_tcm_read_message(tcm_info, NULL, 0);
 	if (ret == -ENXIO) {
 		syna_handle_bad_marker(tcm_info);
+	} else if (ret < 0) {
+		unsigned int i2c_cnt = atomic_read(&tcm_info->i2c_err_cnt);
+
+		if (i2c_cnt >= SYNA_I2C_ERR_THRESHOLD) {
+			syna_schedule_recovery(tcm_info, "consecutive i2c read failure",
+					       "i2c_err_hd_reset", true);
+		} else if (i2c_cnt > 0) {
+			msleep(20);
+		}
+	} else if (atomic_xchg(&tcm_info->unk_gesture_storm, 0)) {
+		syna_schedule_recovery(tcm_info, "suspended lpwg:0x0 gesture storm",
+				       "lpwg_zero_storm_reset", true);
 	}
 
 	if (tcm_info->int_check_support && !tcm_info->probe_done) {
@@ -3348,9 +3442,14 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 				if (tcm_info->error_state_count >= ERROR_STATE_MAX) {
 					syna_tcm_reset(tcm_info); /*ic state err, need to reset the IC*/
 					tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "ic state err rest");
+					tcm_info->error_state_count = 0;
+				} else {
+					syna_schedule_recovery(tcm_info, "normal mode switch failed",
+							       "normal_mode_hd_reset", false);
 				}
+			} else {
+				tcm_info->error_state_count = 0;
 			}
-			tcm_info->error_state_count = 0;
 		}
 
 		break;
@@ -3361,6 +3460,8 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 
 			if (ret < 0) {
 				TPD_INFO("%s:Failed to set gesture mode\n", __func__);
+				syna_schedule_recovery(tcm_info, "gesture mode switch failed",
+						       "gesture_mode_hd_reset", false);
 			}
 		}
 
@@ -3370,7 +3471,11 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 		ret = syna_tcm_sleep(tcm_info, flag);
 
 		if (ret < 0) {
-			TPD_INFO("%s: failed to switch to sleep", __func__);
+			TPD_INFO("%s: failed to switch to sleep\n", __func__);
+			if (flag) {
+				syna_schedule_recovery(tcm_info, "deep sleep switch failed",
+						       "deep_sleep_hd_reset", false);
+			}
 		}
 
 		break;
@@ -3405,7 +3510,7 @@ static int syna_mode_switch(void *chip_data, work_mode mode, int flag)
 		break;
 	}
 
-	return 0;
+	return ret;
 }
 
 static int syna_ftm_process(void *chip_data)
@@ -3604,10 +3709,88 @@ out_unlock:
 	}
 }
 
+static void syna_schedule_recovery(struct syna_tcm_data *tcm_info,
+				   const char *reason, const char *health_tag,
+				   bool throttle_irq)
+{
+	unsigned long now;
+
+	if (!tcm_info) {
+		return;
+	}
+
+	/* During hd reset, ATTN may stay low briefly; yield without counting. */
+	if (atomic_read(&tcm_info->bad_marker_recovery_in_progress) ||
+	    mutex_is_locked(&tcm_info->reset_mutex)) {
+		if (throttle_irq) {
+			msleep(10);
+		}
+		return;
+	}
+
+	if (!tcm_info->probe_done ||
+	    (tcm_info->loading_fw && *tcm_info->loading_fw) ||
+	    tcm_info->in_test_process ||
+	    atomic_read(&tcm_info->recovery_disabled)) {
+		if (throttle_irq) {
+			msleep(10);
+		}
+		return;
+	}
+
+	if (!tcm_info->ts || !tcm_info->ts->bus_ready) {
+		if (throttle_irq) {
+			msleep(20);
+		}
+		return;
+	}
+
+	if (atomic_cmpxchg(&tcm_info->bad_marker_recovery_pending, 0, 1) != 0) {
+		if (throttle_irq) {
+			msleep(20);
+		}
+		return;
+	}
+
+	now = jiffies;
+	if (time_after(now, tcm_info->bad_marker_window_jiffies + SYNA_BAD_MARKER_WINDOW)) {
+		tcm_info->bad_marker_window_jiffies = now;
+		tcm_info->bad_marker_reset_cnt = 0;
+	}
+
+	if (tcm_info->bad_marker_reset_cnt < SYNA_BAD_MARKER_MAX_RESETS &&
+	    time_after_eq(now, tcm_info->last_bad_marker_reset_jiffies + SYNA_BAD_MARKER_RESET_COOLDOWN)) {
+		tcm_info->last_bad_marker_reset_jiffies = now;
+		tcm_info->bad_marker_reset_cnt++;
+		atomic_set(&tcm_info->bad_marker_cnt, 0);
+		atomic_set(&tcm_info->i2c_err_cnt, 0);
+		atomic_set(&tcm_info->unk_gesture_cnt, 0);
+		atomic_set(&tcm_info->unk_gesture_storm, 0);
+		TPD_INFO("%s, scheduling hd reset recovery (%u/%u)\n",
+			 reason, tcm_info->bad_marker_reset_cnt, SYNA_BAD_MARKER_MAX_RESETS);
+		if (health_tag) {
+			tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, (void *)health_tag);
+		}
+		if (tcm_info->recovery_ws) {
+			__pm_wakeup_event(tcm_info->recovery_ws, 1000);
+		}
+		queue_work(tcm_info->helper_workqueue, &tcm_info->bad_marker_work);
+		if (throttle_irq) {
+			msleep(20);
+		}
+	} else {
+		atomic_set(&tcm_info->bad_marker_recovery_pending, 0);
+		pr_warn_ratelimited("[TP]synaptics-s3908: %s circuit breaker active (resets=%u/%u in 60s), throttling\n",
+				    reason, tcm_info->bad_marker_reset_cnt, SYNA_BAD_MARKER_MAX_RESETS);
+		if (throttle_irq) {
+			msleep(SYNA_BAD_MARKER_THROTTLE_MS);
+		}
+	}
+}
+
 static void syna_handle_bad_marker(struct syna_tcm_data *tcm_info)
 {
 	unsigned int cnt;
-	unsigned long now;
 
 	if (!tcm_info) {
 		return;
@@ -3625,52 +3808,12 @@ static void syna_handle_bad_marker(struct syna_tcm_data *tcm_info)
 		return;
 	}
 
-	if (!tcm_info->probe_done ||
-	    (tcm_info->loading_fw && *tcm_info->loading_fw) ||
-	    tcm_info->in_test_process ||
-	    atomic_read(&tcm_info->recovery_disabled)) {
-		if (cnt >= SYNA_BAD_MARKER_LOG_BURST) {
-			msleep(10);
-		}
-		return;
-	}
-
-	if (!tcm_info->ts || !tcm_info->ts->bus_ready) {
-		msleep(20);
-		return;
-	}
-
 	if (cnt < SYNA_BAD_MARKER_THRESHOLD) {
 		return;
 	}
 
-	if (atomic_read(&tcm_info->bad_marker_recovery_pending)) {
-		msleep(20);
-		return;
-	}
-
-	now = jiffies;
-	if (time_after(now, tcm_info->bad_marker_window_jiffies + SYNA_BAD_MARKER_WINDOW)) {
-		tcm_info->bad_marker_window_jiffies = now;
-		tcm_info->bad_marker_reset_cnt = 0;
-	}
-
-	if (tcm_info->bad_marker_reset_cnt < SYNA_BAD_MARKER_MAX_RESETS &&
-	    time_after_eq(now, tcm_info->last_bad_marker_reset_jiffies + SYNA_BAD_MARKER_RESET_COOLDOWN)) {
-		tcm_info->last_bad_marker_reset_jiffies = now;
-		tcm_info->bad_marker_reset_cnt++;
-		atomic_set(&tcm_info->bad_marker_cnt, 0);
-		atomic_set(&tcm_info->bad_marker_recovery_pending, 1);
-		TPD_INFO("consecutive wrong header marker:0xff (cnt=%u), scheduling hd reset recovery (%u/%u)\n",
-			 cnt, tcm_info->bad_marker_reset_cnt, SYNA_BAD_MARKER_MAX_RESETS);
-		tp_healthinfo_report(tcm_info->monitor_data, HEALTH_REPORT, "bad_marker_0xff_reset");
-		queue_work(tcm_info->helper_workqueue, &tcm_info->bad_marker_work);
-		msleep(20);
-	} else {
-		pr_warn_ratelimited("[TP]synaptics-s3908: 0xff marker storm circuit breaker active (resets=%u/%u in 60s, cnt=%u), throttling IRQ\n",
-				    tcm_info->bad_marker_reset_cnt, SYNA_BAD_MARKER_MAX_RESETS, cnt);
-		msleep(SYNA_BAD_MARKER_THROTTLE_MS);
-	}
+	syna_schedule_recovery(tcm_info, "consecutive wrong header marker:0xff",
+			       "bad_marker_0xff_reset", true);
 }
 
 static int syna_tcm_async_work(void *chip_data)
@@ -6286,10 +6429,14 @@ static int syna_resume_prepare(void *chip_data)
 
 	tcm_info->palm_hold_report = 0;
 	atomic_set(&tcm_info->bad_marker_cnt, 0);
+	atomic_set(&tcm_info->i2c_err_cnt, 0);
+	atomic_set(&tcm_info->unk_gesture_cnt, 0);
+	atomic_set(&tcm_info->unk_gesture_storm, 0);
 	atomic_set(&tcm_info->bad_marker_recovery_pending, 0);
 	tcm_info->bad_marker_reset_cnt = 0;
 	tcm_info->bad_marker_window_jiffies = jiffies;
 	tcm_info->last_bad_marker_reset_jiffies = jiffies - SYNA_BAD_MARKER_RESET_COOLDOWN;
+	tcm_info->unk_gesture_window_jiffies = jiffies;
 	TPD_DEBUG("%s: clear palm_hold_report.\n", __func__);
 	reinit_completion(&tcm_info->resume_complete);
 	return 0;
@@ -7640,12 +7787,16 @@ static int syna_tcm_probe(struct i2c_client *client,
 	INIT_WORK(&tcm_info->helper_work, syna_tcm_helper_work);
 	INIT_WORK(&tcm_info->bad_marker_work, syna_bad_marker_recovery_work);
 	atomic_set(&tcm_info->bad_marker_cnt, 0);
+	atomic_set(&tcm_info->i2c_err_cnt, 0);
+	atomic_set(&tcm_info->unk_gesture_cnt, 0);
+	atomic_set(&tcm_info->unk_gesture_storm, 0);
 	atomic_set(&tcm_info->bad_marker_recovery_pending, 0);
 	atomic_set(&tcm_info->bad_marker_recovery_in_progress, 0);
 	atomic_set(&tcm_info->recovery_disabled, 0);
 	tcm_info->bad_marker_reset_cnt = 0;
 	tcm_info->bad_marker_window_jiffies = jiffies;
 	tcm_info->last_bad_marker_reset_jiffies = jiffies - SYNA_BAD_MARKER_RESET_COOLDOWN;
+	tcm_info->unk_gesture_window_jiffies = jiffies;
 	tcm_info->recovery_ws = wakeup_source_register(ts->dev, "syna_tcm_recovery");
 
 	/*7. alloc mem for touch_hcd and init it's member*/
