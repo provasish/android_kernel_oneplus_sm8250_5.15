@@ -125,13 +125,17 @@ static void crash_wdt_pet(void)
 		writel(1, crash_wdt + KONA_WDT_RST);
 }
 
+static bool heartbeat;
+module_param(heartbeat, bool, 0444);
+MODULE_PARM_DESC(heartbeat, "Log 50 ms alive lines while crash_log is enabled (default: false)");
+
 /* Lines that go on after a driver's last message mean a hang, not a reset. */
 static void crash_heartbeat(void)
 {
 	static u64 last;
 	u64 now = ktime_get_mono_fast_ns();
 
-	if (!crash_log || now > HEARTBEAT_STOP_NS || now < last + HEARTBEAT_NS)
+	if (!crash_log || !heartbeat || now > HEARTBEAT_STOP_NS || now < last + HEARTBEAT_NS)
 		return;
 	last = now;
 	pr_info(OPRKL_TAG "alive %llu ms\n", div_u64(now, NSEC_PER_MSEC));
@@ -161,7 +165,7 @@ static DEFINE_PER_CPU(struct freeze_cpu, freeze_cpus);
 static u64 writer_tick;
 static u64 session_id;
 static u64 writer_boot;
-static bool freeze_diag = true;
+static bool freeze_diag;
 static bool diag_ready;
 static int diag_state = -1;
 
