@@ -514,11 +514,11 @@ int geni_se_resources_off(struct geni_se *se)
 	if (has_acpi_companion(se->dev))
 		return 0;
 
+	geni_se_clks_off(se);
 	ret = pinctrl_pm_select_sleep_state(se->dev);
 	if (ret)
 		return ret;
 
-	geni_se_clks_off(se);
 	return 0;
 }
 EXPORT_SYMBOL(geni_se_resources_off);
@@ -554,13 +554,13 @@ int geni_se_resources_on(struct geni_se *se)
 	if (has_acpi_companion(se->dev))
 		return 0;
 
-	ret = geni_se_clks_on(se);
+	ret = pinctrl_pm_select_default_state(se->dev);
 	if (ret)
 		return ret;
 
-	ret = pinctrl_pm_select_default_state(se->dev);
+	ret = geni_se_clks_on(se);
 	if (ret)
-		geni_se_clks_off(se);
+		pinctrl_pm_select_sleep_state(se->dev);
 
 	return ret;
 }
