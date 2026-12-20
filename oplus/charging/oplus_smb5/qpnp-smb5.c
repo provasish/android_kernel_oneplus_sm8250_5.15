@@ -879,7 +879,25 @@ static int smb5_usb_get_prop(struct power_supply *psy,
 		rc = smblib_get_prop_input_current_max(chg, val);
 		break;
 	case POWER_SUPPLY_PROP_TYPE:
-		val->intval = POWER_SUPPLY_TYPE_USB_PD;
+		switch (chg->real_charger_type) {
+		case POWER_SUPPLY_TYPE_USB:
+		case POWER_SUPPLY_TYPE_USB_DCP:
+		case POWER_SUPPLY_TYPE_USB_CDP:
+		case POWER_SUPPLY_TYPE_USB_ACA:
+		case POWER_SUPPLY_TYPE_USB_TYPE_C:
+		case POWER_SUPPLY_TYPE_USB_PD:
+		case POWER_SUPPLY_TYPE_USB_PD_DRP:
+			val->intval = chg->real_charger_type;
+			break;
+		case QTI_POWER_SUPPLY_TYPE_USB_HVDCP:
+		case QTI_POWER_SUPPLY_TYPE_USB_HVDCP_3:
+		case QTI_POWER_SUPPLY_TYPE_USB_HVDCP_3P5:
+			val->intval = POWER_SUPPLY_TYPE_USB_DCP;
+			break;
+		default:
+			val->intval = POWER_SUPPLY_TYPE_UNKNOWN;
+			break;
+		}
 		break;
 	case POWER_SUPPLY_PROP_SCOPE:
 		rc = smblib_get_prop_scope(chg, val);

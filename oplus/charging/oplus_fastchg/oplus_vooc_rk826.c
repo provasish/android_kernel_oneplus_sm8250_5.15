@@ -855,8 +855,7 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		   !g_oplus_chg.sv_to_warm &&
 		   (!rk->early_full_until_jiffies ||
 		    time_after_eq(jiffies, rk->early_full_until_jiffies)) &&
-		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
-		    t->usb_type == POWER_SUPPLY_TYPE_USB_PD) &&
+		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP) &&
 		   t->temp_deci >= rk->low_temp &&
 		   t->temp_deci < rk->high_temp &&
 		   t->soc >= rk->low_soc &&
