@@ -12,10 +12,6 @@
 	size = <0x0 0x1400000>;
 };
 
-&cnss_wlan_mem {
-	size = <0x0 0x18b0000>;
-};
-
 /* Regulators */
 &L2C {
 	regulator-min-microvolt = <1120000>;
@@ -208,7 +204,6 @@
 };
 
 &L1P {
-	reg = /bits/ 16 <0x4000>;
 	regulator-min-microvolt = <1050000>;
 	regulator-max-microvolt = <1100000>;
 	qcom,min-dropout-voltage = <10000>;

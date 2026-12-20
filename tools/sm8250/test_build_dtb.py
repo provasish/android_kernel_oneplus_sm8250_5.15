@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 import build_dtb
+import dt_migrate
 import target_identity
 
 
@@ -147,6 +149,47 @@ class BuildDtbTests(unittest.TestCase):
                 pp_dts = out_dtb.with_suffix(".pp.dts").read_text(encoding="utf-8")
                 self.assertIn('compatible = "qcom,tee-shared-memory-bridge";', pp_dts)
                 self.assertIn("qcom,skip-mem-protection;", pp_dts)
+
+                dts_text = subprocess.check_output(
+                    [self.dtc, "-I", "dtb", "-O", "dts", str(out_dtb)],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                )
+                root = dt_migrate.parse_dts(dts_text)
+                resmem = root.get("/reserved-memory")
+                self.assertIsNotNone(resmem, f"project {pid} missing /reserved-memory")
+                assert resmem is not None
+                for cname, cnode in resmem.children.items():
+                    if (
+                        cnode.props.get("compatible") == '"shared-dma-pool"'
+                        and "reusable" in cnode.props
+                        and "no-map" not in cnode.props
+                        and "size" in cnode.props
+                    ):
+                        cells = dt_migrate.parse_u32_cells(cnode.props["size"])
+                        self.assertEqual(
+                            len(cells or []),
+                            2,
+                            f"project {pid} /reserved-memory/{cname} unexpected size={cnode.props['size']!r}",
+                        )
+                        size = (cells[0] << 32) | cells[1]
+                        self.assertEqual(
+                            size % 0x400000,
+                            0,
+                            f"project {pid} /reserved-memory/{cname} size={size:#x} not 4 MiB aligned",
+                        )
+
+                for path, node in root.walk():
+                    if node.props.get("compatible") == '"qcom,pm8008-regulator"':
+                        for ldo_name, ldo_node in node.children.items():
+                            if "reg" in ldo_node.props:
+                                reg_cells = dt_migrate.parse_u32_cells(ldo_node.props["reg"])
+                                self.assertEqual(
+                                    len(reg_cells or []),
+                                    1,
+                                    f"project {pid} {path}/{ldo_name} reg must be 32-bit u32, "
+                                    f"got {ldo_node.props['reg']!r}",
+                                )
 
         # Conflicting board + project_id must fail hard
         with self.assertRaises(ValueError):
