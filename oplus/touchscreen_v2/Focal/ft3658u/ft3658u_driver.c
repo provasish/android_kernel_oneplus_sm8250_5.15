@@ -1823,6 +1823,11 @@ static fw_update_state fts3658u_fw_update(void *chip_data, const struct firmware
 		return FW_UPDATE_ERROR;
 	}
 
+	if (!memcmp(buf, "FwUp", 4)) {
+		TPD_INFO("fw has signed FwUp header, refusing to flash");
+		return FW_NO_NEED_UPDATE;
+	}
+
 	if (force || (buf[OFFSET_FW_DATA_FW_VER] != ts_data->fwver)) {
 		TPD_INFO("Need update, force(%d)/fwver:Host(0x%02x),TP(0x%02x)", force,
 		         buf[OFFSET_FW_DATA_FW_VER], ts_data->fwver);

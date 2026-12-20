@@ -1632,7 +1632,36 @@ static void tp_fw_update_work(struct work_struct *work)
 					if (fw->size > sizeof(TP_FWUP_HEADER)) {
 						TP_INFO(ts->tp_index, "fw_header:%*ph\n", (int)(sizeof(TP_FWUP_HEADER) - 1), fw->data);
 						if (!strncmp(fw->data, TP_FWUP_HEADER, sizeof(TP_FWUP_HEADER) - 1)) {
-							TP_INFO(ts->tp_index, "error ! fw_header is signed,do not update\n");
+							TP_INFO(ts->tp_index, "error ! fw_header is signed, trying _FAE fallback\n");
+							release_firmware(fw);
+							fw = NULL;
+							ret = -EINVAL;
+							p_node = strstr(ts->panel_data.fw_name, ".");
+							if (p_node != NULL) {
+								if (!fw_name_fae) {
+									fw_name_fae = tp_devm_kzalloc(ts->dev, MAX_FW_NAME_LENGTH, GFP_KERNEL);
+								}
+								if (fw_name_fae != NULL) {
+									copy_len = p_node - ts->panel_data.fw_name;
+									memset(fw_name_fae, 0, MAX_FW_NAME_LENGTH);
+									memcpy(fw_name_fae, ts->panel_data.fw_name, copy_len);
+									strlcat(fw_name_fae, postfix, MAX_FW_NAME_LENGTH);
+									strlcat(fw_name_fae, p_node, MAX_FW_NAME_LENGTH);
+									TP_INFO(ts->tp_index, "signed fw fallback: %s\n", fw_name_fae);
+									ret = request_firmware_select(&fw, fw_name_fae, ts->dev);
+									if (!ret && fw && fw->size > sizeof(TP_FWUP_HEADER) &&
+									    !strncmp(fw->data, TP_FWUP_HEADER, sizeof(TP_FWUP_HEADER) - 1)) {
+										TP_INFO(ts->tp_index, "error ! fallback fw_header is also signed, abort update\n");
+										release_firmware(fw);
+										fw = NULL;
+										ret = -EINVAL;
+									}
+								}
+							}
+							if (ret || !fw) {
+								TP_INFO(ts->tp_index, "error ! fw_header is signed,do not update\n");
+								goto EXIT;
+							}
 						}
 					}
 					break;
