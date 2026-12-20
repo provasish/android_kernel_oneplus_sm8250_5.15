@@ -300,7 +300,10 @@ void operate_mode_switch(struct touchpanel_data *ts)
 				input_sync(ts->ps_input_dev);
 			}
 
-			mode_switch_health(ts, MODE_FACE_DETECT, ts->fd_enable == 1);
+			ret = mode_switch_health(ts, MODE_FACE_DETECT, ts->fd_enable == 1);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->fingerprint_underscreen_support) {
@@ -312,49 +315,70 @@ void operate_mode_switch(struct touchpanel_data *ts)
 				TP_INFO(ts->tp_index, "%s : in_aod_flag = %d ,out_aod_flag = %d\n", __func__, ts->in_aod_flag, ts->out_aod_flag);
 				if (ts->in_aod_flag && ts->out_aod_flag) {
 					TP_INFO(ts->tp_index, "TP out mode aod ERROR\n");
-					mode_switch_health(ts, MODE_AOD, false);
+					ret = mode_switch_health(ts, MODE_AOD, false);
 					ts->in_aod_flag = false;
 					ts->out_aod_flag = false;
 				} else if (ts->in_aod_flag && !ts->out_aod_flag) {
 					TP_INFO(ts->tp_index, "TP in mode aod start\n");
-					mode_switch_health(ts, MODE_AOD, true);
+					ret = mode_switch_health(ts, MODE_AOD, true);
 					ts->is_suspended = 1;
 					ts->in_aod_flag = false;
 				} else if (ts->out_aod_flag && !ts->in_aod_flag) {
 					TP_INFO(ts->tp_index, "TP out mode aod start\n");
-					mode_switch_health(ts, MODE_AOD, false);
+					ret = mode_switch_health(ts, MODE_AOD, false);
 					ts->out_aod_flag = false;
 				} else {
-					mode_switch_health(ts, MODE_GESTURE, false);
+					ret = mode_switch_health(ts, MODE_GESTURE, false);
 				}
 			} else {
-				mode_switch_health(ts, MODE_GESTURE, false);
+				ret = mode_switch_health(ts, MODE_GESTURE, false);
+			}
+			if (ret < 0) {
+				goto awake_err;
 			}
 		}
 
 		if (ts->fw_edge_limit_support) {
-			mode_switch_health(ts, MODE_EDGE, ts->limit_enable);
+			ret = mode_switch_health(ts, MODE_EDGE, ts->limit_enable);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->glove_mode_v2_support) {
-			mode_switch_health(ts, MODE_GLOVE, ts->glove_enable && (!ts->pocket_prevent_mode));
+			ret = mode_switch_health(ts, MODE_GLOVE, ts->glove_enable && (!ts->pocket_prevent_mode));
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->glove_mode_support || ts->leather_cover_mode_support) {
-			mode_switch_health(ts, MODE_LEATHER_COVER, ts->glove_enable);
+			ret = mode_switch_health(ts, MODE_LEATHER_COVER, ts->glove_enable);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->charger_pump_support) {
-			mode_switch_health(ts, MODE_CHARGE, ts->is_usb_checked);
+			ret = mode_switch_health(ts, MODE_CHARGE, ts->is_usb_checked);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->wireless_charger_support) {
-			mode_switch_health(ts, MODE_WIRELESS_CHARGE,
+			ret = mode_switch_health(ts, MODE_WIRELESS_CHARGE,
 						ts->is_wireless_checked);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->headset_pump_support) {
-			mode_switch_health(ts, MODE_HEADSET, ts->is_headset_checked);
+			ret = mode_switch_health(ts, MODE_HEADSET, ts->is_headset_checked);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->kernel_grip_support && ts->ts_ops->enable_kernel_grip) {
@@ -362,34 +386,63 @@ void operate_mode_switch(struct touchpanel_data *ts)
 		}
 
 		if (ts->smooth_level_array_support && ts->ts_ops->smooth_lv_set) {
-			ts->ts_ops->smooth_lv_set(ts->chip_data, ts->smooth_level_used_array[ts->smooth_level_chosen]);
+			ret = ts->ts_ops->smooth_lv_set(ts->chip_data, ts->smooth_level_used_array[ts->smooth_level_chosen]);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->sensitive_level_array_support && ts->ts_ops->sensitive_lv_set) {
-			ts->ts_ops->sensitive_lv_set(ts->chip_data, ts->sensitive_level_used_array[ts->sensitive_level_chosen]);
+			ret = ts->ts_ops->sensitive_lv_set(ts->chip_data, ts->sensitive_level_used_array[ts->sensitive_level_chosen]);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 		if (ts->diaphragm_touch_support && ts->ts_ops->diaphragm_touch_lv_set) {
-			ts->ts_ops->diaphragm_touch_lv_set(ts->chip_data, ts->diaphragm_touch_level_chosen);
+			ret = ts->ts_ops->diaphragm_touch_lv_set(ts->chip_data, ts->diaphragm_touch_level_chosen);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 		if (ts->lcd_tp_refresh_support && ts->ts_ops->tp_refresh_switch) {
-			ts->ts_ops->tp_refresh_switch(ts->chip_data, ts->lcd_fps);
+			ret = ts->ts_ops->tp_refresh_switch(ts->chip_data, ts->lcd_fps);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->pen_support) {
-			mode_switch_health(ts, MODE_PEN_SCAN, ts->is_pen_connected);
+			ret = mode_switch_health(ts, MODE_PEN_SCAN, ts->is_pen_connected);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->waterproof_support) {
-			mode_switch_health(ts, MODE_WATERPROOF, ts->waterproof & ~(0x1 << WATERPROOF_RUS_BIT));
+			ret = mode_switch_health(ts, MODE_WATERPROOF, ts->waterproof & ~(0x1 << WATERPROOF_RUS_BIT));
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 		if (ts->disable_touch_event_support) {
-			mode_switch_health(ts, MODE_UNDERWATER, ts->disable_touch_event);
+			ret = mode_switch_health(ts, MODE_UNDERWATER, ts->disable_touch_event);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 
 		if (ts->rainstorm_mode_v2_support) {
-			mode_switch_health(ts, MODE_RAINSTORM, ts->rainstorm_enable);
+			ret = mode_switch_health(ts, MODE_RAINSTORM, ts->rainstorm_enable);
+			if (ret < 0) {
+				goto awake_err;
+			}
 		}
 		mode_switch_health(ts, MODE_NORMAL, true);
+		return;
+
+awake_err:
+		TP_INFO(ts->tp_index, "%s: awake mode switch failed (%d), aborting remaining mode switches\n",
+			__func__, ret);
 	}
 }
 EXPORT_SYMBOL(operate_mode_switch);
