@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# OPLUS Touchscreen v2 core + Synaptics (S3908 TCM oncell) external modules
-# for SM8250 (OPPO Find X3 / OnePlus 8T) Linux 5.15 GKI.
+# OPLUS Touchscreen v2 core + Synaptics (S3908 TCM oncell) + Samsung (S6SY792)
+# external modules for SM8250 Linux 5.15 GKI.
 
 ccflags-y += \
 	-I$(src) \
@@ -8,6 +8,8 @@ ccflags-y += \
 	-DCONFIG_TOUCHPANEL_OPLUS_MODULE \
 	-DCONFIG_TOUCHPANEL_SYNAPTICS_MODULE \
 	-DCONFIG_TOUCHPANEL_SYNAPTICS_TCM_ONCELL_MODULE \
+	-DCONFIG_TOUCHPANEL_SAMSUNG_MODULE \
+	-DCONFIG_TOUCHPANEL_SAMSUNG_S6SY792_MODULE \
 	-DOPLUS_FEATURE_TP_BASIC \
 	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER=1 \
 	-DOPLUS_FEATURE_DISPLAY
@@ -37,3 +39,11 @@ obj-m += oplus_bsp_tp_tcm_oncell.o
 oplus_bsp_tp_tcm_oncell-y := \
 	Synaptics/Syna_tcm_oncell/synaptics_tcm_oncell.o \
 	Synaptics/Syna_tcm_oncell/synaptics_tcm_device.o
+
+obj-m += oplus_bsp_tp_sec_comnon.o
+oplus_bsp_tp_sec_comnon-y := \
+	Samsung/sec_common.o
+
+obj-m += oplus_bsp_tp_s6sy792.o
+oplus_bsp_tp_s6sy792-y := \
+	Samsung/S6SY792/sec_drivers_s6sy792.o

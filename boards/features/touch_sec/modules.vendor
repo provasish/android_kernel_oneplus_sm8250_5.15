@@ -1,0 +1,3 @@
+# Shared Samsung touch cohort; keep sec_common before the IC driver.
+oplus_bsp_tp_sec_comnon.ko
+oplus_bsp_tp_s6sy792.ko
