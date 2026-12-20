@@ -9535,7 +9535,7 @@ int dsi_display_enable(struct dsi_display *display)
 		display->panel->power_mode = SDE_MODE_DPMS_ON;
 #endif /* OPLUS_FEATURE_DISPLAY */
 #ifdef OPLUS_FEATURE_DISPLAY_ADFR
-		oplus_adfr_timing_te_source_vsync_switch(display->panel);
+		oplus_adfr_defer_te_source_vsync_switch(display->panel);
 #endif /* OPLUS_FEATURE_DISPLAY_ADFR */
 		return 0;
 	}
