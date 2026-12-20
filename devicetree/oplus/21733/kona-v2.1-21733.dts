@@ -1,0 +1,20 @@
+/dts-v1/;
+
+#include "../../qcom/kona-v2.1.dtsi"
+#include "../common/kona-v2-gpu-sm8250.dtsi"
+#include "../../qcom/kona-v2.1-gpu.dtsi"
+#include "../realme_common/kona-pinctrl-realme.dtsi"
+#include "../realme_common/kona-realme.dtsi"
+#include "../21623/kona-21623.dtsi"
+#include "../../qcom/kona-515-sync-state.dtsi"
+#include "kona-21733-515-fixups.dtsi"
+#ifdef SM8250_ENABLE_PSCI_CPUIDLE
+#include "../../qcom/optional/psci-cpuidle.dtsi"
+#endif
+
+/ {
+	model = "Qualcomm Technologies, Inc. kona v2.1 SoC";
+	compatible = "qcom,kona";
+	qcom,board-id = <0 0>;
+	oplus,dtsi_no = <21733>;
+};

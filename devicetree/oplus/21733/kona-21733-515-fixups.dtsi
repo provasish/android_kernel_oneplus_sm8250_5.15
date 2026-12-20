@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Realme GT Neo 3T (21733) Linux 5.15 fixups
+ *
+ * The stock 21733 base tree equals 21623 except for its project number. The
+ * charging, touch and magnetometer differences are in the stock DTBO.
+ */
+
+#include "../21623/kona-21623-515-fixups.dtsi"
+
+/ {
+	oplus,project-id = <21733>;
+};

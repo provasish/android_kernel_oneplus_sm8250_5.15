@@ -143,6 +143,17 @@ IN_TREE_PROJECTS: dict[int, dict] = {
             "oplus,dtsi_no": "<0x5477>",
         },
     },
+    21733: {
+        "board": "rmx3371-21733",
+        "device_name": "Realme GT Neo 3T (21733)",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x54e5>",
+        },
+    },
 }
 
 BOARD_TO_PROJECT: dict[str, int] = {

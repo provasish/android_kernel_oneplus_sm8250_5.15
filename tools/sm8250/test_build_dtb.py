@@ -128,10 +128,10 @@ class BuildDtbTests(unittest.TestCase):
                             dtc=self.dtc,
                         )
 
-    def test_build_all_ten_in_tree_sm8250_projects(self) -> None:
+    def test_build_all_eleven_in_tree_sm8250_projects(self) -> None:
         self.assertEqual(
             sorted(build_dtb.IN_TREE_PROJECTS),
-            [19805, 19811, 19821, 19855, 20061, 20809, 20828, 21615, 21619, 21623],
+            [19805, 19811, 19821, 19855, 20061, 20809, 20828, 21615, 21619, 21623, 21733],
         )
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -200,7 +200,7 @@ class BuildDtbTests(unittest.TestCase):
     def test_build_psci_cpuidle_opt_in_passes_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
-            for pid in (20061, 19811, 21619, 21623):
+            for pid in (20061, 19811, 21619, 21623, 21733):
                 out_dtb = tmp_dir / f"kona-v2.1-{pid}.dtb"
                 rep = build_dtb.build_dtb(
                     project_id=pid,
