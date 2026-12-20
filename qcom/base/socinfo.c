@@ -8,6 +8,7 @@
 #include <linux/debugfs.h>
 #include <linux/err.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/random.h>
 #include <linux/slab.h>
@@ -1936,9 +1937,58 @@ static void socinfo_print(void)
 	}
 }
 
+#define SMEM_OPLUS_PROJECT 135
+
+static u32 socinfo_get_oplus_project(void)
+{
+	u32 project = 0;
+	const u32 *smem_ocdt;
+	size_t smem_size = 0;
+
+	if (of_root &&
+	    !of_property_read_u32(of_root, "oplus,project-id", &project) &&
+	    project)
+		return project;
+
+	smem_ocdt = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_OPLUS_PROJECT,
+				  &smem_size);
+	if (!IS_ERR(smem_ocdt) && smem_size >= 2 * sizeof(u32))
+		project = smem_ocdt[1];
+
+	return project;
+}
+
+static bool socinfo_is_sm8250_ac_project(u32 project)
+{
+	switch (project) {
+	case 20061:
+	case 20161:
+	case 20163:
+	case 20351:
+	case 20828:
+	case 21027:
+	case 21615:
+	case 21619:
+	case 0x2161A:
+	case 0x2169A:
+	case 0x2169B:
+	case 21623:
+	case 21732:
+	case 21733:
+	case 22671:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static const char *socinfo_machine(struct device *dev, unsigned int id)
 {
 	int idx;
+
+	if (id == 356 &&
+	    socinfo_is_sm8250_ac_project(socinfo_get_oplus_project()))
+		return "SM8250_AC";
 
 	for (idx = 0; idx < ARRAY_SIZE(soc_id); idx++) {
 		if (soc_id[idx].id == id)

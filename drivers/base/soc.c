@@ -16,6 +16,9 @@
 #include <linux/glob.h>
 
 static DEFINE_IDA(soc_ida);
+static DEFINE_SPINLOCK(soc_hw_info_lock);
+static char soc_hw_family[64];
+static char soc_hw_machine[64];
 
 /* Prototype to allow declarations of DEVICE_ATTR(<foo>) before soc_info_show */
 static ssize_t soc_info_show(struct device *dev, struct device_attribute *attr,
@@ -157,6 +160,23 @@ struct soc_device *soc_device_register(struct soc_device_attribute *soc_dev_attr
 		return ERR_PTR(ret);
 	}
 
+	{
+		unsigned long flags;
+
+		spin_lock_irqsave(&soc_hw_info_lock, flags);
+		if (soc_dev_attr->family)
+			strscpy(soc_hw_family, soc_dev_attr->family,
+				sizeof(soc_hw_family));
+		else
+			soc_hw_family[0] = '\0';
+		if (soc_dev_attr->machine)
+			strscpy(soc_hw_machine, soc_dev_attr->machine,
+				sizeof(soc_hw_machine));
+		else
+			soc_hw_machine[0] = '\0';
+		spin_unlock_irqrestore(&soc_hw_info_lock, flags);
+	}
+
 	return soc_dev;
 
 out3:
@@ -171,10 +191,43 @@ EXPORT_SYMBOL_GPL(soc_device_register);
 /* Ensure soc_dev->attr is freed after calling soc_device_unregister. */
 void soc_device_unregister(struct soc_device *soc_dev)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&soc_hw_info_lock, flags);
+	if (soc_dev->attr && soc_dev->attr->machine &&
+	    !strcmp(soc_hw_machine, soc_dev->attr->machine)) {
+		soc_hw_family[0] = '\0';
+		soc_hw_machine[0] = '\0';
+	}
+	spin_unlock_irqrestore(&soc_hw_info_lock, flags);
+
 	device_unregister(&soc_dev->dev);
 	early_soc_dev_attr = NULL;
 }
 EXPORT_SYMBOL_GPL(soc_device_unregister);
+
+size_t soc_device_get_hardware_name(char *buf, size_t size)
+{
+	unsigned long flags;
+	size_t len = 0;
+
+	if (!buf || !size)
+		return 0;
+
+	buf[0] = '\0';
+	spin_lock_irqsave(&soc_hw_info_lock, flags);
+	if (soc_hw_machine[0]) {
+		if (!strcmp(soc_hw_family, "Snapdragon"))
+			len = scnprintf(buf, size,
+					"Qualcomm Technologies, Inc %s",
+					soc_hw_machine);
+		else
+			len = scnprintf(buf, size, "%s", soc_hw_machine);
+	}
+	spin_unlock_irqrestore(&soc_hw_info_lock, flags);
+
+	return len;
+}
 
 static int __init soc_bus_register(void)
 {
