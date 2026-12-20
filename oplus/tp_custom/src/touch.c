@@ -130,6 +130,12 @@ static void sm8250_populate_dsi_display_primary(void)
 				MAX_CMDLINE_PARAM_LEN);
 			pr_info("[TP] bitra fallback dsi_display0=%s (prj=%d)\n",
 				tp_dsi_display_primary, prj_id);
+		} else if (prj_id == 21623) {
+			strlcpy(tp_dsi_display_primary,
+				"mdss_dsi_oplus21623samsung_ams662zs01_1080_2400_cmd",
+				MAX_CMDLINE_PARAM_LEN);
+			pr_info("[TP] rmx3371 fallback dsi_display0=%s (prj=%d)\n",
+				tp_dsi_display_primary, prj_id);
 		}
 	}
 }
@@ -149,7 +155,8 @@ bool tp_judge_ic_match(char *tp_ic_name)
 	}
 
 	if ((strstr("synaptics-s3908", tp_ic_name) ||
-	     strstr("sec-s6sy792", tp_ic_name)) &&
+	     strstr("sec-s6sy792", tp_ic_name) ||
+	     strstr("focaltech,ft3658u", tp_ic_name)) &&
 	    of_machine_is_compatible("qcom,kona")) {
 		pr_err("[TP] tp_judge_ic_match sm8250 %s match ok (prj=%d)\n",
 		       tp_ic_name, prj_id);
@@ -186,6 +193,10 @@ int tp_judge_ic_match_commandline(struct panel_info *panel_data)
 			prj_id = 19805;
 			pr_info("[TP] kebab fallback prj_id=19805 from dsi_display0\n");
 		}
+	} else if (prj_id == 0 &&
+		   strstr(tp_dsi_display_primary, "oplus21623")) {
+		prj_id = 21623;
+		pr_info("[TP] rmx3371 fallback prj_id=21623 from dsi_display0\n");
 	} else if (prj_id == 0 &&
 		   (strstr(tp_dsi_display_primary, "oppo21619") ||
 		    strstr(tp_dsi_display_primary, "ams662zs01"))) {
