@@ -4783,6 +4783,33 @@ static int _sde_kms_mmu_destroy(struct sde_kms *sde_kms)
 	return 0;
 }
 
+static bool splash_trace;
+module_param(splash_trace, bool, 0400);
+MODULE_PARM_DESC(splash_trace, "Space out and log the splash handoff steps (default: false)");
+
+bool sde_kms_splash_trace(void)
+{
+	return splash_trace;
+}
+
+/* Each step sleeps long enough for the crash log to reach storage. */
+static void sde_kms_trace_steps(struct sde_kms *sde_kms, const char *stage,
+		int steps, bool read)
+{
+	int i;
+
+	if (!splash_trace)
+		return;
+
+	for (i = 0; i < steps; i++) {
+		pr_info("splash_trace: %s %d/%d\n", stage, i + 1, steps);
+		msleep(30);
+		if (read)
+			pr_info("splash_trace: %s %d/%d value=%#x\n", stage,
+				i + 1, steps, readl(sde_kms->mmio + 0x0));
+	}
+}
+
 static int _sde_kms_mmu_init(struct sde_kms *sde_kms)
 {
 	struct msm_mmu *mmu;
@@ -4854,10 +4881,18 @@ static int _sde_kms_mmu_init(struct sde_kms *sde_kms)
 		 */
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+		if (i == MSM_SMMU_DOMAIN_UNSECURE) {
+			sde_kms_trace_steps(sde_kms, "before_s1_idle", 10, false);
+			sde_kms_trace_steps(sde_kms, "before_s1_read", 3, true);
+		}
 		ret = mmu->funcs->enable_smmu_translations(mmu);
 		if (ret) {
 			SDE_ERROR("failed to enable_s1_translations ret:%d\n", ret);
 			goto enable_trans_fail;
+		}
+		if (i == MSM_SMMU_DOMAIN_UNSECURE) {
+			sde_kms_trace_steps(sde_kms, "after_s1_idle", 10, false);
+			sde_kms_trace_steps(sde_kms, "after_s1_read", 3, true);
 		}
 #else
 		ret = mmu->funcs->set_attribute(mmu, DOMAIN_ATTR_EARLY_MAP,

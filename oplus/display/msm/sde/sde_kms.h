@@ -342,6 +342,11 @@ struct vsync_info {
 bool sde_is_custom_client(void);
 
 /**
+ * sde_kms_splash_trace - whether to log the splash handoff step by step
+ */
+bool sde_kms_splash_trace(void);
+
+/**
  * sde_kms_get_hw_version - get the hw revision - client is expected to
  *    enable the power resources before making this call
  * @dev: Pointer to drm device

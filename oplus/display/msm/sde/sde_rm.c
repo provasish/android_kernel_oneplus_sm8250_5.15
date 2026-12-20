@@ -2319,7 +2319,7 @@ int sde_rm_cont_splash_res_init(struct msm_drm_private *priv,
 
 		if (splash_data->num_splash_displays == 1) {
 			pr_info("sm8250_disp: E5T ctl_read_before ctl=%d\n", ctl->idx);
-			msleep(80);
+			msleep(sde_kms_splash_trace() ? 30 : 80);
 		}
 		intf_sel = ctl->ops.get_ctl_intf(ctl);
 		if (splash_data->num_splash_displays == 1)
