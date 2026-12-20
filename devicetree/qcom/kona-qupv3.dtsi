@@ -116,6 +116,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S0_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se0_i2c_active>;
 		pinctrl-1 = <&qupv3_se0_i2c_sleep>;
@@ -133,6 +136,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S1_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se1_i2c_active>;
 		pinctrl-1 = <&qupv3_se1_i2c_sleep>;
@@ -150,6 +156,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S2_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se2_i2c_active>;
 		pinctrl-1 = <&qupv3_se2_i2c_sleep>;
@@ -167,6 +176,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S3_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se3_i2c_active>;
 		pinctrl-1 = <&qupv3_se3_i2c_sleep>;
@@ -184,6 +196,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S4_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se4_i2c_active>;
 		pinctrl-1 = <&qupv3_se4_i2c_sleep>;
@@ -201,6 +216,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S5_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se5_i2c_active>;
 		pinctrl-1 = <&qupv3_se5_i2c_sleep>;
@@ -218,6 +236,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S6_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se6_i2c_active>;
 		pinctrl-1 = <&qupv3_se6_i2c_sleep>;
@@ -235,6 +256,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP0_S7_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_0_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_0>,
+				<&aggre2_noc MASTER_QUP_0 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se7_i2c_active>;
 		pinctrl-1 = <&qupv3_se7_i2c_sleep>;
@@ -474,6 +498,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP1_S0_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_1>,
+				<&aggre1_noc MASTER_QUP_1 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se8_i2c_active>;
 		pinctrl-1 = <&qupv3_se8_i2c_sleep>;
@@ -491,6 +518,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP1_S1_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_1>,
+				<&aggre1_noc MASTER_QUP_1 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se9_i2c_active>;
 		pinctrl-1 = <&qupv3_se9_i2c_sleep>;
@@ -508,6 +538,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP1_S2_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_1>,
+				<&aggre1_noc MASTER_QUP_1 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se10_i2c_active>;
 		pinctrl-1 = <&qupv3_se10_i2c_sleep>;
@@ -525,6 +558,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP1_S3_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_1>,
+				<&aggre1_noc MASTER_QUP_1 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se11_i2c_active>;
 		pinctrl-1 = <&qupv3_se11_i2c_sleep>;
@@ -543,6 +579,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP1_S4_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_1>,
+				<&aggre1_noc MASTER_QUP_1 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se12_i2c_active>;
 		pinctrl-1 = <&qupv3_se12_i2c_sleep>;
@@ -560,10 +599,14 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP1_S5_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_1>,
+				<&aggre1_noc MASTER_QUP_1 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se13_i2c_active>;
 		pinctrl-1 = <&qupv3_se13_i2c_sleep>;
 		qcom,wrapper-core = <&qupv3_1>;
+		clock-frequency = <400000>;
 		status = "disabled";
 	};
 
@@ -768,6 +811,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP2_S0_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_2>,
+				<&aggre1_noc MASTER_QUP_2 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se14_i2c_active>;
 		pinctrl-1 = <&qupv3_se14_i2c_sleep>;
@@ -785,6 +831,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP2_S1_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_2>,
+				<&aggre1_noc MASTER_QUP_2 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se15_i2c_active>;
 		pinctrl-1 = <&qupv3_se15_i2c_sleep>;
@@ -802,6 +851,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP2_S2_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_2>,
+				<&aggre1_noc MASTER_QUP_2 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep", "pulldown", "pullup";
 		pinctrl-0 = <&qupv3_se16_i2c_active>;
 		pinctrl-1 = <&qupv3_se16_i2c_sleep>;
@@ -826,6 +878,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP2_S3_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_2>,
+				<&aggre1_noc MASTER_QUP_2 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se17_i2c_active>;
 		pinctrl-1 = <&qupv3_se17_i2c_sleep>;
@@ -843,6 +898,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP2_S4_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_2>,
+				<&aggre1_noc MASTER_QUP_2 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se18_i2c_active>;
 		pinctrl-1 = <&qupv3_se18_i2c_sleep>;
@@ -860,6 +918,9 @@
 		clocks = <&clock_gcc GCC_QUPV3_WRAP2_S5_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_M_AHB_CLK>,
 			<&clock_gcc GCC_QUPV3_WRAP_2_S_AHB_CLK>;
+		interconnects = <&gem_noc MASTER_APPSS_PROC &config_noc SLAVE_QUP_2>,
+				<&aggre1_noc MASTER_QUP_2 &mc_virt SLAVE_EBI1>;
+		interconnect-names = "qup-config", "qup-memory";
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&qupv3_se19_i2c_active>;
 		pinctrl-1 = <&qupv3_se19_i2c_sleep>;
