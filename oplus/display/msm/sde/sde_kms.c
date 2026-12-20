@@ -4784,9 +4784,9 @@ static int _sde_kms_mmu_destroy(struct sde_kms *sde_kms)
 	return 0;
 }
 
-static bool splash_trace = true;
+static bool splash_trace;
 module_param(splash_trace, bool, 0400);
-MODULE_PARM_DESC(splash_trace, "Space out and log the splash handoff steps (default: true)");
+MODULE_PARM_DESC(splash_trace, "Space out and log the splash handoff steps (default: false)");
 
 bool sde_kms_splash_trace(void)
 {

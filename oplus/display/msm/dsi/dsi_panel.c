@@ -1697,7 +1697,7 @@ error:
 static int dsi_panel_parse_dyn_clk_list(struct dsi_display_mode *mode,
 		struct dsi_parser_utils *utils)
 {
-	int i, rc = 0;
+	int i, count, rc = 0;
 	struct msm_dyn_clk_list *bit_clk_list;
 
 	if (!mode || !mode->priv_info) {
@@ -1707,11 +1707,13 @@ static int dsi_panel_parse_dyn_clk_list(struct dsi_display_mode *mode,
 
 	bit_clk_list = &mode->priv_info->bit_clk_list;
 
-	bit_clk_list->count = utils->count_u32_elems(utils->data, "qcom,dsi-dyn-clk-list");
-	if (bit_clk_list->count < 1 || bit_clk_list->count > 100) {
+	count = utils->count_u32_elems(utils->data, "qcom,dsi-dyn-clk-list");
+	if (count < 1 || count > 100) {
 		DSI_ERR("invalid number of bit clock values, must be between 1 and 100\n");
+		bit_clk_list->count = 0;
 		return -EINVAL;
 	}
+	bit_clk_list->count = count;
 
 	bit_clk_list->rates = kcalloc(bit_clk_list->count, sizeof(u32), GFP_KERNEL);
 	if (!bit_clk_list->rates) {

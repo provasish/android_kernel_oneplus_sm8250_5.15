@@ -524,8 +524,10 @@ void dsi_phy_hw_v4_0_enable(struct dsi_phy_hw *phy,
 	u32 const delay_us = 5;
 	u32 const timeout_us = 1000;
 
-	if (dsi_phy_hw_v4_0_is_pll_on(phy))
-		pr_warn("PLL turned on before configuring PHY\n");
+	if (dsi_phy_hw_v4_0_is_pll_on(phy)) {
+		pr_warn("PLL already on before configuring PHY; skipping PHY reset to keep byte0_clk alive\n");
+		return;
+	}
 
 	/* Request for REFGEN ready */
 	if (phy->version >= DSI_PHY_VERSION_4_3) {

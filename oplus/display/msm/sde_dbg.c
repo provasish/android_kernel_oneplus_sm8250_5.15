@@ -1248,8 +1248,12 @@ void sde_evtlog_dump_all(struct sde_dbg_evtlog *evtlog)
 void oplus_sde_evtlog_dump_all(void)
 {
 	struct sde_dbg_base *dbg_base = &sde_dbg_base;
+	static atomic_t dump_count = ATOMIC_INIT(0);
 	u32 reg_dump_size;
 	u32 dump_mode_temp;
+
+	if (atomic_inc_return(&dump_count) > 1)
+		return;
 
 	pr_err("oplus_sde_evtlog_dump_all entry\n");
 	SDE_EVT32(0x11, 0x22, 0x33);
