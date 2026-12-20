@@ -132,6 +132,17 @@ IN_TREE_PROJECTS: dict[int, dict] = {
             "oplus,dtsi_no": "<0x5473>",
         },
     },
+    21623: {
+        "board": "rmx3371",
+        "device_name": "Realme RMX3371",
+        "profile_locked": False,
+        "metadata": {
+            "model": "Qualcomm Technologies, Inc. kona v2.1 SoC",
+            "qcom,msm-id": "<0x164 0x20001>",
+            "qcom,board-id": "<0x00 0x00>",
+            "oplus,dtsi_no": "<0x5477>",
+        },
+    },
 }
 
 BOARD_TO_PROJECT: dict[str, int] = {

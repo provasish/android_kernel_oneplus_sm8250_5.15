@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Realme RMX3371 (21623) board deltas */
+
+&usb2_phy0 {
+	qcom,param-override-seq = <0x67 0x6c
+				   0x0a 0x70
+				   0x0a 0x74
+				   0x00 0x78>;
+	qcom,param-override-seq-host = <0x67 0x6c
+					0x0a 0x70
+					0x0a 0x74
+					0x00 0x78>;
+};
+
+/* Stock 21623 gives the sensor hub no regulator supplies */
+&ssc_sensors {
+	/delete-property/ vdd-supply;
+	/delete-property/ vddio-supply;
+};
+
+&{/reserved-memory/cnss_wlan_region} {
+	size = <0x0 0x1400000>;
+};
+
+&wlan {
+	qcom,sw-ctrl-gpio = <&tlmm 124 0>;
+};
+
+&L2P {
+	regulator-min-microvolt = <950000>;
+	regulator-max-microvolt = <1100000>;
+};
+
+&L3P {
+	regulator-min-microvolt = <2700000>;
+	regulator-max-microvolt = <2800000>;
+};
+
+&tlmm {
+		jiiov_fp{
+		gpio_anc_reset_reset: gpio_anc_reset_reset {
+			mux {
+				pins = "gpio68";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio68";
+				drive-strength = <2>;
+				bias-disable;
+				output-low;
+			};
+		};
+		gpio_anc_reset_active: gpio_anc_reset_active {
+			mux {
+				pins = "gpio68";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio68";
+				drive-strength = <2>;
+				bias-disable;
+				output-high;
+			};
+		};
+		gpio_anc_irq_active: gpio_anc_irq_active {
+			mux {
+				pins = "gpio23";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio23";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+	};
+};

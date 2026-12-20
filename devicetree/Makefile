@@ -24,7 +24,8 @@ TARGETS := \
 	kona-v2.1-20809.dtb \
 	kona-v2.1-20828.dtb \
 	kona-v2.1-21615.dtb \
-	kona-v2.1-21619.dtb
+	kona-v2.1-21619.dtb \
+	kona-v2.1-21623.dtb
 
 .PHONY: all clean $(TARGETS)
 .DEFAULT_GOAL := all
@@ -78,6 +79,7 @@ $(eval $(call BUILD_DTB_RULE,kona-v2.1-20809.dtb,20809))
 $(eval $(call BUILD_DTB_RULE,kona-v2.1-20828.dtb,20828))
 $(eval $(call BUILD_DTB_RULE,kona-v2.1-21615.dtb,21615))
 $(eval $(call BUILD_DTB_RULE,kona-v2.1-21619.dtb,21619))
+$(eval $(call BUILD_DTB_RULE,kona-v2.1-21623.dtb,21623))
 
 clean:
 	rm -f $(addprefix $(OUT_DIR)/,$(TARGETS) $(TARGETS:.dtb=.pp.dts) $(TARGETS:.dtb=.d) $(TARGETS:.dtb=.flags))

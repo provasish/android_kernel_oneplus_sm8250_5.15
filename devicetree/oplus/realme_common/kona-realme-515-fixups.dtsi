@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Shared Realme SM8250 (21615/21619) Linux 5.15 fixups and stock-DTBO stubs */
+/* Shared Realme SM8250 (21615/21619/21623) Linux 5.15 fixups and stock-DTBO stubs */
 
 &wil6210 {
 	status = "disabled";

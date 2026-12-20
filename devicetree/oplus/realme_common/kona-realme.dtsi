@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Shared Realme SM8250 (21615/21619) board base DTS deltas */
+/* Shared Realme SM8250 (21615/21619/21623) board base DTS deltas */
 
 / {
 	aliases {
