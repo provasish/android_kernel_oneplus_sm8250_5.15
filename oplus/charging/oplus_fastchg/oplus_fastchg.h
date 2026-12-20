@@ -33,8 +33,7 @@ enum oplus_charger_subtype {
 #define OPLUS_VPACK_HARD_OVP_MV		9150	/* 4575 mV/cell hard stop (2S 4.45V + IR drop headroom) */
 #define OPLUS_VCELL_HARD_OVP_MV		4550	/* Per-cell hard OVP from BQ28Z610 DAStatus1 */
 #define OPLUS_VCELL_MAX_DIFF_MV		350	/* Max allowed 2S cell imbalance */
-#define OPLUS_SVOOC_EARLY_FULL_COOLDOWN_MS	30000
-#define OPLUS_SVOOC_EARLY_FULL_MAX_RETRY	3
+#define OPLUS_VOOC_CHECK_CHARGER_OUT_MS	3000	/* Stock 4.19 oplus_vooc_check_charger_out delay */
 #define OPLUS_VPACK_MIN_PLAUSIBLE_MV	5000
 #define OPLUS_VPACK_MAX_PLAUSIBLE_MV	9500
 
@@ -121,8 +120,10 @@ struct oplus_fastchg_state {
 	/* Active charging state */
 	bool sv_active;		/* SuperVOOC/VOOC handshake active */
 	bool sv_ing;		/* SuperVOOC/VOOC high-power charging */
-	bool sv_to_normal;	/* Exited SVOOC to normal taper */
-	bool sv_to_warm;	/* Exited SVOOC due to warm temp */
+	bool sv_to_normal;	/* Exited SVOOC to normal taper (4.19 fastchg_to_normal) */
+	bool sv_to_warm;	/* Exited SVOOC due to warm temp (4.19 fastchg_to_warm) */
+	bool sv_dummy_started;	/* Recoverable SVOOC drop (4.19 fastchg_dummy_started) */
+	bool sv_transition_keep;/* 3s 10V->5V transition hold (4.19 check_charger_out) */
 	bool allow_i2c_reading;	/* False during RK826 private window */
 	int fast_chg_type;	/* Adapter ID or subtype */
 	int protocol_type;	/* enum oplus_charger_subtype */
@@ -147,6 +148,7 @@ extern int oplus_svooc_max_lvl;
 int oplus_chg_read_telemetry(struct oplus_chg_telemetry *t);
 int oplus_chg_read_telemetry_ex(struct oplus_chg_telemetry *t, bool force_sync);
 void oplus_chg_notify_hal_uevent(void);
+void oplus_chg_notify_psy_changed(void);
 void oplus_chg_kick_monitor_now(void);
 void oplus_chg_sync_bms_state(void);
 
