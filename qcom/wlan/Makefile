@@ -22,7 +22,7 @@ CROSS_COMPILE ?= aarch64-linux-gnu-
 STRIP ?= llvm-strip
 
 WLAN_PROFILE ?= qca6390
-MODNAME ?= qca_cld3_wlan
+MODNAME ?= wlan
 DEVNAME ?= wlan
 
 WLAN_ROOT := $(CURDIR)/qcacld-3.0
@@ -40,6 +40,10 @@ WLAN_COMPAT_INC := $(CURDIR)/compat_inc
 WLAN_KCFLAGS := -D__ANDROID_COMMON_KERNEL__ \
 	-DCONFIG_CFG80211_MODULE=1 \
 	-DCONFIG_CFG80211_WEXT=1 \
+	-Os \
+	-Wno-unused-variable \
+	-Wno-missing-prototypes \
+	-Wno-unused-function \
 	-I$(WLAN_COMPAT_INC)
 
 WLAN_KBUILD_VARS := \
@@ -57,6 +61,7 @@ WLAN_KBUILD_VARS := \
 	CONFIG_QCA_CLD_WLAN_PROFILE=$(WLAN_PROFILE) \
 	MODNAME=$(MODNAME) \
 	DEVNAME=$(DEVNAME) \
+	WLAN_CTRL_NAME=wlan \
 	CONFIG_QCA_WIFI_ISOC=0 \
 	CONFIG_QCA_WIFI_2_0=1 \
 	CONFIG_QCA_CLD_WLAN=m \

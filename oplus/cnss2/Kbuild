@@ -9,8 +9,6 @@ ccflags-y += \
 	-DCONFIG_CNSS_OUT_OF_TREE=1 \
 	-DCONFIG_CNSS2_DEBUG=1 \
 	-DCONFIG_CNSS2_QMI=1 \
-	-DCONFIG_WCNSS_MEM_PRE_ALLOC=1 \
-	-DCONFIG_CNSS_PLAT_IPC_QMI_SVC=1 \
 	-DCONFIG_CNSS2_SSR_DRIVER_DUMP=1 \
 	-DCONFIG_PCI_MSM=1 \
 	-DCONFIG_CNSS2_MHI_FAST_PM=1 \
@@ -29,5 +27,6 @@ cnss2-y := \
 	power.o \
 	genl.o \
 	qmi.o \
+	wlan_firmware_service_v01.o \
 	coexistence_service_v01.o \
 	ip_multimedia_subsystem_private_service_v01.o

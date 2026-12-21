@@ -1016,7 +1016,7 @@ static int cnss_setup_dms_mac(struct cnss_plat_data *plat_priv)
 				break;
 
 			ret = cnss_qmi_get_dms_mac(plat_priv);
-			if (ret == 0)
+			if (ret == 0 || ret == -ETIMEDOUT)
 				break;
 			msleep(CNSS_DMS_QMI_CONNECTION_WAIT_MS);
 		}
@@ -5052,14 +5052,12 @@ static int cnss_get_dev_cfg_node(struct cnss_plat_data *plat_priv)
 			if (gpio_value && id == QCA6490_DEVICE_ID) {
 				plat_priv->plat_dev->dev.of_node = child;
 				plat_priv->device_id = QCA6490_DEVICE_ID;
-				cnss_utils_update_device_type(CNSS_HSP_DEVICE_TYPE);
 				cnss_pr_dbg("got node[%s@%d] for device[0x%x]\n",
 					    child->name, i, id);
 				return 0;
 			} else if (!gpio_value && id == KIWI_DEVICE_ID) {
 				plat_priv->plat_dev->dev.of_node = child;
 				plat_priv->device_id = KIWI_DEVICE_ID;
-				cnss_utils_update_device_type(CNSS_HMT_DEVICE_TYPE);
 				cnss_pr_dbg("got node[%s@%d] for device[0x%x]\n",
 					    child->name, i, id);
 				return 0;
