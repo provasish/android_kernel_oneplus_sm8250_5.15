@@ -1282,6 +1282,50 @@ static unsigned int msm_pcie_drv_clk_bit(const struct msm_pcie_clk_info_t *info)
 }
 
 /* Only call while the RC AHB clocks are on. */
+static void msm_pcie_drv_diag_extra(struct msm_pcie_dev_t *dev,
+				    const char *stage)
+{
+	void __iomem *bdf_to_sid_base;
+	u32 i, sid_ok = 0, bad_idx = U32_MAX, bad_exp = 0, bad_got = 0;
+
+	if (!drv_diag)
+		return;
+
+	bdf_to_sid_base = dev->parf + PCIE20_PARF_BDF_TO_SID_TABLE_N;
+	for (i = 0; dev->sid_info && i < dev->sid_info_len; i++) {
+		u32 got = readl_relaxed(bdf_to_sid_base +
+					dev->sid_info[i].hash * sizeof(u32));
+
+		if (got == dev->sid_info[i].value) {
+			sid_ok++;
+		} else if (bad_idx == U32_MAX) {
+			bad_idx = i;
+			bad_exp = dev->sid_info[i].value;
+			bad_got = got;
+		}
+	}
+
+	PCIE_INFO(dev,
+		  "RC%d DRV %s extra: sys=0x%x stts=0x%x int=0x%x int2=0x%x err=0x%x l1ss_st=0x%x l1ss_cfg=0x%x sid_cfg=0x%x sid_ok=%u/%u\n",
+		  dev->rc_idx, stage,
+		  readl_relaxed(dev->parf + PCIE20_PARF_SYS_CTRL),
+		  readl_relaxed(dev->parf + PCIE20_PARF_STATUS),
+		  readl_relaxed(dev->parf + PCIE20_PARF_INT_ALL_STATUS),
+		  readl_relaxed(dev->parf + PCIE20_PARF_INT_ALL_2_STATUS),
+		  readl_relaxed(dev->parf + PCIE20_PARF_CORE_ERRORS),
+		  readl_relaxed(dev->parf + PCIE20_PARF_L1SS_SLEEP_MODE_HANDLER_STATUS),
+		  readl_relaxed(dev->parf + PCIE20_PARF_L1SS_SLEEP_MODE_HANDLER_CFG),
+		  readl_relaxed(dev->parf + PCIE20_PARF_BDF_TO_SID_CFG),
+		  sid_ok, dev->sid_info ? dev->sid_info_len : 0);
+
+	if (bad_idx != U32_MAX)
+		PCIE_INFO(dev,
+			  "RC%d DRV %s sid mismatch[%u]: bdf=0x%04x hash=0x%02x exp=0x%08x got=0x%08x\n",
+			  dev->rc_idx, stage, bad_idx,
+			  dev->sid_info[bad_idx].bdf,
+			  dev->sid_info[bad_idx].hash, bad_exp, bad_got);
+}
+
 #define MSM_PCIE_DRV_DIAG(dev, stage, ret) do {				\
 	if (drv_diag)							\
 		PCIE_INFO(dev,						\
@@ -10256,6 +10300,7 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev,
 		pcie_dev->rc_idx);
 
 	MSM_PCIE_DRV_DIAG(pcie_dev, "resume:clks_on", rpmsg_ret);
+	msm_pcie_drv_diag_extra(pcie_dev, "resume:clks_on");
 
 	clkreq_override_en = readl_relaxed(pcie_dev->parf +
 				PCIE20_PARF_CLKREQ_OVERRIDE) &
@@ -10346,6 +10391,7 @@ static int msm_pcie_drv_resume(struct msm_pcie_dev_t *pcie_dev,
 		MSM_PCIE_DRV_DIAG(pcie_dev, "resume:pre_disable", 0);
 		ret = msm_pcie_drv_send_rpmsg(pcie_dev, &drv_info->drv_disable);
 		MSM_PCIE_DRV_DIAG(pcie_dev, "resume:drv_disable", ret);
+		msm_pcie_drv_diag_extra(pcie_dev, "resume:drv_disable");
 		clear_bit(pcie_dev->rc_idx, &pcie_drv.rc_drv_enabled);
 	}
 
@@ -10428,6 +10474,7 @@ static int msm_pcie_drv_suspend(struct msm_pcie_dev_t *pcie_dev,
 	MSM_PCIE_DRV_DIAG(pcie_dev, "suspend:pre_enable", 0);
 	ret = msm_pcie_drv_send_rpmsg(pcie_dev, &drv_info->drv_enable);
 	MSM_PCIE_DRV_DIAG(pcie_dev, "suspend:drv_enable", ret);
+	msm_pcie_drv_diag_extra(pcie_dev, "suspend:drv_enable");
 	if (ret) {
 		ret = -EBUSY;
 		goto out;
