@@ -85,7 +85,7 @@ static bool mhi_pci_deadman_enable = true;
 module_param_named(deadman_enable, mhi_pci_deadman_enable, bool, 0644);
 MODULE_PARM_DESC(deadman_enable, "Enable MHI TX/MSI deadman monitor (default Y)");
 
-static unsigned int mhi_pci_deadman_action;
+static unsigned int mhi_pci_deadman_action = 1;
 module_param_named(deadman_action, mhi_pci_deadman_action, uint, 0644);
 MODULE_PARM_DESC(deadman_action, "Deadman action on CONFIRMED: 0=log+freeze only, 1=report ESOC silent hang");
 
@@ -93,7 +93,7 @@ static unsigned int mhi_pci_deadman_suspect_ticks = 3;
 module_param_named(deadman_suspect_ticks, mhi_pci_deadman_suspect_ticks, uint, 0644);
 MODULE_PARM_DESC(deadman_suspect_ticks, "Consecutive 2s stall samples before SUSPECT (default 3 = 6s)");
 
-static unsigned int mhi_pci_deadman_confirm_ticks = 10;
+static unsigned int mhi_pci_deadman_confirm_ticks = 5;
 module_param_named(deadman_confirm_ticks, mhi_pci_deadman_confirm_ticks, uint, 0644);
 MODULE_PARM_DESC(deadman_confirm_ticks, "Consecutive 2s stall samples before CONFIRMED (default 10 = 20s)");
 
@@ -596,8 +596,8 @@ static const struct mhi_channel_config sdx55m_mhi_channels[] = {
 		.num = 100, .name = "IP_HW0",
 		.num_elements = 512, .local_elements = 0, .event_ring = 7,
 		.dir = DMA_TO_DEVICE, .ee_mask = BIT(MHI_EE_AMSS), .pollcfg = 0,
-		.doorbell = MHI_DB_BRST_ENABLE, .lpm_notify = false, .offload_channel = false,
-		.doorbell_mode_switch = true, .auto_queue = false, .wake_capable = false,
+		.doorbell = MHI_DB_BRST_DISABLE, .lpm_notify = false, .offload_channel = false,
+		.doorbell_mode_switch = false, .auto_queue = false, .wake_capable = false,
 		.type = 0,
 	},
 	{
@@ -1123,6 +1123,7 @@ struct mhi_pci_device {
 	atomic_t recovery_gen;
 	struct pci_saved_state *sys_pci_state;
 	struct mhi_pci_deadman_ctx deadman;
+	bool l1_prevented;
 };
 
 static DEFINE_SPINLOCK(mhi_net_health_lock);
@@ -2063,6 +2064,11 @@ static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
 	if (test_and_clear_bit(MHI_PCI_DEV_PREPARED, &mhi_pdev->status))
 		mhi_unprepare_after_power_down(mhi_cntrl);
 
+	if (mhi_pdev->l1_prevented) {
+		msm_pcie_allow_l1(pdev);
+		mhi_pdev->l1_prevented = false;
+	}
+
 	if (!test_and_set_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status)) {
 		bool mdm_down = !!(flags & ESOC_HOOK_MDM_DOWN);
 		bool link_down = crashed || mdm_down ||
@@ -2267,6 +2273,21 @@ static void mhi_pci_bringup_work(struct work_struct *work)
 	err = mhi_pci_audit_link(pdev, false);
 	if (err)
 		goto out_unlock;
+
+	if (!mhi_pdev->l1_prevented) {
+		int l1_rc = msm_pcie_prevent_l1(pdev);
+
+		if (l1_rc)
+			dev_warn(&pdev->dev,
+				 "%s: msm_pcie_prevent_l1 failed: %d\n",
+				 MHI_PCI_BUILD_ID, l1_rc);
+		else {
+			mhi_pdev->l1_prevented = true;
+			dev_info(&pdev->dev,
+				 "%s: msm_pcie_prevent_l1 active on RC%d\n",
+				 MHI_PCI_BUILD_ID, pci_domain_nr(pdev->bus));
+		}
+	}
 
 	atomic_set(&esoc_mdm_crashed, 0);
 	smp_wmb();

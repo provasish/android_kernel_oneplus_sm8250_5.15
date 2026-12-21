@@ -649,6 +649,7 @@ static int parse_xfer_event(struct mhi_controller *mhi_cntrl,
 			/* truncate to buf len if xfer_len is larger */
 			result.bytes_xferd =
 				min_t(u16, xfer_len, buf_info->len);
+			buf_info->used = false;
 			mhi_del_ring_element(mhi_cntrl, buf_ring);
 			mhi_del_ring_element(mhi_cntrl, tre_ring);
 			local_rp = tre_ring->rp;
@@ -1300,6 +1301,8 @@ int mhi_gen_tre(struct mhi_controller *mhi_cntrl, struct mhi_chan *mhi_chan,
 		if (ret)
 			goto out;
 	}
+
+	buf_info->used = true;
 
 	eob = !!(flags & MHI_EOB);
 	eot = !!(flags & MHI_EOT);

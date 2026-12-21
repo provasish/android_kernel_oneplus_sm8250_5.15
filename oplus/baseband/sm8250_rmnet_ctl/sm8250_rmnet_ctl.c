@@ -234,7 +234,7 @@ struct sm8250_rmnet_ctl {
 	struct rmnet_fc_mux fc_mux[RMNET_FC_MAX_MUX];
 };
 
-static bool fc_enable = true;
+static bool fc_enable = false;
 module_param(fc_enable, bool, 0644);
 MODULE_PARM_DESC(fc_enable,
 		 "Apply new QMAP DFC zero-grant/tx-down stops to rmnet_data* (0 = no new stops; existing pauses still need a grant)");
@@ -695,7 +695,7 @@ static void rmnet_qmap_cmd_handler(struct sm8250_rmnet_ctl *ctx,
 			 */
 			atomic64_inc(&ctx->stats.rx_dfc_ind_short);
 			sm8250_rmnet_ctl_send_ack(ctx, data, len,
-					       QMAP_CMD_INVALID, true, false);
+					       QMAP_CMD_INVALID, false, true);
 			return;
 		}
 		/* Vendor: handle_ind returns QMAP_CMD_ACK.  Hardened
@@ -731,7 +731,7 @@ static void rmnet_qmap_cmd_handler(struct sm8250_rmnet_ctl *ctx,
 			atomic64_inc(&ctx->stats.rx_ind_tcp_bidir);
 		rmnet_fc_handle_ind(ctx, data, cmd->mux_id);
 		sm8250_rmnet_ctl_send_ack(ctx, data, len, QMAP_CMD_ACK,
-				       true, false);
+				       false, true);
 		return;
 	case QMAP_DFC_END_MARKER:
 		if (cmd_type != QMAP_CMD_REQUEST) {
@@ -750,7 +750,7 @@ static void rmnet_qmap_cmd_handler(struct sm8250_rmnet_ctl *ctx,
 		 * INVALID above stays on ctl, per 4.19 send_cmd path.)
 		 */
 		sm8250_rmnet_ctl_send_ack(ctx, data, len, QMAP_CMD_ACK,
-				       true, false);
+				       false, true);
 		return;
 	case QMAP_DFC_CONFIG:
 		if (cmd_type == QMAP_CMD_ACK) {

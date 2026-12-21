@@ -86,7 +86,7 @@ struct mdm_drv {
  *     ssr_cooldown_sec; a single failed recovery latches ssr_failed_latched=1
  *     to prevent reboot/reload loops.
  */
-static unsigned int esoc_ssr_max_retries;
+static unsigned int esoc_ssr_max_retries = 3;
 module_param_named(ssr_max_retries, esoc_ssr_max_retries, uint, 0644);
 MODULE_PARM_DESC(ssr_max_retries, "Max controlled Warm-SSR attempts per boot (default 0 = disabled)");
 

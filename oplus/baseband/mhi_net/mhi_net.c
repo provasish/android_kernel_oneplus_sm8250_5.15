@@ -376,6 +376,12 @@ static netdev_tx_t mhi_ndo_xmit(struct sk_buff *skb, struct net_device *ndev)
 
 	mhi_net_record_tx_trace(skb);
 
+	if (unlikely(skb_is_nonlinear(skb) && skb_linearize(skb))) {
+		atomic64_inc(&mhi_netdev->diag.tx_submit_err);
+		dev_kfree_skb_any(skb);
+		goto exit_drop;
+	}
+
 	err = mhi_queue_skb(mdev, DMA_TO_DEVICE, skb, skb->len, MHI_EOT);
 	if (unlikely(err)) {
 		atomic64_inc(&mhi_netdev->diag.tx_submit_err);

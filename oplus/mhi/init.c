@@ -831,14 +831,13 @@ static int parse_ch_cfg(struct mhi_controller *mhi_cntrl,
 			}
 		}
 
-		if (mhi_chan->db_cfg.brstmode == MHI_DB_BRST_ENABLE &&
-		    mhi_chan->chan != 100)
+		if (mhi_chan->db_cfg.brstmode == MHI_DB_BRST_ENABLE)
 			mhi_chan->db_cfg.process_db = mhi_db_brstmode;
 		else
 			mhi_chan->db_cfg.process_db = mhi_db_brstmode_disable;
 
 		if (mhi_chan->chan == 100)
-			dev_info(dev, "fx3_mhi: chan %u keeping brstmode=%u in ctxt, host process_db=always\n",
+			dev_info(dev, "fx3_mhi: chan %u brstmode=%u obeying host process_db\n",
 				 mhi_chan->chan, mhi_chan->db_cfg.brstmode);
 
 		mhi_chan->configured = true;
