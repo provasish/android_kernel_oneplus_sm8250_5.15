@@ -22,6 +22,7 @@
 #include <linux/mutex.h>
 #include <linux/netdevice.h>
 #include <linux/pci.h>
+#include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
 #include <linux/spinlock.h>
 #include <linux/timer.h>
@@ -2227,6 +2228,34 @@ static void mhi_pci_link_recover_work(struct work_struct *work)
 	}
 }
 
+static struct dev_pm_domain mhi_pci_pm_domain;
+
+static void mhi_pci_attach_pm_domain(struct pci_dev *pdev)
+{
+	struct mhi_pci_device *mhi_pdev = pci_get_drvdata(pdev);
+
+	if (!mhi_pdev || !mhi_pdev->esoc_hook_registered || !sys_link_mode)
+		return;
+	if (pdev->dev.pm_domain == &mhi_pci_pm_domain)
+		return;
+	if (pdev->dev.pm_domain) {
+		dev_warn(&pdev->dev,
+			 "%s: dev already has pm_domain=%ps, keeping existing\n",
+			 MHI_PCI_BUILD_ID, pdev->dev.pm_domain);
+		return;
+	}
+	pdev->dev.pm_domain = &mhi_pci_pm_domain;
+	dev_info(&pdev->dev,
+		 "%s: attached mhi_pci_pm_domain (sys_link_mode=%u)\n",
+		 MHI_PCI_BUILD_ID, sys_link_mode);
+}
+
+static void mhi_pci_detach_pm_domain(struct pci_dev *pdev)
+{
+	if (pdev->dev.pm_domain == &mhi_pci_pm_domain)
+		pdev->dev.pm_domain = NULL;
+}
+
 static void mhi_pci_bringup_work(struct work_struct *work)
 {
 	struct mhi_pci_device *mhi_pdev = container_of(to_delayed_work(work),
@@ -2240,6 +2269,7 @@ static void mhi_pci_bringup_work(struct work_struct *work)
 		err = esoc_register_client_hook_by_id(0, &mhi_pdev->esoc_hook);
 		if (!err) {
 			mhi_pdev->esoc_hook_registered = true;
+			mhi_pci_attach_pm_domain(pdev);
 			dev_info(&pdev->dev,
 				 "%s: registered esoc0 client hook (deferred)\n",
 				 MHI_PCI_BUILD_ID);
@@ -2450,6 +2480,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	err = esoc_register_client_hook_by_id(0, &mhi_pdev->esoc_hook);
 	if (!err) {
 		mhi_pdev->esoc_hook_registered = true;
+		mhi_pci_attach_pm_domain(pdev);
 		dev_info(&pdev->dev, "%s: registered esoc0 client hook\n",
 			 MHI_PCI_BUILD_ID);
 	} else {
@@ -2491,6 +2522,7 @@ static void mhi_pci_remove(struct pci_dev *pdev)
 	}
 
 	cancel_delayed_work_sync(&mhi_pdev->bringup_work);
+	mhi_pci_detach_pm_domain(pdev);
 	cancel_delayed_work_sync(&mhi_pdev->amss_ready_work);
 	esoc_set_amss_ready(0, false);
 	del_timer_sync(&mhi_pdev->health_check_timer);
@@ -2776,10 +2808,16 @@ static int mhi_pci_esoc_sys_suspend(struct device *dev)
 	}
 	set_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status);
 
-	/* A saved state makes the PCI core skip its own D-state handling. */
+	/*
+	 * Cache PCI config space locally. When mhi_pci_pm_domain is attached,
+	 * clear PCI core's state_saved so no core helper attempts config
+	 * restore while RC2 is powered down (BUG-008).
+	 */
 	pci_save_state(pdev);
 	kfree(mhi_pdev->sys_pci_state);
 	mhi_pdev->sys_pci_state = pci_store_saved_state(pdev);
+	if (dev->pm_domain == &mhi_pci_pm_domain)
+		pci_load_saved_state(pdev, NULL);
 
 	if (sys_link_mode >= 2) {
 		pci_set_power_state(pdev, PCI_D3hot);
@@ -2836,11 +2874,27 @@ recover:
 static int  __maybe_unused mhi_pci_suspend(struct device *dev)
 {
 	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
+	int ret;
+
+	/*
+	 * When mhi_pci_pm_domain overrides pci_dev_pm_ops, __device_suspend()
+	 * does not runtime-resume a runtime-suspended PCI endpoint before
+	 * invoking .suspend().
+	 */
+	if (dev->pm_domain == &mhi_pci_pm_domain && pm_runtime_suspended(dev)) {
+		ret = pm_runtime_resume(dev);
+		if (ret < 0)
+			return ret;
+	}
 
 	pm_runtime_disable(dev);
 	if (mhi_pdev->esoc_hook_registered && sys_link_mode)
-		return mhi_pci_esoc_sys_suspend(dev);
-	return mhi_pci_runtime_suspend(dev);
+		ret = mhi_pci_esoc_sys_suspend(dev);
+	else
+		ret = mhi_pci_runtime_suspend(dev);
+	if (ret)
+		pm_runtime_enable(dev);
+	return ret;
 }
 
 static int __maybe_unused mhi_pci_resume(struct device *dev)
@@ -2899,6 +2953,27 @@ static const struct dev_pm_ops mhi_pci_pm_ops = {
 	.poweroff = mhi_pci_freeze,
 	.restore = mhi_pci_restore,
 #endif
+};
+
+/*
+ * Override dev->bus->pm (pci_dev_pm_ops) on SM8250 ESOC-managed SDX55M so the
+ * PCI core never runs pci_pm_resume_noirq() / pci_pm_resume() against a
+ * powered-down RC2 (cfg_access=false), eliminating D3hot/D3cold -> D0 errors
+ * and ~61 ms noirq BAR restore busy-waiting on every s2idle wakeup (BUG-008).
+ */
+static struct dev_pm_domain mhi_pci_pm_domain = {
+	.ops = {
+		SET_RUNTIME_PM_OPS(mhi_pci_runtime_suspend,
+				   mhi_pci_runtime_resume, NULL)
+#ifdef CONFIG_PM_SLEEP
+		.suspend = mhi_pci_suspend,
+		.resume = mhi_pci_resume,
+		.freeze = mhi_pci_freeze,
+		.thaw = mhi_pci_restore,
+		.poweroff = mhi_pci_freeze,
+		.restore = mhi_pci_restore,
+#endif
+	},
 };
 
 static struct pci_driver mhi_pci_driver = {
