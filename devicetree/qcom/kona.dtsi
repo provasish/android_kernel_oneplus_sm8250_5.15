@@ -3919,7 +3919,7 @@
 	};
 
 	qmp_aop: qcom,qmp-aop@c300000 {
-		compatible = "qcom,qmp-mbox";
+		compatible = "qcom,sm8250-aoss-qmp", "qcom,kona-aoss-qmp", "qcom,qmp-mbox";
 		mboxes = <&ipcc_mproc IPCC_CLIENT_AOP
 			  IPCC_MPROC_SIGNAL_GLINK_QMP>;
 		mbox-names = "aop_qmp";
@@ -3935,6 +3935,8 @@
 		priority = <0>;
 		mbox-desc-offset = <0x0>;
 		#mbox-cells = <1>;
+		#clock-cells = <0>;
+		#power-domain-cells = <1>;
 	};
 
 	aop-msg-client {
@@ -3982,6 +3984,8 @@
 		qcom,ssctl-instance-id = <0x14>;
 		qcom,firmware-name = "adsp";
 		memory-region = <&pil_adsp_mem>;
+		qcom,signal-aop;
+		qcom,qmp = <&qmp_aop>;
 		qcom,complete-ramdump;
 
 		/* Inputs from lpass */
@@ -4023,6 +4027,8 @@
 		qcom,ssctl-instance-id = <0x17>;
 		qcom,firmware-name = "cdsp";
 		memory-region = <&pil_cdsp_mem>;
+		qcom,signal-aop;
+		qcom,qmp = <&qmp_aop>;
 		qcom,complete-ramdump;
 
 		qcom,msm-bus,name = "pil-cdsp";
@@ -4761,6 +4767,8 @@
 		qcom,firmware-name = "slpi";
 		status = "ok";
 		memory-region = <&pil_slpi_mem>;
+		qcom,signal-aop;
+		qcom,qmp = <&qmp_aop>;
 		qcom,complete-ramdump;
 
 		/* Inputs from ssc */
