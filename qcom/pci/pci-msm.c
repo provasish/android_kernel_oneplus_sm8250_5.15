@@ -214,6 +214,9 @@
 #define NUM_OF_LANES_MASK (0x1f)
 #define NUM_OF_LANES_SHIFT (8)
 
+#define RATE_CHANGE_19P2MHZ (19200000)
+#define RATE_CHANGE_100MHZ (100000000)
+
 #define MSM_PCIE_LTSSM_MASK (0x3f)
 
 #define MSM_PCIE_DRV_MAJOR_VERSION (1)
@@ -1186,6 +1189,8 @@ static struct pcie_drv_sta {
 	struct work_struct drv_connect; /* connect worker */
 	struct mutex drv_lock;
 	struct mutex rpmsg_lock;
+	struct mutex rate_change_lock;
+	u32 rate_change_vote; /* each bit corresponds to RC vote for 100MHz */
 
 	/* ssr notification  */
 	struct notifier_block nb;
@@ -3974,11 +3979,43 @@ static int qcom_pcie_icc_bw_update(struct msm_pcie_dev_t *dev, u8 speed, u8 widt
 	return 0;
 }
 
+static int msm_pcie_update_rate_change_vote(struct msm_pcie_dev_t *dev,
+					    bool vote_100mhz)
+{
+	u32 prev_vote;
+	unsigned long target_rate;
+	int rc;
+
+	if (!dev->rate_change_clk || !dev->legacy_contract)
+		return 0;
+
+	mutex_lock(&pcie_drv.rate_change_lock);
+	prev_vote = pcie_drv.rate_change_vote;
+	if (vote_100mhz)
+		pcie_drv.rate_change_vote |= BIT(dev->rc_idx);
+	else
+		pcie_drv.rate_change_vote &= ~BIT(dev->rc_idx);
+
+	target_rate = pcie_drv.rate_change_vote ?
+		      RATE_CHANGE_100MHZ : RATE_CHANGE_19P2MHZ;
+	rc = clk_set_rate(dev->rate_change_clk, target_rate);
+	if (rc)
+		pcie_drv.rate_change_vote = prev_vote;
+	else
+		PCIE_DBG(dev,
+			 "PCIe: RC%d: rate_change vote 0x%x -> 0x%x (target=%lu Hz)\n",
+			 dev->rc_idx, prev_vote, pcie_drv.rate_change_vote,
+			 target_rate);
+	mutex_unlock(&pcie_drv.rate_change_lock);
+
+	return rc;
+}
+
 static int msm_pcie_clk_init(struct msm_pcie_dev_t *dev)
 {
 	int i, cleanup_i, rc, cleanup_rc;
 	bool core_enabled = false, phy_enabled = false, icc_voted = false;
-	bool pipe_parent_changed = false;
+	bool pipe_parent_changed = false, rate_change_voted = false;
 	struct msm_pcie_clk_info_t *info;
 	struct msm_pcie_reset_info_t *reset_info;
 
@@ -4013,9 +4050,17 @@ static int msm_pcie_clk_init(struct msm_pcie_dev_t *dev)
 		if (!info->hdl)
 			continue;
 		if (info->freq) {
-			rc = clk_set_rate(info->hdl, info->freq);
-			if (rc)
-				goto fail_clocks;
+			if (dev->legacy_contract &&
+			    info->hdl == dev->rate_change_clk) {
+				rc = msm_pcie_update_rate_change_vote(dev, true);
+				if (rc)
+					goto fail_clocks;
+				rate_change_voted = true;
+			} else {
+				rc = clk_set_rate(info->hdl, info->freq);
+				if (rc)
+					goto fail_clocks;
+			}
 		}
 		rc = clk_prepare_enable(info->hdl);
 		if (rc)
@@ -4052,6 +4097,12 @@ fail_clocks:
 		if (dev->clk[i].hdl)
 			clk_disable_unprepare(dev->clk[i].hdl);
 fail:
+	if (rate_change_voted) {
+		cleanup_rc = msm_pcie_update_rate_change_vote(dev, false);
+		if (cleanup_rc)
+			PCIE_ERR(dev, "RC%u failed to unwind rate_change vote: %d\n",
+				 dev->rc_idx, cleanup_rc);
+	}
 	if (pipe_parent_changed && dev->pipe_clk_mux && dev->ref_clk_src) {
 		cleanup_rc = clk_set_parent(dev->pipe_clk_mux, dev->ref_clk_src);
 		if (cleanup_rc)
@@ -4085,6 +4136,14 @@ static void msm_pcie_clk_deinit(struct msm_pcie_dev_t *dev)
 	for (i = 0; i < dev->num_clk; i++)
 		if (dev->clk[i].hdl)
 			clk_disable_unprepare(dev->clk[i].hdl);
+
+	if (dev->legacy_contract && dev->rate_change_clk) {
+		rc = msm_pcie_update_rate_change_vote(dev, false);
+		if (rc)
+			PCIE_ERR(dev,
+				 "PCIe: RC%d: failed to release rate_change vote. ret %d.\n",
+				 dev->rc_idx, rc);
+	}
 
 	rc = qcom_pcie_icc_bw_update(dev, 0, 0);
 	if (rc)
@@ -4448,10 +4507,18 @@ static int msm_pcie_get_clk(struct msm_pcie_dev_t *pcie_dev)
 			return dev_err_probe(&pdev->dev, -EINVAL,
 				"RC%u legacy frequency vector differs from reviewed values\n",
 				pcie_dev->rc_idx);
-		memcpy(freq, legacy_freq_values, count * sizeof(*freq));
+		/*
+		 * 4.19 indexed max-clock-frequency-hz by its fixed clock table
+		 * (with absent smmu_clk/sleep_clk placeholders): cell [2] is
+		 * aux_clk (19.2 MHz) and cell [10] is phy_refgen_clk (100 MHz),
+		 * while ddrss_sf_tbu_clk has no initial rate request (0).
+		 */
+		freq[2] = legacy_freq_values[2];
+		freq[9] = legacy_freq_values[10];
+		freq[10] = 0;
 		dev_info(&pdev->dev,
-			 "RC%u using validated 12-cell legacy clock vector for 11 clocks\n",
-			 pcie_dev->rc_idx);
+			 "RC%u using validated 12-cell legacy clock vector for 11 clocks (aux=%u refgen=%u)\n",
+			 pcie_dev->rc_idx, freq[2], freq[9]);
 	} else if (has_clock_freq || has_max_freq) {
 		const char *property = has_clock_freq ? "clock-frequency" :
 							 "max-clock-frequency-hz";
@@ -4532,6 +4599,15 @@ static int msm_pcie_get_clk(struct msm_pcie_dev_t *pcie_dev)
 				"RC%u PIPE clock is not slot zero\n",
 				pcie_dev->rc_idx);
 		pcie_dev->rate_change_clk = NULL;
+		for (i = 0; i < count; i++) {
+			if (!strcmp(info[i].name, "pcie_phy_refgen_clk")) {
+				pcie_dev->rate_change_clk = info[i].hdl;
+				break;
+			}
+		}
+		dev_info(&pdev->dev,
+			 "RC%u legacy rate_change_clk=%s\n", pcie_dev->rc_idx,
+			 pcie_dev->rate_change_clk ? "pcie_phy_refgen_clk" : "none");
 	} else {
 		if (strcmp(info[0].name, "pcie_pipe_clk"))
 			return dev_err_probe(&pdev->dev, -EINVAL,
@@ -5334,9 +5410,19 @@ static void msm_pcie_scale_link_bandwidth(struct msm_pcie_dev_t *pcie_dev,
 					bw_scale->mx_vreg_min,
 					pcie_dev->mx_vreg->max_v);
 
-	if (pcie_dev->rate_change_clk)
-		clk_set_rate(pcie_dev->rate_change_clk,
-				bw_scale->rate_change_freq);
+	if (pcie_dev->rate_change_clk) {
+		if (pcie_dev->legacy_contract) {
+			int rc = msm_pcie_update_rate_change_vote(pcie_dev,
+				bw_scale->rate_change_freq >= RATE_CHANGE_100MHZ);
+			if (rc)
+				PCIE_ERR(pcie_dev,
+					 "PCIe: RC%d: failed to scale rate_change_clk: %d\n",
+					 pcie_dev->rc_idx, rc);
+		} else {
+			clk_set_rate(pcie_dev->rate_change_clk,
+				     bw_scale->rate_change_freq);
+		}
+	}
 }
 
 static int msm_pcie_link_train(struct msm_pcie_dev_t *dev)
@@ -9500,8 +9586,10 @@ static int __init pcie_init(void)
 
 	pr_info("wifi8-pci-msm-r1 init_enter\n");
 	pcie_drv.rc_num = 0;
+	pcie_drv.rate_change_vote = 0;
 	mutex_init(&pcie_drv.drv_lock);
 	mutex_init(&pcie_drv.rpmsg_lock);
+	mutex_init(&pcie_drv.rate_change_lock);
 
 	for (i = 0; i < MAX_RC_NUM; i++) {
 		scnprintf(rc_name, MAX_RC_NAME_LEN, "pcie%d-short", i);
