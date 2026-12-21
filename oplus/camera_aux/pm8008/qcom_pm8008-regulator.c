@@ -122,6 +122,7 @@ struct pm8008_regulator {
 	int			mode;
 	int			uv;
 	int			nominal_max_uv;
+	bool			nominal_50mv;
 	enum pmic_subtype	pmic_subtype;
 };
 
@@ -296,6 +297,17 @@ static int pm8008_vset_to_nominal(const struct pm8008_regulator *reg, int uv)
 {
 	if (reg->nominal_max_uv && uv == roundup(reg->nominal_max_uv, VSET_STEP_UV))
 		return reg->nominal_max_uv;
+	/*
+	 * Realme's DT asks for exact 50 mV multiples (1.05 V, 1.1 V, 2.9 V)
+	 * and the stock driver programs the next 8 mV point for them. Report
+	 * such a point under the value the DT uses.
+	 */
+	if (reg->nominal_50mv) {
+		int nominal = rounddown(uv, 50000);
+
+		if (roundup(nominal, VSET_STEP_UV) == uv)
+			return nominal;
+	}
 	return uv;
 }
 
@@ -308,8 +320,12 @@ static int pm8008_list_voltage(struct regulator_dev *rdev, unsigned int selector
 static void pm8008_init_nominal_max(struct pm8008_regulator *reg,
 				    unsigned int ldo, int max_uv)
 {
-	u32 project;
+	u32 project = oplus_sm8250_dt_project_id();
 
+	if (project == 21623 || project == 21733) {
+		reg->nominal_50mv = true;
+		return;
+	}
 	if (reg->pmic_subtype != PM8008_SUBTYPE)
 		return;
 	if (reg->of_node &&
@@ -320,7 +336,6 @@ static void pm8008_init_nominal_max(struct pm8008_regulator *reg,
 	if (!((ldo == 0 && max_uv == 1100000) ||
 	      ((ldo == 2 || ldo == 6) && max_uv == 2900000)))
 		return;
-	project = oplus_sm8250_dt_project_id();
 	if (project == 20061)
 		reg->nominal_max_uv = max_uv;
 }
@@ -490,7 +505,8 @@ static int pm8008_write_voltage(struct pm8008_regulator *pm8008_reg, int min_uv,
 	int rc, mv, set_uv, nominal_uv;
 	u8 vset_raw[2];
 
-	if (min_uv < pm8008_reg->rdesc.min_uV || min_uv > max_uv ||
+	if (roundup(min_uv, VSET_STEP_UV) < pm8008_reg->rdesc.min_uV ||
+	    min_uv > max_uv ||
 	    min_uv > pm8008_reg->rdesc.min_uV +
 		     (pm8008_reg->rdesc.n_voltages - 1) * VSET_STEP_UV)
 		return -EINVAL;
@@ -498,6 +514,8 @@ static int pm8008_write_voltage(struct pm8008_regulator *pm8008_reg, int min_uv,
 	/* The selector step is 8 mV; the hardware VSET encoding is in mV. */
 	set_uv = roundup(min_uv, VSET_STEP_UV);
 	nominal_uv = pm8008_vset_to_nominal(pm8008_reg, set_uv);
+	if (nominal_uv < min_uv)
+		nominal_uv = set_uv;
 	if (nominal_uv < min_uv || nominal_uv > max_uv) {
 		pm8008_err(pm8008_reg, "no VSET point in requested range\n");
 		return -EINVAL;
@@ -544,8 +562,8 @@ static int pm8008_regulator_set_voltage(struct regulator_dev *rdev,
 	if (rc < 0)
 		return rc;
 
-	*selector = DIV_ROUND_UP(min_uv - pm8008_reg->rdesc.min_uV,
-				VSET_STEP_UV);
+	*selector = (roundup(min_uv, VSET_STEP_UV) -
+		     pm8008_reg->rdesc.min_uV) / VSET_STEP_UV;
 
 	pm8008_debug(pm8008_reg, "voltage set to %d\n", min_uv);
 	return 0;
