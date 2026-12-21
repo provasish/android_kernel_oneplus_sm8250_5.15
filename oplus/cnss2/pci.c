@@ -1047,10 +1047,63 @@ static void cnss_mhi_set_m2_timeout_ms(struct cnss_pci_data *pci_priv,
 #endif
 }
 
+/* Match oplus/mhi/internal.h enum mhi_pm_state bitmasks for bounded wake */
+#define CNSS_MHI_PM_M0			BIT(2)
+#define CNSS_MHI_PM_M3_ENTER		BIT(4)
+#define CNSS_MHI_PM_M3			BIT(5)
+#define CNSS_MHI_PM_FW_DL_ERR		BIT(7)
+
+#define CNSS_MHI_REG_MHICTRL		0x38
+#define CNSS_MHI_REG_MHISTATUS		0x48
+#define CNSS_MHI_REG_BHI_EXECENV	0x28
+
 static int cnss_mhi_device_get_sync_atomic(struct cnss_pci_data *pci_priv,
 					   int timeout_us, bool in_panic)
 {
-	return -EOPNOTSUPP;
+	struct mhi_controller *mhi_ctrl = pci_priv ? pci_priv->mhi_ctrl : NULL;
+	struct mhi_device *mhi_dev;
+	unsigned long jiffies_tmo;
+	long wait_ret;
+
+	if (!mhi_ctrl || !mhi_ctrl->mhi_dev)
+		return -EINVAL;
+
+	if (in_panic || in_atomic() || irqs_disabled())
+		return -EOPNOTSUPP;
+
+	mhi_dev = mhi_ctrl->mhi_dev;
+	if (!mhi_ctrl->wake_get || !mhi_ctrl->wake_put)
+		return -EOPNOTSUPP;
+
+	read_lock_bh(&mhi_ctrl->pm_lock);
+	if (mhi_ctrl->pm_state >= CNSS_MHI_PM_FW_DL_ERR) {
+		read_unlock_bh(&mhi_ctrl->pm_lock);
+		return -EIO;
+	}
+	mhi_ctrl->wake_get(mhi_ctrl, true);
+	if (mhi_ctrl->pm_state & (CNSS_MHI_PM_M3_ENTER | CNSS_MHI_PM_M3)) {
+		pm_wakeup_event(&mhi_dev->dev, 0);
+		if (mhi_ctrl->runtime_get)
+			mhi_ctrl->runtime_get(mhi_ctrl);
+		if (mhi_ctrl->runtime_put)
+			mhi_ctrl->runtime_put(mhi_ctrl);
+	}
+	read_unlock_bh(&mhi_ctrl->pm_lock);
+
+	jiffies_tmo = max_t(unsigned long, usecs_to_jiffies(timeout_us), 1);
+	wait_ret = wait_event_timeout(mhi_ctrl->state_event,
+				      mhi_ctrl->pm_state == CNSS_MHI_PM_M0 ||
+				      mhi_ctrl->pm_state >= CNSS_MHI_PM_FW_DL_ERR,
+				      jiffies_tmo);
+	if (!wait_ret || mhi_ctrl->pm_state >= CNSS_MHI_PM_FW_DL_ERR) {
+		read_lock_bh(&mhi_ctrl->pm_lock);
+		mhi_ctrl->wake_put(mhi_ctrl, false);
+		read_unlock_bh(&mhi_ctrl->pm_lock);
+		return !wait_ret ? -ETIMEDOUT : -EIO;
+	}
+
+	mhi_dev->dev_wake++;
+	return 0;
 }
 
 #ifdef CONFIG_CNSS2_SMMU_DB_SUPPORT
@@ -1271,7 +1324,8 @@ static int cnss_pci_force_wake_get(struct cnss_pci_data *pci_priv)
 					       FORCE_WAKE_DELAY_TIMEOUT_US);
 	if (ret) {
 		if (ret != -EAGAIN)
-			cnss_pr_err("Failed to request force wake\n");
+			cnss_pr_err("Failed to request force wake, ret = %d\n",
+				    ret);
 		return ret;
 	}
 
@@ -4014,6 +4068,7 @@ static void cnss_pci_audit_drv_resume(struct cnss_pci_data *pci_priv,
 	u16 vid = 0xffff, did = 0xffff, cmd = 0xffff;
 	u16 pmcsr = 0xffff, msi_ctl = 0xffff;
 	u16 rp_cmd = 0xffff, rp_lnksta = 0xffff;
+	u32 mhi_ctrl_reg = U32_MAX, mhi_sts_reg = U32_MAX, bhi_ee_reg = U32_MAX;
 
 	pci_read_config_word(pci_dev, PCI_VENDOR_ID, &vid);
 	pci_read_config_word(pci_dev, PCI_DEVICE_ID, &did);
@@ -4028,12 +4083,29 @@ static void cnss_pci_audit_drv_resume(struct cnss_pci_data *pci_priv,
 		pci_read_config_word(rp, PCI_COMMAND, &rp_cmd);
 		pcie_capability_read_word(rp, PCI_EXP_LNKSTA, &rp_lnksta);
 	}
+	if (mhi_ctrl && mhi_ctrl->read_reg && vid != 0xffff &&
+	    (cmd & PCI_COMMAND_MEMORY) &&
+	    (pmcsr & PCI_PM_CTRL_STATE_MASK) == 0) {
+		if (mhi_ctrl->regs) {
+			mhi_ctrl->read_reg(mhi_ctrl,
+					   mhi_ctrl->regs + CNSS_MHI_REG_MHICTRL,
+					   &mhi_ctrl_reg);
+			mhi_ctrl->read_reg(mhi_ctrl,
+					   mhi_ctrl->regs + CNSS_MHI_REG_MHISTATUS,
+					   &mhi_sts_reg);
+		}
+		if (mhi_ctrl->bhi)
+			mhi_ctrl->read_reg(mhi_ctrl,
+					   mhi_ctrl->bhi + CNSS_MHI_REG_BHI_EXECENV,
+					   &bhi_ee_reg);
+	}
 
-	cnss_pr_info("DRV resume audit: ep=%04x:%04x cmd=0x%04x pmcsr=0x%04x msi=0x%04x rp_cmd=0x%04x lnksta=0x%04x mhi_ret=%d mhi(dev=%d pm=0x%x ee=%d)\n",
+	cnss_pr_info("DRV resume audit: ep=%04x:%04x cmd=0x%04x pmcsr=0x%04x msi=0x%04x rp_cmd=0x%04x lnksta=0x%04x mhi_ret=%d mhi(dev=%d pm=0x%x ee=%d) hw(ctrl=0x%x sts=0x%x ee=0x%x)\n",
 		     vid, did, cmd, pmcsr, msi_ctl, rp_cmd, rp_lnksta, mhi_ret,
 		     mhi_ctrl ? (int)mhi_ctrl->dev_state : -1,
 		     mhi_ctrl ? mhi_ctrl->pm_state : 0,
-		     mhi_ctrl ? (int)mhi_ctrl->ee : -1);
+		     mhi_ctrl ? (int)mhi_ctrl->ee : -1,
+		     mhi_ctrl_reg, mhi_sts_reg, bhi_ee_reg);
 }
 
 int cnss_pci_resume_bus(struct cnss_pci_data *pci_priv)
