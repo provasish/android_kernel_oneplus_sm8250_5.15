@@ -944,9 +944,11 @@ begin_attach:
 	if (ret < 0)
 		goto disable_active_pds;
 
-	ret = qcom_rproc_toggle_load_state(adsp->qmp, adsp->qmp_name, true);
-	if (ret)
-		goto disable_proxy_pds;
+	if (adsp->qmp) {
+		ret = qcom_rproc_toggle_load_state(adsp->qmp, adsp->qmp_name, true);
+		if (ret)
+			goto disable_proxy_pds;
+	}
 
 	ret = clk_prepare_enable(adsp->xo);
 	if (ret)
@@ -993,7 +995,8 @@ disable_aggre2_clk:
 disable_xo_clk:
 	clk_disable_unprepare(adsp->xo);
 disable_load_state:
-	qcom_rproc_toggle_load_state(adsp->qmp, adsp->qmp_name, false);
+	if (adsp->qmp)
+		qcom_rproc_toggle_load_state(adsp->qmp, adsp->qmp_name, false);
 disable_proxy_pds:
 	adsp_pds_disable(adsp, adsp->proxy_pds, adsp->proxy_pd_count);
 disable_active_pds:
@@ -1445,8 +1448,11 @@ static int adsp_probe(struct platform_device *pdev)
 	if (signal_aop) {
 		adsp->qmp = qmp_get(adsp->dev);
 		fx3_probe_step(&pdev->dev, "qmp_get", PTR_ERR_OR_ZERO(adsp->qmp));
-		if (IS_ERR_OR_NULL(adsp->qmp))
+		if (IS_ERR_OR_NULL(adsp->qmp)) {
+			ret = adsp->qmp ? PTR_ERR(adsp->qmp) : -ENODEV;
+			adsp->qmp = NULL;
 			goto detach_proxy_pds;
+		}
 	}
 
 	ret = qcom_q6v5_init(&adsp->q6v5, pdev, rproc, desc->crash_reason_smem,
@@ -1504,6 +1510,10 @@ destroy_minidump_dev:
 remove_subdevs:
 	qcom_remove_sysmon_subdev(adsp->sysmon);
 detach_proxy_pds:
+	if (adsp->qmp) {
+		qmp_put(adsp->qmp);
+		adsp->qmp = NULL;
+	}
 	adsp_pds_detach(adsp, adsp->proxy_pds, adsp->proxy_pd_count);
 detach_active_pds:
 	adsp_pds_detach(adsp, adsp->active_pds, adsp->active_pd_count);
@@ -1534,6 +1544,10 @@ static int adsp_remove(struct platform_device *pdev)
 	qcom_remove_smd_subdev(adsp->rproc, &adsp->smd_subdev);
 	qcom_remove_ssr_subdev(adsp->rproc, &adsp->ssr_subdev);
 	adsp_pds_detach(adsp, adsp->proxy_pds, adsp->proxy_pd_count);
+	if (adsp->qmp) {
+		qmp_put(adsp->qmp);
+		adsp->qmp = NULL;
+	}
 	device_init_wakeup(adsp->dev, false);
 	rproc_free(adsp->rproc);
 
