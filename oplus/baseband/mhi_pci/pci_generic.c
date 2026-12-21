@@ -1081,6 +1081,8 @@ enum mhi_pci_device_status {
 	MHI_PCI_DEV_LINK_SUSPENDED,
 	MHI_PCI_DEV_SYS_LINK_OFF,
 	MHI_PCI_DEV_ESOC_TRANSITION,
+	MHI_PCI_DEV_LINK_DOWN_GUARD,
+	MHI_PCI_DEV_HW_CRASHED,
 	MHI_PCI_DEV_REMOVING,
 };
 
@@ -1122,6 +1124,7 @@ struct mhi_pci_device {
 	struct work_struct deadman_report_work;
 	atomic_t link_recover_cnt;
 	atomic_t recovery_gen;
+	atomic_t mdm_crash_seq;
 	struct pci_saved_state *sys_pci_state;
 	struct mhi_pci_deadman_ctx deadman;
 };
@@ -1212,10 +1215,21 @@ static void mhi_pci_deadman_reset_baseline(struct mhi_pci_device *mhi_pdev,
 	spin_unlock_irqrestore(&mhi_pdev->deadman.lock, flags);
 }
 
+static bool mhi_pci_modem_hw_crashed(const struct mhi_pci_device *mhi_pdev)
+{
+	return atomic_read(&esoc_mdm_crashed) ||
+	       test_bit(MHI_PCI_DEV_HW_CRASHED, &mhi_pdev->status);
+}
+
 static int mhi_pci_read_reg(struct mhi_controller *mhi_cntrl,
 			    void __iomem *addr, u32 *out)
 {
-	if (unlikely(atomic_read(&esoc_mdm_crashed))) {
+	struct mhi_pci_device *mhi_pdev = container_of(mhi_cntrl,
+						       struct mhi_pci_device,
+						       mhi_cntrl);
+
+	if (unlikely(mhi_pci_modem_hw_crashed(mhi_pdev) ||
+		     test_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status))) {
 		*out = U32_MAX;
 		return -EIO;
 	}
@@ -1226,7 +1240,12 @@ static int mhi_pci_read_reg(struct mhi_controller *mhi_cntrl,
 static void mhi_pci_write_reg(struct mhi_controller *mhi_cntrl,
 			      void __iomem *addr, u32 val)
 {
-	if (unlikely(atomic_read(&esoc_mdm_crashed)))
+	struct mhi_pci_device *mhi_pdev = container_of(mhi_cntrl,
+						       struct mhi_pci_device,
+						       mhi_cntrl);
+
+	if (unlikely(mhi_pci_modem_hw_crashed(mhi_pdev) ||
+		     test_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status)))
 		return;
 	writel(val, addr);
 }
@@ -1277,7 +1296,8 @@ static void mhi_pci_amss_ready_work(struct work_struct *work)
 	    !test_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status) ||
 	    test_bit(MHI_PCI_DEV_REMOVING, &mhi_pdev->status) ||
 	    test_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status) ||
-	    atomic_read(&esoc_mdm_crashed) ||
+	    test_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status) ||
+	    mhi_pci_modem_hw_crashed(mhi_pdev) ||
 	    !mhi_cntrl->mhi_dev)
 		return;
 
@@ -1512,7 +1532,7 @@ static void mhi_pci_recovery_work(struct work_struct *work)
 	struct pci_dev *pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
 	int err;
 
-	if (system_state != SYSTEM_RUNNING)
+	if (system_state != SYSTEM_RUNNING || mhi_pci_modem_hw_crashed(mhi_pdev))
 		return;
 
 	dev_warn(&pdev->dev, "device recovery started\n");
@@ -1569,8 +1589,9 @@ static bool mhi_pci_deadman_eligible(struct mhi_pci_device *mhi_pdev)
 	       !test_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status) &&
 	       !test_bit(MHI_PCI_DEV_SYS_LINK_OFF, &mhi_pdev->status) &&
 	       !test_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status) &&
+	       !test_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status) &&
 	       !test_bit(MHI_PCI_DEV_REMOVING, &mhi_pdev->status) &&
-	       !atomic_read(&esoc_mdm_crashed) &&
+	       !mhi_pci_modem_hw_crashed(mhi_pdev) &&
 	       mhi_cntrl->ee == MHI_EE_AMSS &&
 	       mhi_cntrl->dev_state == MHI_STATE_M0;
 }
@@ -1734,16 +1755,17 @@ static void health_check(struct timer_list *t)
 	struct mhi_pci_device *mhi_pdev = from_timer(mhi_pdev, t, health_check_timer);
 	struct mhi_controller *mhi_cntrl = &mhi_pdev->mhi_cntrl;
 
-	if (unlikely(atomic_read(&esoc_mdm_crashed))) {
+	if (unlikely(mhi_pci_modem_hw_crashed(mhi_pdev))) {
 		dev_err_once(mhi_cntrl->cntrl_dev,
-			     "%s: modem crashed (esoc_mdm_crashed=1), stopping health_check\n",
-			     MHI_PCI_BUILD_ID);
+			     "%s: modem crashed (esoc_mdm_crashed=%d), stopping health_check\n",
+			     MHI_PCI_BUILD_ID, atomic_read(&esoc_mdm_crashed));
 		return;
 	}
 
 	if (system_state != SYSTEM_RUNNING ||
 	    !test_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status) ||
 	    test_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status) ||
+	    test_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status) ||
 	    test_bit(MHI_PCI_DEV_REMOVING, &mhi_pdev->status))
 		return;
 
@@ -1931,9 +1953,12 @@ static int mhi_pci_audit_link(struct pci_dev *pdev, bool quiet_retry)
 /*
  * Shared RC2 resume + EP readiness helper for both ESOC power_on (Warm-SSR)
  * and system resume. Caller must hold mhi_pdev->pm_mutex.
+ * When abort_on_crash is true (self-initiated sys_resume / link_recover_work),
+ * abort immediately with -ESHUTDOWN if MDM2AP_ERRFATAL / qcom_esoc marks the
+ * modem crashed so we never race against or mask a real HW crash.
  */
 static int mhi_pci_resume_link_and_audit(struct mhi_pci_device *mhi_pdev,
-					 bool is_esoc_pon)
+					 bool is_esoc_pon, bool abort_on_crash)
 {
 	static const unsigned int esoc_backoff_ms[] = { 50, 100, 200, 300, 500 };
 	static const unsigned int sys_backoff_ms[] = { 50, 100, 150 };
@@ -1958,11 +1983,31 @@ static int mhi_pci_resume_link_and_audit(struct mhi_pci_device *mhi_pdev,
 
 	if (test_bit(status_bit, &mhi_pdev->status)) {
 		for (i = 0; i < max_tries; i++) {
+			if (abort_on_crash && mhi_pci_modem_hw_crashed(mhi_pdev)) {
+				dev_warn(&pdev->dev,
+					 "%s: %s RC%d resume aborted before try %zu/%zu: modem hw crash (esoc_mdm_crashed=%d)\n",
+					 MHI_PCI_BUILD_ID,
+					 is_esoc_pon ? "esoc" : "sys",
+					 pci_domain_nr(pdev->bus),
+					 i + 1, max_tries,
+					 atomic_read(&esoc_mdm_crashed));
+				return -ESHUTDOWN;
+			}
 			err = msm_pcie_pm_control(MSM_PCIE_RESUME,
 						  pci_domain_nr(pdev->bus),
 						  pdev, NULL, 0);
 			if (!err)
 				break;
+			if (abort_on_crash && mhi_pci_modem_hw_crashed(mhi_pdev)) {
+				dev_warn(&pdev->dev,
+					 "%s: %s RC%d resume aborted after try %zu/%zu: modem hw crash (esoc_mdm_crashed=%d)\n",
+					 MHI_PCI_BUILD_ID,
+					 is_esoc_pon ? "esoc" : "sys",
+					 pci_domain_nr(pdev->bus),
+					 i + 1, max_tries,
+					 atomic_read(&esoc_mdm_crashed));
+				return -ESHUTDOWN;
+			}
 			dev_warn(&pdev->dev,
 				 "%s: %s RC%d resume try %zu/%zu failed: %d (backoff %ums)\n",
 				 MHI_PCI_BUILD_ID,
@@ -1992,6 +2037,15 @@ static int mhi_pci_resume_link_and_audit(struct mhi_pci_device *mhi_pdev,
 	 * readiness (17cb:0306 + MEM|MASTER + bridge BAR0 window).
 	 */
 	for (i = 0; i < 10; i++) {
+		if (abort_on_crash && mhi_pci_modem_hw_crashed(mhi_pdev)) {
+			dev_warn(&pdev->dev,
+				 "%s: %s RC%d audit aborted: modem hw crash (esoc_mdm_crashed=%d)\n",
+				 MHI_PCI_BUILD_ID,
+				 is_esoc_pon ? "esoc" : "sys",
+				 pci_domain_nr(pdev->bus),
+				 atomic_read(&esoc_mdm_crashed));
+			return -ESHUTDOWN;
+		}
 		pci_set_power_state(pdev, PCI_D0);
 		if (saved)
 			pci_load_saved_state(pdev, saved);
@@ -2012,6 +2066,14 @@ static void mhi_pci_esoc_mdm_crash(void *priv)
 	struct mhi_pci_device *mhi_pdev = priv;
 	struct pci_dev *pdev = to_pci_dev(mhi_pdev->mhi_cntrl.cntrl_dev);
 
+	/*
+	 * Bump mdm_crash_seq before raising HW_CRASHED / esoc_mdm_crashed so
+	 * mhi_pci_do_power_on()'s barrier + seq re-check cannot wipe a crash
+	 * that lands concurrently with clearing the flags.
+	 */
+	atomic_inc(&mhi_pdev->mdm_crash_seq);
+	smp_mb();
+	set_bit(MHI_PCI_DEV_HW_CRASHED, &mhi_pdev->status);
 	atomic_set(&esoc_mdm_crashed, 1);
 	smp_wmb();
 	atomic_inc(&mhi_pdev->recovery_gen);
@@ -2025,15 +2087,17 @@ static void mhi_pci_esoc_mdm_crash(void *priv)
 }
 
 static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
-				 unsigned int flags, bool cancel_recover_works)
+				 unsigned int flags, bool cancel_recover_works,
+				 bool from_esoc)
 {
 	struct mhi_controller *mhi_cntrl = &mhi_pdev->mhi_cntrl;
 	struct pci_dev *pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
 	bool crashed = !!(flags & ESOC_HOOK_MDM_CRASH);
+	bool force_linkdown = !from_esoc || crashed;
 	int err;
 
-	dev_info(&pdev->dev, "%s: power_off (flags=0x%x crashed=%d)\n",
-		 MHI_PCI_BUILD_ID, flags, crashed);
+	dev_info(&pdev->dev, "%s: power_off (flags=0x%x crashed=%d from_esoc=%d)\n",
+		 MHI_PCI_BUILD_ID, flags, crashed, from_esoc);
 
 	set_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status);
 	atomic_inc(&mhi_pdev->recovery_gen);
@@ -2051,14 +2115,25 @@ static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
 	mutex_lock(&mhi_pdev->pm_mutex);
 	mhi_pci_deadman_reset_baseline(mhi_pdev, false);
 
-	if (crashed) {
+	/*
+	 * Block local BAR0 MMIO during link teardown without polluting the
+	 * global esoc_mdm_crashed flag when called from self-initiated link
+	 * recovery. Only a genuine ESOC crash hook marks HW_CRASHED / global
+	 * esoc_mdm_crashed=1.
+	 */
+	if (force_linkdown) {
+		set_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status);
+		smp_wmb();
+	}
+	if (from_esoc && crashed) {
+		set_bit(MHI_PCI_DEV_HW_CRASHED, &mhi_pdev->status);
 		atomic_set(&esoc_mdm_crashed, 1);
 		smp_wmb();
 	}
 
 	if (test_and_clear_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status))
-		mhi_power_down(mhi_cntrl, !crashed &&
-			       !atomic_read(&esoc_mdm_crashed) &&
+		mhi_power_down(mhi_cntrl, !force_linkdown &&
+			       !mhi_pci_modem_hw_crashed(mhi_pdev) &&
 			       pci_device_is_present(pdev));
 
 	if (test_and_clear_bit(MHI_PCI_DEV_PREPARED, &mhi_pdev->status))
@@ -2066,8 +2141,8 @@ static void mhi_pci_do_power_off(struct mhi_pci_device *mhi_pdev,
 
 	if (!test_and_set_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status)) {
 		bool mdm_down = !!(flags & ESOC_HOOK_MDM_DOWN);
-		bool link_down = crashed || mdm_down ||
-				 atomic_read(&esoc_mdm_crashed) ||
+		bool link_down = force_linkdown || mdm_down ||
+				 mhi_pci_modem_hw_crashed(mhi_pdev) ||
 				 !pci_device_is_present(pdev);
 
 		if (!link_down)
@@ -2096,17 +2171,27 @@ static void mhi_pci_esoc_power_off(void *priv, unsigned int flags)
 {
 	struct mhi_pci_device *mhi_pdev = priv;
 
-	mhi_pci_do_power_off(mhi_pdev, flags, true);
+	mhi_pci_do_power_off(mhi_pdev, flags, true, true);
 }
 
-static int mhi_pci_esoc_power_on(void *priv, unsigned int flags)
+static int mhi_pci_do_power_on(struct mhi_pci_device *mhi_pdev,
+			       unsigned int flags, bool from_esoc)
 {
-	struct mhi_pci_device *mhi_pdev = priv;
 	struct mhi_controller *mhi_cntrl = &mhi_pdev->mhi_cntrl;
 	struct pci_dev *pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
-	int err;
+	int err, start_crash_seq;
 
 	mutex_lock(&mhi_pdev->pm_mutex);
+
+	start_crash_seq = atomic_read(&mhi_pdev->mdm_crash_seq);
+	if (!from_esoc && mhi_pci_modem_hw_crashed(mhi_pdev)) {
+		dev_warn(&pdev->dev,
+			 "%s: link recovery power_on aborted: modem hw crashed (esoc_mdm_crashed=%d)\n",
+			 MHI_PCI_BUILD_ID, atomic_read(&esoc_mdm_crashed));
+		clear_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status);
+		mutex_unlock(&mhi_pdev->pm_mutex);
+		return -ESHUTDOWN;
+	}
 
 	if (test_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status) ||
 	    (!test_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status) &&
@@ -2121,23 +2206,58 @@ static int mhi_pci_esoc_power_on(void *priv, unsigned int flags)
 
 	set_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status);
 	atomic_inc(&mhi_pdev->recovery_gen);
-	dev_info(&pdev->dev, "%s: esoc power_on hook (flags=0x%x)\n",
-		 MHI_PCI_BUILD_ID, flags);
+	dev_info(&pdev->dev, "%s: %s power_on (flags=0x%x)\n",
+		 MHI_PCI_BUILD_ID, from_esoc ? "esoc" : "link_recover", flags);
 
 	/*
-	 * Keep esoc_mdm_crashed=1 (BAR0 MMIO blocked) until RC2 resume and
-	 * EP/bridge audit both pass.
+	 * Keep BAR0 MMIO blocked until RC2 resume and EP/bridge audit both
+	 * pass. Self-initiated link recovery aborts immediately if a real HW
+	 * crash (MDM2AP_ERRFATAL / qcom_esoc) arrives at any point.
 	 */
-	err = mhi_pci_resume_link_and_audit(mhi_pdev, true);
+	err = mhi_pci_resume_link_and_audit(mhi_pdev, true, !from_esoc);
 	if (err) {
-		atomic_set(&esoc_mdm_crashed, 1);
-		smp_wmb();
+		if (!test_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status)) {
+			if (!msm_pcie_pm_control(MSM_PCIE_SUSPEND,
+						 pci_domain_nr(pdev->bus),
+						 pdev, NULL,
+						 MSM_PCIE_CONFIG_LINKDOWN))
+				set_bit(MHI_PCI_DEV_LINK_SUSPENDED,
+					&mhi_pdev->status);
+		}
+		if (from_esoc) {
+			atomic_set(&esoc_mdm_crashed, 1);
+			smp_wmb();
+		} else {
+			set_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status);
+			smp_wmb();
+		}
 		clear_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status);
 		mutex_unlock(&mhi_pdev->pm_mutex);
 		return err;
 	}
 
-	atomic_set(&esoc_mdm_crashed, 0);
+	if ((!from_esoc && mhi_pci_modem_hw_crashed(mhi_pdev)) ||
+	    atomic_read(&mhi_pdev->mdm_crash_seq) != start_crash_seq)
+		goto abort_crash_post_audit;
+
+	/*
+	 * Only qcom_esoc's power_on hook (after a real ESOC_PWR_ON reset) may
+	 * clear HW_CRASHED / global esoc_mdm_crashed. Re-check mdm_crash_seq
+	 * after a full barrier so a concurrent crash hook cannot be cleared.
+	 * Self-initiated link recovery only lifts its local LINK_DOWN_GUARD.
+	 */
+	if (from_esoc) {
+		clear_bit(MHI_PCI_DEV_HW_CRASHED, &mhi_pdev->status);
+		atomic_set(&esoc_mdm_crashed, 0);
+		smp_mb();
+		if (unlikely(atomic_read(&mhi_pdev->mdm_crash_seq) !=
+			     start_crash_seq)) {
+			set_bit(MHI_PCI_DEV_HW_CRASHED, &mhi_pdev->status);
+			atomic_set(&esoc_mdm_crashed, 1);
+			goto abort_crash_post_audit;
+		}
+	}
+	clear_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status);
 	smp_wmb();
 
 	if (!test_bit(MHI_PCI_DEV_REGISTERED, &mhi_pdev->status)) {
@@ -2174,8 +2294,8 @@ static int mhi_pci_esoc_power_on(void *priv, unsigned int flags)
 	clear_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status);
 	mhi_pci_deadman_reset_baseline(mhi_pdev, true);
 	mod_timer(&mhi_pdev->health_check_timer, jiffies + HEALTH_CHECK_PERIOD);
-	dev_info(&pdev->dev, "%s: esoc power_on completed (async BHI -> SAHARA)\n",
-		 MHI_PCI_BUILD_ID);
+	dev_info(&pdev->dev, "%s: %s power_on completed (async BHI -> SAHARA)\n",
+		 MHI_PCI_BUILD_ID, from_esoc ? "esoc" : "link_recover");
 
 	mutex_unlock(&mhi_pdev->pm_mutex);
 	return 0;
@@ -2183,10 +2303,40 @@ static int mhi_pci_esoc_power_on(void *priv, unsigned int flags)
 err_guard_bar0:
 	clear_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status);
 	clear_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status);
-	atomic_set(&esoc_mdm_crashed, 1);
+	set_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status);
+	if (from_esoc)
+		atomic_set(&esoc_mdm_crashed, 1);
 	smp_wmb();
 	mutex_unlock(&mhi_pdev->pm_mutex);
 	return err;
+
+abort_crash_post_audit:
+	dev_warn(&pdev->dev,
+		 "%s: %s aborted post-audit: modem hw crashed (esoc_mdm_crashed=%d)\n",
+		 MHI_PCI_BUILD_ID,
+		 from_esoc ? "esoc power_on" : "link recovery",
+		 atomic_read(&esoc_mdm_crashed));
+	if (!test_and_set_bit(MHI_PCI_DEV_LINK_SUSPENDED,
+			      &mhi_pdev->status)) {
+		if (msm_pcie_pm_control(MSM_PCIE_SUSPEND,
+					pci_domain_nr(pdev->bus),
+					pdev, NULL,
+					MSM_PCIE_CONFIG_LINKDOWN))
+			clear_bit(MHI_PCI_DEV_LINK_SUSPENDED,
+				  &mhi_pdev->status);
+	}
+	set_bit(MHI_PCI_DEV_LINK_DOWN_GUARD, &mhi_pdev->status);
+	clear_bit(MHI_PCI_DEV_ESOC_TRANSITION, &mhi_pdev->status);
+	smp_wmb();
+	mutex_unlock(&mhi_pdev->pm_mutex);
+	return -ESHUTDOWN;
+}
+
+static int mhi_pci_esoc_power_on(void *priv, unsigned int flags)
+{
+	struct mhi_pci_device *mhi_pdev = priv;
+
+	return mhi_pci_do_power_on(mhi_pdev, flags, true);
 }
 
 static void mhi_pci_link_recover_work(struct work_struct *work)
@@ -2200,6 +2350,13 @@ static void mhi_pci_link_recover_work(struct work_struct *work)
 	    test_bit(MHI_PCI_DEV_REMOVING, &mhi_pdev->status))
 		return;
 
+	if (mhi_pci_modem_hw_crashed(mhi_pdev)) {
+		dev_warn(&pdev->dev,
+			 "%s: link recovery skipped: modem hw crashed (esoc_mdm_crashed=%d)\n",
+			 MHI_PCI_BUILD_ID, atomic_read(&esoc_mdm_crashed));
+		return;
+	}
+
 	n = atomic_inc_return(&mhi_pdev->link_recover_cnt);
 	if (n > max_link_recover) {
 		dev_err_once(&pdev->dev,
@@ -2212,11 +2369,26 @@ static void mhi_pci_link_recover_work(struct work_struct *work)
 	dev_warn(&pdev->dev, "%s: link recovery attempt %d/%u\n",
 		 MHI_PCI_BUILD_ID, n, max_link_recover);
 
-	/* Tear down MHI and force RC2 down as link-down, then retrain and power MHI up. */
-	mhi_pci_do_power_off(mhi_pdev, ESOC_HOOK_MDM_CRASH, false);
+	/*
+	 * Tear down MHI and force RC2 down as link-down (using local
+	 * LINK_DOWN_GUARD, not global esoc_mdm_crashed), then retrain and
+	 * power MHI up unless a real HW crash fires mid-recovery.
+	 */
+	mhi_pci_do_power_off(mhi_pdev, ESOC_HOOK_MDM_DOWN, false, false);
 	msleep(100);
-	err = mhi_pci_esoc_power_on(mhi_pdev, ESOC_HOOK_MDM_CRASH);
-	if (err) {
+	if (mhi_pci_modem_hw_crashed(mhi_pdev)) {
+		dev_warn(&pdev->dev,
+			 "%s: link recovery attempt %d aborted before power_on: modem hw crashed\n",
+			 MHI_PCI_BUILD_ID, n);
+		return;
+	}
+
+	err = mhi_pci_do_power_on(mhi_pdev, 0, false);
+	if (err == -ESHUTDOWN || mhi_pci_modem_hw_crashed(mhi_pdev)) {
+		dev_warn(&pdev->dev,
+			 "%s: link recovery attempt %d aborted (%d): modem hw crashed; deferring to qcom_esoc\n",
+			 MHI_PCI_BUILD_ID, n, err);
+	} else if (err) {
 		dev_err(&pdev->dev,
 			"%s: link recovery attempt %d failed: %d; escalating to qcom_esoc\n",
 			MHI_PCI_BUILD_ID, n, err);
@@ -2406,6 +2578,7 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	INIT_WORK(&mhi_pdev->deadman_report_work, mhi_pci_deadman_report_work);
 	atomic_set(&mhi_pdev->link_recover_cnt, 0);
 	atomic_set(&mhi_pdev->recovery_gen, 0);
+	atomic_set(&mhi_pdev->mdm_crash_seq, 0);
 	spin_lock_init(&mhi_pdev->deadman.lock);
 	INIT_DELAYED_WORK(&mhi_pdev->bringup_work, mhi_pci_bringup_work);
 	INIT_DELAYED_WORK(&mhi_pdev->amss_ready_work, mhi_pci_amss_ready_work);
@@ -2790,7 +2963,7 @@ static int mhi_pci_esoc_sys_suspend(struct device *dev)
 
 	if (!test_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status) ||
 	    test_bit(MHI_PCI_DEV_LINK_SUSPENDED, &mhi_pdev->status) ||
-	    mhi_cntrl->ee != MHI_EE_AMSS || atomic_read(&esoc_mdm_crashed)) {
+	    mhi_cntrl->ee != MHI_EE_AMSS || mhi_pci_modem_hw_crashed(mhi_pdev)) {
 		mutex_unlock(&mhi_pdev->pm_mutex);
 		return 0;
 	}
@@ -2847,10 +3020,19 @@ static int mhi_pci_esoc_sys_resume(struct device *dev)
 		return 0;
 	}
 
+	if (mhi_pci_modem_hw_crashed(mhi_pdev)) {
+		dev_warn(dev,
+			 "%s: sys resume skipped: modem hw crashed (esoc_mdm_crashed=%d)\n",
+			 MHI_PCI_BUILD_ID, atomic_read(&esoc_mdm_crashed));
+		clear_bit(MHI_PCI_DEV_SYS_LINK_OFF, &mhi_pdev->status);
+		mutex_unlock(&mhi_pdev->pm_mutex);
+		return 0;
+	}
+
 	atomic_inc(&mhi_pdev->recovery_gen);
 	mhi_pci_deadman_reset_baseline(mhi_pdev, false);
 
-	err = mhi_pci_resume_link_and_audit(mhi_pdev, false);
+	err = mhi_pci_resume_link_and_audit(mhi_pdev, false, true);
 	if (err)
 		goto recover;
 
@@ -2866,6 +3048,13 @@ static int mhi_pci_esoc_sys_resume(struct device *dev)
 
 recover:
 	clear_bit(MHI_PCI_DEV_SYS_LINK_OFF, &mhi_pdev->status);
+	if (err == -ESHUTDOWN || mhi_pci_modem_hw_crashed(mhi_pdev)) {
+		dev_warn(dev,
+			 "%s: sys resume recovery skipped: modem hw crashed (esoc_mdm_crashed=%d)\n",
+			 MHI_PCI_BUILD_ID, atomic_read(&esoc_mdm_crashed));
+		mutex_unlock(&mhi_pdev->pm_mutex);
+		return 0;
+	}
 	mutex_unlock(&mhi_pdev->pm_mutex);
 	queue_work(system_long_wq, &mhi_pdev->link_recover_work);
 	return 0;
