@@ -5356,6 +5356,11 @@ static void sde_crtc_disable(struct drm_crtc *crtc)
 		memset(&sde_crtc->previous_opr_value, 0, sizeof(struct sde_opr_value));
 
 	mutex_unlock(&sde_crtc->crtc_lock);
+
+	if (sde_crtc->mmcx_keep_held) {
+		sde_crtc->mmcx_keep_held = false;
+		sde_power_mmcx_keep_put(&priv->phandle);
+	}
 }
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
@@ -5463,6 +5468,14 @@ static void sde_crtc_enable(struct drm_crtc *crtc,
 	sde_cp_crtc_resume(crtc);
 
 	mutex_unlock(&sde_crtc->crtc_lock);
+
+	intf_mode = sde_crtc_get_intf_mode(crtc, crtc->state);
+	if (!sde_crtc->mmcx_keep_held &&
+	    intf_mode != INTF_MODE_WB_BLOCK &&
+	    intf_mode != INTF_MODE_WB_LINE) {
+		sde_power_mmcx_keep_get(&priv->phandle);
+		sde_crtc->mmcx_keep_held = true;
+	}
 
 	spin_lock_irqsave(&sde_crtc->spin_lock, flags);
 	list_for_each_entry(node, &sde_crtc->user_event_list, list) {

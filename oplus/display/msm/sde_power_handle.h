@@ -186,6 +186,12 @@ struct sde_power_handle {
 	u64 ib_quota[SDE_POWER_HANDLE_DBUS_ID_MAX];
 
 	struct sde_power_mmrm_reserve mmrm_reserve;
+
+	struct mutex mmcx_keep_lock;
+	struct regulator *mmcx_keep_vreg;
+	int mmcx_keep_refcnt;
+	bool mmcx_keep_active;
+	bool mmcx_keep_suspended;
 };
 
 /**
@@ -375,5 +381,10 @@ void sde_power_handle_unregister_event(struct sde_power_handle *phandle,
  * Return:	Pointer to name string if success; NULL otherwise
  */
 const char *sde_power_handle_get_dbus_name(u32 bus_id);
+
+void sde_power_mmcx_keep_get(struct sde_power_handle *phandle);
+void sde_power_mmcx_keep_put(struct sde_power_handle *phandle);
+void sde_power_mmcx_keep_suspend(struct sde_power_handle *phandle,
+		bool suspend);
 
 #endif /* _SDE_POWER_HANDLE_H_ */
