@@ -44,7 +44,7 @@ static const struct pll_vco lucid_vco[] = {
 	{ 249600000, 2000000000, 0 },
 };
 
-static const struct alpha_pll_config video_pll0_config = {
+static struct alpha_pll_config video_pll0_config = {
 	.l = 0x25,
 	.cal_l = 0x44,
 	.alpha = 0x8000,
@@ -61,6 +61,7 @@ static struct clk_alpha_pll video_pll0 = {
 	.vco_table = lucid_vco,
 	.num_vco = ARRAY_SIZE(lucid_vco),
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_LUCID],
+	.config = &video_pll0_config,
 	.clkr = {
 		.hw.init = &(const struct clk_init_data){
 			.name = "video_pll0",
@@ -83,7 +84,7 @@ static struct clk_alpha_pll video_pll0 = {
 	},
 };
 
-static const struct alpha_pll_config video_pll1_config = {
+static struct alpha_pll_config video_pll1_config = {
 	.l = 0x2B,
 	.cal_l = 0x44,
 	.alpha = 0xC000,
@@ -100,6 +101,7 @@ static struct clk_alpha_pll video_pll1 = {
 	.vco_table = lucid_vco,
 	.num_vco = ARRAY_SIZE(lucid_vco),
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_LUCID],
+	.config = &video_pll1_config,
 	.clkr = {
 		.hw.init = &(const struct clk_init_data){
 			.name = "video_pll1",
@@ -608,6 +610,11 @@ static const struct qcom_reset_map video_cc_kona_v2_resets[] = {
 	[6] = { 0xc94 },
 };
 
+static struct critical_clk_offset video_cc_critical_clk_list[] = {
+	{ .offset = 0xe58, .mask = BIT(0) },
+	{ .offset = 0xeec, .mask = BIT(0) },
+};
+
 static struct qcom_cc_desc video_cc_sm8250_desc = {
 	.config = &video_cc_sm8250_regmap_config,
 	.clks = video_cc_sm8250_clocks,
@@ -618,6 +625,8 @@ static struct qcom_cc_desc video_cc_sm8250_desc = {
 	.num_gdscs = ARRAY_SIZE(video_cc_sm8250_gdscs),
 	.clk_regulators = video_cc_sm8250_regulators,
 	.num_clk_regulators = ARRAY_SIZE(video_cc_sm8250_regulators),
+	.critical_clk_en = video_cc_critical_clk_list,
+	.num_critical_clk = ARRAY_SIZE(video_cc_critical_clk_list),
 };
 
 /*
@@ -633,6 +642,8 @@ static struct qcom_cc_desc video_cc_kona_v2_desc = {
 	.num_resets = ARRAY_SIZE(video_cc_kona_v2_resets),
 	.clk_regulators = video_cc_sm8250_regulators,
 	.num_clk_regulators = ARRAY_SIZE(video_cc_sm8250_regulators),
+	.critical_clk_en = video_cc_critical_clk_list,
+	.num_critical_clk = ARRAY_SIZE(video_cc_critical_clk_list),
 };
 
 static const struct of_device_id video_cc_sm8250_match_table[] = {
