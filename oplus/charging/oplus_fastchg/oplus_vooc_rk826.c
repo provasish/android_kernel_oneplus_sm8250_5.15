@@ -1105,8 +1105,6 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		   g_oplus_chg.mmi_charging_enable &&
 		   !g_oplus_chg.sv_to_normal &&
 		   !g_oplus_chg.sv_to_warm &&
-		   (!rk->early_full_until_jiffies ||
-		    time_after_eq(jiffies, rk->early_full_until_jiffies)) &&
 		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
 		    t->usb_type == POWER_SUPPLY_TYPE_USB_PD) &&
 		   t->temp_deci >= rk->low_temp &&
