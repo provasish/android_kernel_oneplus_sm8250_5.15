@@ -15,6 +15,7 @@
 #include <linux/hrtimer.h>
 #include <linux/stacktrace.h>
 #include <linux/delay.h>
+#include <linux/freezer.h>
 #include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/kdev_t.h>
@@ -79,6 +80,11 @@ static DECLARE_WAIT_QUEUE_HEAD(flush_done_wq);
 static atomic_t force_flush_req = ATOMIC_INIT(0);
 static atomic_t flush_done_seq = ATOMIC_INIT(0);
 static atomic_t wb_ready = ATOMIC_INIT(0);
+static atomic_t wb_paused = ATOMIC_INIT(0);
+
+static unsigned long suspend_pause_cnt;
+module_param(suspend_pause_cnt, ulong, 0444);
+MODULE_PARM_DESC(suspend_pause_cnt, "Number of system-suspend freezes completed");
 
 /*
  * Independent of the writer: keep sampling when a peer loses interrupts
@@ -122,7 +128,8 @@ static enum hrtimer_restart freeze_tick(struct hrtimer *timer)
 		if (tick && now > tick + DIAG_STALE_NS && cpu < 64)
 			stale |= BIT_ULL(cpu);
 	}
-	slow = stale || (writer && now > writer + DIAG_STALE_NS);
+	slow = stale || (!atomic_read(&wb_paused) && writer &&
+			 now > writer + DIAG_STALE_NS);
 	if (!slow && now < local->report + 2 * DIAG_PERIOD_NS)
 		goto out;
 
@@ -517,12 +524,15 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 
 	pr_info(OPRKL_TAG "start writeback at offset=%llu\n",
 		(unsigned long long)slot_base);
+	set_freezable();
 	atomic_set(&wb_ready, 1);
 
 	while (!kthread_should_stop()) {
 		unsigned int drained = 0;
 		bool wrote_any = false;
-		bool forced = atomic_xchg(&force_flush_req, 0) != 0;
+		bool reboot_flush = atomic_xchg(&force_flush_req, 0) != 0;
+		bool pausing = freezing(current);
+		bool forced = reboot_flush || pausing;
 
 		WRITE_ONCE(writer_tick, ktime_get_mono_fast_ns());
 
@@ -542,10 +552,8 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 						  &temp_size, true, ring);
 				if (ret < 0) {
 					pr_err(OPRKL_TAG "write failed: %d\n", ret);
-					if (forced) {
+					if (reboot_flush)
 						atomic_inc(&flush_done_seq);
-						wake_up_all(&flush_done_wq);
-					}
 					atomic_set(&wb_ready, 0);
 					wake_up_all(&flush_done_wq);
 					return ret;
@@ -572,19 +580,17 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 					  &temp_size, false, ring);
 			if (ret < 0) {
 				pr_err(OPRKL_TAG "periodic flush failed: %d\n", ret);
-				if (forced) {
+				if (reboot_flush)
 					atomic_inc(&flush_done_seq);
-					wake_up_all(&flush_done_wq);
-				}
 				atomic_set(&wb_ready, 0);
 				wake_up_all(&flush_done_wq);
 				return ret;
 			}
-		} else if (forced) {
+		} else if (reboot_flush) {
 			blkdev_issue_flush(bdev);
 		}
 
-		if (forced) {
+		if (reboot_flush) {
 			atomic_inc(&flush_done_seq);
 			wake_up_all(&flush_done_wq);
 		}
@@ -593,8 +599,22 @@ static int wb_kernel_log(struct block_device *bdev, loff_t slot_base,
 				    block_cnt >= PER_LOG_BLOCKS))
 			break;
 
+		if (freezing(current) && !reboot_flush) {
+			if (!pausing)
+				continue;
+			atomic_set(&wb_paused, 1);
+			smp_mb__after_atomic();
+			if (try_to_freeze())
+				suspend_pause_cnt++;
+			atomic_set(&wb_paused, 0);
+			smp_mb__after_atomic();
+			continue;
+		}
+
 		wait_event_interruptible_timeout(wb_wq,
-			kthread_should_stop() || atomic_read(&force_flush_req) > 0,
+			kthread_should_stop() ||
+			freezing(current) ||
+			atomic_read(&force_flush_req) > 0,
 			msecs_to_jiffies(ring && drained == FRAME_BATCH_LINES ?
 					 1 : PER_LOOP_MSEC));
 	}
