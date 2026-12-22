@@ -115,6 +115,7 @@ UNIFIED_CMDLINE_TOKENS = (
     "androidboot.hardware=qcom",
     "androidboot.memcg=1",
     "androidboot.usbcontroller=a600000.dwc3",
+    "androidboot.vbmeta.device_state=unlocked",
     "bootconfig",
 )
 
@@ -793,6 +794,7 @@ def main() -> None:
             "sm8250.ufs_no_pm=1",
             "sm8250.selinux_lazy_label=1",
             "androidboot.boot_devices=soc/1d84000.ufshc",
+            "androidboot.vbmeta.device_state=unlocked",
             "sm8250.odm_manifest_dsds=1",
             "printk.devkmsg=on",
             "log_buf_len=1M",
