@@ -123,6 +123,7 @@ struct qseecom_control {
 	bool whitelist;
 	bool smcinvoke;
 	bool appsbl_qseecom;
+	bool no_clock_support;
 	struct device *dev;
 	struct class *class;
 	struct cdev cdev;
@@ -1537,6 +1538,30 @@ static int qseecom_get_version(void __user *argp)
 	return copy_to_user(argp, &req, sizeof(req)) ? -EFAULT : 0;
 }
 
+/*
+ * SM8250 declares qcom,no-clock-support in DT because CE clocks are not voted
+ * from HLOS. Match 4.19 qseecom semantics so QSEECom_set_bandwidth() and bus
+ * scaling requests succeed as validated no-ops instead of failing with -EOPNOTSUPP.
+ */
+static int qseecom_perf_ioctl(struct qseecom_dev_handle *data, unsigned int cmd)
+{
+	if (!qseecom.no_clock_support)
+		return -EOPNOTSUPP;
+
+	if (cmd == QSEECOM_IOCTL_SET_BUS_SCALING_REQ)
+		return 0;
+
+	if (data->type == QSEE_CLIENT_LISTENER)
+		return -EINVAL;
+	if (data->type == QSEE_CLIENT_APP && !data->app_id)
+		return -EINVAL;
+	if (cmd == QSEECOM_IOCTL_PERF_DISABLE_REQ &&
+	    data->type != QSEE_CLIENT_APP)
+		return -EINVAL;
+
+	return 0;
+}
+
 static long qseecom_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct qseecom_dev_handle *data = file->private_data;
@@ -1599,6 +1624,8 @@ static long qseecom_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 	case QSEECOM_IOCTL_PERF_ENABLE_REQ:
 	case QSEECOM_IOCTL_PERF_DISABLE_REQ:
 	case QSEECOM_IOCTL_SET_BUS_SCALING_REQ:
+		ret = qseecom_perf_ioctl(data, cmd);
+		break;
 	case QSEECOM_IOCTL_LOAD_EXTERNAL_ELF_REQ:
 	case QSEECOM_IOCTL_UNLOAD_EXTERNAL_ELF_REQ:
 	case QSEECOM_IOCTL_SEND_CMD_SERVICE_REQ:
@@ -1758,8 +1785,11 @@ static int qseecom_init_control(struct platform_device *pdev)
 		qseecom.reentrancy = 0;
 	qseecom.appsbl_qseecom = of_property_read_bool(pdev->dev.of_node,
 			"qcom,appsbl-qseecom-support");
-	pr_info("QSEE version=0x%x whitelist=%d reentrancy=%u\n",
-		qseecom.qsee_version, qseecom.whitelist, qseecom.reentrancy);
+	qseecom.no_clock_support = of_property_read_bool(pdev->dev.of_node,
+			"qcom,no-clock-support");
+	pr_info("QSEE version=0x%x whitelist=%d reentrancy=%u no_clock=%d\n",
+		qseecom.qsee_version, qseecom.whitelist, qseecom.reentrancy,
+		qseecom.no_clock_support);
 	return 0;
 }
 
