@@ -25,10 +25,12 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeup.h>
 #include <linux/refcount.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/suspend.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
 #include <asm/cacheflush.h>
@@ -49,6 +51,7 @@
 #define PHY_ADDR_4G			(1ULL << 32)
 #define QSEECOM_SCM_EBUSY_WAIT_MS	30
 #define QSEECOM_SCM_EBUSY_MAX_RETRY	67
+#define QSEECOM_SUSPEND_WAIT_MS		1000
 #define FEATURE_ID_WHITELIST		15
 #define MAKE_WHITELIST_VERSION(major, minor, patch) \
 	(((major & 0x3ff) << 22) | ((minor & 0x3ff) << 12) | ((patch) & 0xfff))
@@ -105,6 +108,7 @@ struct qseecom_registered_app {
 	u32 arch;
 	char name[MAX_APP_NAME_SIZE];
 	bool preloaded;
+	bool app_blocked;
 };
 
 struct qseecom_control {
@@ -116,6 +120,14 @@ struct qseecom_control {
 	struct mutex app_lifecycle_lock;
 	wait_queue_head_t send_resp_wq;
 	wait_queue_head_t app_block_wq;
+	u32 app_block_ref_cnt;
+	struct wakeup_source *txn_ws;
+	spinlock_t txn_lock;
+	atomic_t active_txns;
+	atomic_t suspending;
+	wait_queue_head_t idle_wq;
+	struct notifier_block pm_nb;
+	bool pm_nb_registered;
 	atomic_t state;
 	u32 qsee_version;
 	u32 qseos_version;
@@ -152,6 +164,155 @@ struct qseecom_dev_handle {
 
 static struct qseecom_control qseecom;
 static DEFINE_MUTEX(qseecom_publish_lock);
+
+static struct qseecom_registered_app *qseecom_find_app_nolock(const char *name);
+
+/*
+ * Keep system suspend/freezing out of active TA/listener transactions.
+ * Userspace ioctls that initiate TZ work take a wakeup source before entering
+ * SCM/listener round-trips; PM_SUSPEND_PREPARE drains in-flight transactions
+ * or aborts suspend cleanly instead of letting freeze_processes() tear an
+ * in-flight listener handoff.
+ */
+static int qseecom_txn_enter(bool interruptible)
+{
+	for (;;) {
+		if (interruptible && atomic_read(&qseecom.suspending)) {
+			if (wait_event_interruptible(qseecom.idle_wq,
+					!atomic_read(&qseecom.suspending)))
+				return -ERESTARTSYS;
+		}
+
+		spin_lock(&qseecom.txn_lock);
+		if (!interruptible || !atomic_read(&qseecom.suspending)) {
+			if (atomic_inc_return(&qseecom.active_txns) == 1 &&
+			    qseecom.txn_ws)
+				__pm_stay_awake(qseecom.txn_ws);
+			spin_unlock(&qseecom.txn_lock);
+			return 0;
+		}
+		spin_unlock(&qseecom.txn_lock);
+	}
+}
+
+static void qseecom_txn_exit(void)
+{
+	bool became_idle = false;
+
+	spin_lock(&qseecom.txn_lock);
+	if (atomic_dec_and_test(&qseecom.active_txns)) {
+		if (qseecom.txn_ws)
+			__pm_relax(qseecom.txn_ws);
+		became_idle = true;
+	}
+	spin_unlock(&qseecom.txn_lock);
+
+	if (became_idle)
+		wake_up_all(&qseecom.idle_wq);
+}
+
+static int qseecom_pm_notifier(struct notifier_block *nb,
+			       unsigned long event, void *unused)
+{
+	int pending;
+
+	switch (event) {
+	case PM_SUSPEND_PREPARE:
+		spin_lock(&qseecom.txn_lock);
+		atomic_set(&qseecom.suspending, 1);
+		pending = atomic_read(&qseecom.active_txns);
+		spin_unlock(&qseecom.txn_lock);
+
+		if (pending > 0 &&
+		    !wait_event_timeout(qseecom.idle_wq,
+					atomic_read(&qseecom.active_txns) == 0,
+					msecs_to_jiffies(QSEECOM_SUSPEND_WAIT_MS))) {
+			spin_lock(&qseecom.txn_lock);
+			atomic_set(&qseecom.suspending, 0);
+			spin_unlock(&qseecom.txn_lock);
+			wake_up_all(&qseecom.idle_wq);
+			pr_warn("aborting suspend: %d active TZ transaction(s)\n",
+				atomic_read(&qseecom.active_txns));
+			return NOTIFY_BAD;
+		}
+		return NOTIFY_OK;
+
+	case PM_POST_SUSPEND:
+		spin_lock(&qseecom.txn_lock);
+		atomic_set(&qseecom.suspending, 0);
+		spin_unlock(&qseecom.txn_lock);
+		wake_up_all(&qseecom.idle_wq);
+		return NOTIFY_OK;
+
+	default:
+		return NOTIFY_DONE;
+	}
+}
+
+/*
+ * Enforce QSEE reentrancy phase 1/2 ordering: OS-level TZ scheduler commands
+ * must not race a blocked TA awaiting a listener reply.  Caller holds app_lock
+ * (and must not hold listener_lock).
+ */
+static int qseecom_wait_no_app_blocked_locked(bool killable)
+{
+	int ret;
+
+	if (!qseecom.reentrancy || qseecom.reentrancy >= 3)
+		return 0;
+
+	while (qseecom.app_block_ref_cnt > 0) {
+		mutex_unlock(&qseecom.app_lock);
+		if (killable)
+			ret = wait_event_killable(qseecom.app_block_wq,
+					READ_ONCE(qseecom.app_block_ref_cnt) == 0);
+		else {
+			wait_event(qseecom.app_block_wq,
+				   READ_ONCE(qseecom.app_block_ref_cnt) == 0);
+			ret = 0;
+		}
+		mutex_lock(&qseecom.app_lock);
+		if (ret)
+			return -ERESTARTSYS;
+	}
+	return 0;
+}
+
+static struct qseecom_registered_app *qseecom_lookup_registered_app(
+		struct qseecom_dev_handle *data)
+{
+	struct qseecom_registered_app *app;
+	unsigned long flags;
+
+	if (!data || !data->app_id || !data->app_name[0])
+		return NULL;
+	spin_lock_irqsave(&qseecom.apps_lock, flags);
+	app = qseecom_find_app_nolock(data->app_name);
+	if (app && app->app_id != data->app_id)
+		app = NULL;
+	spin_unlock_irqrestore(&qseecom.apps_lock, flags);
+	return app;
+}
+
+static int qseecom_wait_app_unblocked_locked(struct qseecom_registered_app *app)
+{
+	int ret;
+
+	if (!qseecom.reentrancy)
+		return 0;
+
+	while ((app && READ_ONCE(app->app_blocked)) ||
+	       READ_ONCE(qseecom.app_block_ref_cnt) > 1) {
+		mutex_unlock(&qseecom.app_lock);
+		ret = wait_event_killable(qseecom.app_block_wq,
+				(!app || !READ_ONCE(app->app_blocked)) &&
+				READ_ONCE(qseecom.app_block_ref_cnt) <= 1);
+		mutex_lock(&qseecom.app_lock);
+		if (ret)
+			return -ERESTARTSYS;
+	}
+	return 0;
+}
 
 /*
  * Vendor SCM module transport.  It maps TZ status -1 to -EIO and -4 to
@@ -649,6 +810,11 @@ static int qseecom_register_listener(struct qseecom_dev_handle *data,
 		return -EFAULT;
 
 	mutex_lock(&qseecom.app_lock);
+	ret = qseecom_wait_no_app_blocked_locked(true);
+	if (ret) {
+		mutex_unlock(&qseecom.app_lock);
+		return ret;
+	}
 	mutex_lock(&qseecom.listener_lock);
 	if (data->type != QSEE_CLIENT_NONE || qseecom_find_listener_nolock(req.listener_id)) {
 		mutex_unlock(&qseecom.listener_lock);
@@ -765,6 +931,11 @@ static int qseecom_unregister_listener(struct qseecom_dev_handle *data)
 
 	wait_event(svc->block_wq, !READ_ONCE(svc->in_use));
 	mutex_lock(&qseecom.app_lock);
+	ret = qseecom_wait_no_app_blocked_locked(!data->abort);
+	if (ret) {
+		mutex_unlock(&qseecom.app_lock);
+		return ret;
+	}
 	mutex_lock(&qseecom.listener_lock);
 	ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, &ireq, sizeof(ireq), &resp);
 	if (ret || resp.result != QSEOS_RESULT_SUCCESS) {
@@ -818,7 +989,7 @@ static int qseecom_send_resp(struct qseecom_dev_handle *data)
 		return -ENODATA;
 	}
 	WRITE_ONCE(svc->send_resp, 1);
-	wake_up_interruptible(&qseecom.send_resp_wq);
+	wake_up_all(&qseecom.send_resp_wq);
 	mutex_unlock(&qseecom.listener_lock);
 	return 0;
 }
@@ -867,11 +1038,21 @@ static void qseecom_finish_modfds(struct qseecom_buf *bufs, u8 **slots,
 				  u32 width);
 
 static int qseecom_process_incomplete(struct qseecom_dev_handle *data,
-				      struct qseecom_command_scm_resp *resp)
+				      struct qseecom_command_scm_resp *resp,
+				      struct qseecom_registered_app *app)
 {
 	struct qseecom_registered_listener *svc;
 	struct qseecom_continue_blocked_request_ireq cont = {0};
+	bool counted = false;
 	int ret = 0;
+
+	if (resp->result == QSEOS_RESULT_INCOMPLETE ||
+	    resp->result == QSEOS_RESULT_BLOCKED_ON_LISTENER) {
+		qseecom.app_block_ref_cnt++;
+		if (app)
+			WRITE_ONCE(app->app_blocked, true);
+		counted = true;
+	}
 
 	while (!ret && (resp->result == QSEOS_RESULT_INCOMPLETE ||
 		      resp->result == QSEOS_RESULT_BLOCKED_ON_LISTENER)) {
@@ -884,17 +1065,21 @@ static int qseecom_process_incomplete(struct qseecom_dev_handle *data,
 			if (svc)
 				refcount_inc(&svc->refs);
 			mutex_unlock(&qseecom.listener_lock);
-			if (!svc)
-				return -ENODATA;
+			if (!svc) {
+				ret = -ENODATA;
+				goto out;
+			}
 			mutex_unlock(&qseecom.app_lock);
-			ret = wait_event_interruptible(svc->block_wq,
-				!READ_ONCE(svc->in_use) || READ_ONCE(svc->abort));
+			ret = wait_event_killable(svc->block_wq,
+				!READ_ONCE(svc->in_use) ||
+				READ_ONCE(svc->abort) ||
+				READ_ONCE(data->abort));
 			mutex_lock(&qseecom.app_lock);
-			if (READ_ONCE(svc->abort))
+			if (READ_ONCE(svc->abort) || READ_ONCE(data->abort))
 				ret = -ENODEV;
 			qseecom_listener_put(svc);
 			if (ret)
-				return ret;
+				goto out;
 			cont.qsee_cmd_id = QSEOS_CONTINUE_BLOCKED_REQ_COMMAND;
 			cont.app_or_session_id = qseecom.smcinvoke ? session : data->app_id;
 			ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1,
@@ -913,16 +1098,20 @@ static int qseecom_process_incomplete(struct qseecom_dev_handle *data,
 			svc = NULL;
 		}
 		mutex_unlock(&qseecom.listener_lock);
-		if (!svc)
-			return -ENODATA;
+		if (!svc) {
+			ret = -ENODATA;
+			goto out;
+		}
 
 		mutex_unlock(&qseecom.app_lock);
-		ret = wait_event_interruptible(qseecom.send_resp_wq,
-					       READ_ONCE(svc->send_resp) || READ_ONCE(svc->abort));
+		ret = wait_event_killable(qseecom.send_resp_wq,
+					  READ_ONCE(svc->send_resp) ||
+					  READ_ONCE(svc->abort) ||
+					  READ_ONCE(data->abort));
 		mutex_lock(&qseecom.app_lock);
 		if (ret)
 			ret = -ERESTARTSYS;
-		if (READ_ONCE(svc->abort))
+		if (READ_ONCE(svc->abort) || READ_ONCE(data->abort))
 			ret = -ENODEV;
 
 		mutex_lock(&qseecom.listener_lock);
@@ -950,6 +1139,13 @@ static int qseecom_process_incomplete(struct qseecom_dev_handle *data,
 	if (!ret && resp->result != QSEOS_RESULT_SUCCESS &&
 	    resp->result != QSEOS_RESULT_CBACK_REQUEST)
 		ret = -EINVAL;
+out:
+	if (counted) {
+		if (app)
+			WRITE_ONCE(app->app_blocked, false);
+		qseecom.app_block_ref_cnt--;
+		wake_up_all(&qseecom.app_block_wq);
+	}
 	return ret;
 }
 
@@ -1003,6 +1199,7 @@ static int qseecom_send_cmd_common(struct qseecom_dev_handle *data,
 	struct qseecom_client_send_data_64bit_ireq req64 = {0};
 	struct qseecom_client_send_data_ireq req32 = {0};
 	struct qseecom_command_scm_resp resp = {0};
+	struct qseecom_registered_app *app;
 	bool whitelist = qseecom.whitelist && data->sginfo;
 	void *cmd;
 	size_t len;
@@ -1049,10 +1246,14 @@ static int qseecom_send_cmd_common(struct qseecom_dev_handle *data,
 	ret = qseecom_cache_clean(&data->sb);
 	if (ret)
 		return ret;
+	app = qseecom_lookup_registered_app(data);
 	mutex_lock(&qseecom.app_lock);
-	ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, cmd, len, &resp);
-	if (!ret)
-		ret = qseecom_process_incomplete(data, &resp);
+	ret = qseecom_wait_app_unblocked_locked(app);
+	if (!ret) {
+		ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, cmd, len, &resp);
+		if (!ret)
+			ret = qseecom_process_incomplete(data, &resp, app);
+	}
 	mutex_unlock(&qseecom.app_lock);
 	qseecom_cache_invalidate(&data->sb);
 	memset(data->sginfo, 0, SGLISTINFO_TABLE_SIZE);
@@ -1232,7 +1433,7 @@ static int qseecom_send_modfd_resp(struct qseecom_dev_handle *data,
 		goto out;
 	}
 	WRITE_ONCE(svc->send_resp, 1);
-	wake_up_interruptible(&qseecom.send_resp_wq);
+	wake_up_all(&qseecom.send_resp_wq);
 out:
 	mutex_unlock(&qseecom.listener_lock);
 	return ret;
@@ -1258,7 +1459,9 @@ static int qseecom_check_app_exists(const char *name, u32 *app_id)
 	req.qsee_cmd_id = QSEOS_APP_LOOKUP_COMMAND;
 	strlcpy(req.app_name, name, sizeof(req.app_name));
 	mutex_lock(&qseecom.app_lock);
-	ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, &req, sizeof(req), &resp);
+	ret = qseecom_wait_no_app_blocked_locked(true);
+	if (!ret)
+		ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, &req, sizeof(req), &resp);
 	mutex_unlock(&qseecom.app_lock);
 	if (ret)
 		return ret;
@@ -1315,10 +1518,13 @@ static int qseecom_start_app(struct qseecom_dev_handle *data,
 		return ret;
 	}
 	mutex_lock(&qseecom.app_lock);
-	ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, cmd, cmd_len, &resp);
-	if (!ret && (resp.result == QSEOS_RESULT_INCOMPLETE ||
-		     resp.result == QSEOS_RESULT_BLOCKED_ON_LISTENER))
-		ret = qseecom_process_incomplete(data, &resp);
+	ret = qseecom_wait_no_app_blocked_locked(true);
+	if (!ret) {
+		ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, cmd, cmd_len, &resp);
+		if (!ret && (resp.result == QSEOS_RESULT_INCOMPLETE ||
+			     resp.result == QSEOS_RESULT_BLOCKED_ON_LISTENER))
+			ret = qseecom_process_incomplete(data, &resp, NULL);
+	}
 	mutex_unlock(&qseecom.app_lock);
 	qseecom_cache_invalidate(&img);
 	qseecom_dmabuf_unmap(&img);
@@ -1408,9 +1614,12 @@ static int qseecom_unload_app_locked(struct qseecom_dev_handle *data)
 
 	if (shutdown) {
 		mutex_lock(&qseecom.app_lock);
-		ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, &req, sizeof(req), &resp);
-		if (!ret)
-			ret = qseecom_process_incomplete(data, &resp);
+		ret = qseecom_wait_no_app_blocked_locked(!data->abort);
+		if (!ret) {
+			ret = qseecom_scm_call(SCM_SVC_TZSCHEDULER, 1, &req, sizeof(req), &resp);
+			if (!ret)
+				ret = qseecom_process_incomplete(data, &resp, NULL);
+		}
 		mutex_unlock(&qseecom.app_lock);
 		if (ret) {
 			spin_lock_irqsave(&qseecom.apps_lock, flags);
@@ -1570,10 +1779,23 @@ static long qseecom_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		cmd != QSEECOM_IOCTL_SEND_RESP_REQ &&
 		cmd != QSEECOM_IOCTL_SEND_MODFD_RESP &&
 		cmd != QSEECOM_IOCTL_SEND_MODFD_RESP_64;
+	bool need_txn = cmd == QSEECOM_IOCTL_REGISTER_LISTENER_REQ ||
+		cmd == QSEECOM_IOCTL_UNREGISTER_LISTENER_REQ ||
+		cmd == QSEECOM_IOCTL_SEND_CMD_REQ ||
+		cmd == QSEECOM_IOCTL_SEND_MODFD_CMD_REQ ||
+		cmd == QSEECOM_IOCTL_SEND_MODFD_CMD_64_REQ ||
+		cmd == QSEECOM_IOCTL_LOAD_APP_REQ ||
+		cmd == QSEECOM_IOCTL_UNLOAD_APP_REQ ||
+		cmd == QSEECOM_IOCTL_APP_LOADED_QUERY_REQ;
 	int ret = -ENOTTY;
 
 	if (!data || atomic_read(&qseecom.state) != QSEECOM_STATE_READY)
 		return -ENODEV;
+	if (need_txn) {
+		ret = qseecom_txn_enter(true);
+		if (ret)
+			return ret;
+	}
 	atomic_inc(&data->ioctl_count);
 	if (lock_client)
 		mutex_lock(&data->client_lock);
@@ -1655,6 +1877,8 @@ static long qseecom_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		mutex_unlock(&data->client_lock);
 	atomic_dec(&data->ioctl_count);
 	wake_up_interruptible(&data->abort_wq);
+	if (need_txn)
+		qseecom_txn_exit();
 	return ret;
 }
 
@@ -1683,14 +1907,21 @@ static int qseecom_open(struct inode *inode, struct file *file)
 static int qseecom_release(struct inode *inode, struct file *file)
 {
 	struct qseecom_dev_handle *data = file->private_data;
+	bool need_txn;
 
 	if (!data)
 		return 0;
 	data->abort = 1;
+	need_txn = (data->type == QSEE_CLIENT_LISTENER && data->listener_id) ||
+		   (data->type == QSEE_CLIENT_APP && data->app_id);
+	if (need_txn)
+		qseecom_txn_enter(false);
 	if (data->type == QSEE_CLIENT_LISTENER && data->listener_id)
 		qseecom_unregister_listener(data);
 	if (data->type == QSEE_CLIENT_APP && data->app_id)
 		qseecom_unload_app(data);
+	if (need_txn)
+		qseecom_txn_exit();
 	qseecom_dmabuf_unmap(&data->sb);
 	qtee_shmbridge_free_shm(&data->sg_shm);
 	kfree(data);
@@ -1770,6 +2001,11 @@ static int qseecom_init_control(struct platform_device *pdev)
 	spin_lock_init(&qseecom.apps_lock);
 	init_waitqueue_head(&qseecom.send_resp_wq);
 	init_waitqueue_head(&qseecom.app_block_wq);
+	qseecom.app_block_ref_cnt = 0;
+	spin_lock_init(&qseecom.txn_lock);
+	atomic_set(&qseecom.active_txns, 0);
+	atomic_set(&qseecom.suspending, 0);
+	init_waitqueue_head(&qseecom.idle_wq);
 	atomic_set(&qseecom.state, QSEECOM_STATE_NOT_READY);
 	qseecom.qseos_version = QSEOS_VERSION_14;
 	qseecom.qsee_version = QSEEE_VERSION_00;
@@ -1908,8 +2144,27 @@ static int qseecom_probe(struct platform_device *pdev)
 	ret = qseecom_ion_register();
 	if (ret)
 		goto err_bridge;
+	qseecom.txn_ws = wakeup_source_register(&pdev->dev, "qseecom_txn");
+	if (!qseecom.txn_ws)
+		dev_warn(&pdev->dev, "failed to register qseecom_txn wakeup source\n");
+	qseecom.pm_nb.notifier_call = qseecom_pm_notifier;
+	qseecom.pm_nb.priority = 0;
+	ret = register_pm_notifier(&qseecom.pm_nb);
+	if (ret) {
+		dev_warn(&pdev->dev, "failed to register PM notifier: %d\n", ret);
+	} else {
+		qseecom.pm_nb_registered = true;
+	}
 	ret = qseecom_publish_chrdev(pdev);
 	if (ret) {
+		if (qseecom.pm_nb_registered) {
+			unregister_pm_notifier(&qseecom.pm_nb);
+			qseecom.pm_nb_registered = false;
+		}
+		if (qseecom.txn_ws) {
+			wakeup_source_unregister(qseecom.txn_ws);
+			qseecom.txn_ws = NULL;
+		}
 		qseecom_ion_unregister();
 		goto err_bridge;
 	}
