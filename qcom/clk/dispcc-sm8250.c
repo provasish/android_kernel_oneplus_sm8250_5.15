@@ -4,6 +4,7 @@
  * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/of.h>
 #include <linux/module.h>
@@ -1851,11 +1852,16 @@ static int disp_cc_sm8250_probe(struct platform_device *pdev)
 
 static void disp_cc_sm8250_sync_state(struct device *dev)
 {
-	struct qcom_cc_desc *desc =
-		of_device_is_compatible(dev->of_node, "qcom,kona-dispcc") ?
-		&disp_cc_kona_desc : &disp_cc_sm8250_desc;
-
-	qcom_cc_sync_state(dev, desc);
+	/*
+	 * Release the clocks held since boot, or the DSI PLL never reaches a
+	 * zero enable count and is not restarted when the panel wakes up.
+	 *
+	 * Don't use qcom_cc_sync_state(): it would also drop the probe vote on
+	 * VDD_MM. Register reads in the MMCX domain have been seen to raise an
+	 * SError once that vote is gone, so keep the rail up.
+	 */
+	dev_info(dev, "sync-state, keeping the VDD_MM vote\n");
+	clk_sync_state(dev);
 }
 
 static struct platform_driver disp_cc_sm8250_driver = {
