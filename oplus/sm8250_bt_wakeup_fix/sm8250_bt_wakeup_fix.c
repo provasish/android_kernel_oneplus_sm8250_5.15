@@ -29,6 +29,10 @@ static unsigned long wake_suppressed_cnt;
 module_param(wake_suppressed_cnt, ulong, 0444);
 MODULE_PARM_DESC(wake_suppressed_cnt, "Number of times irq_set_irq_wake(bt_irq, 0) succeeded");
 
+static unsigned long wake_skipped_cnt;
+module_param(wake_skipped_cnt, ulong, 0444);
+MODULE_PARM_DESC(wake_skipped_cnt, "Number of times suspend_late skipped wake disable (IRQ wake not armed)");
+
 static bool wake_suppressed;
 static struct platform_device *g_pdev;
 
@@ -43,11 +47,17 @@ static int sm8250_bt_wakeup_suspend_late(struct device *dev)
 		irq_set_irqchip_state(bt_irq, IRQCHIP_STATE_PENDING, false);
 
 	if (disable_wake && !wake_suppressed) {
-		int ret = irq_set_irq_wake(bt_irq, 0);
+		struct irq_data *d = irq_get_irq_data(bt_irq);
 
-		if (ret == 0) {
-			wake_suppressed = true;
-			wake_suppressed_cnt++;
+		if (d && irqd_is_wakeup_set(d)) {
+			int ret = irq_set_irq_wake(bt_irq, 0);
+
+			if (ret == 0) {
+				wake_suppressed = true;
+				wake_suppressed_cnt++;
+			}
+		} else {
+			wake_skipped_cnt++;
 		}
 	}
 
@@ -141,8 +151,8 @@ static void __exit sm8250_bt_wakeup_fix_exit(void)
 		g_pdev = NULL;
 	}
 	platform_driver_unregister(&sm8250_bt_wakeup_driver);
-	pr_info("sm8250_bt_wakeup_fix: unloaded (suspend_cnt=%lu, wake_suppressed_cnt=%lu)\n",
-		suspend_cnt, wake_suppressed_cnt);
+	pr_info("sm8250_bt_wakeup_fix: unloaded (suspend_cnt=%lu, wake_suppressed_cnt=%lu, wake_skipped_cnt=%lu)\n",
+		suspend_cnt, wake_suppressed_cnt, wake_skipped_cnt);
 }
 
 module_init(sm8250_bt_wakeup_fix_init);
