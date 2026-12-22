@@ -4059,16 +4059,26 @@ out:
 	return ret;
 }
 
+static bool drv_audit_diag;
+module_param(drv_audit_diag, bool, 0644);
+MODULE_PARM_DESC(drv_audit_diag,
+		 "Log PCIe/MHI register audit on every healthy DRV resume (always logged on error)");
+
 static void cnss_pci_audit_drv_resume(struct cnss_pci_data *pci_priv,
 				      int mhi_ret)
 {
 	struct pci_dev *pci_dev = pci_priv->pci_dev;
-	struct pci_dev *rp = pcie_find_root_port(pci_dev);
+	struct pci_dev *rp;
 	struct mhi_controller *mhi_ctrl = pci_priv->mhi_ctrl;
 	u16 vid = 0xffff, did = 0xffff, cmd = 0xffff;
 	u16 pmcsr = 0xffff, msi_ctl = 0xffff;
 	u16 rp_cmd = 0xffff, rp_lnksta = 0xffff;
 	u32 mhi_ctrl_reg = U32_MAX, mhi_sts_reg = U32_MAX, bhi_ee_reg = U32_MAX;
+
+	if (!mhi_ret && !READ_ONCE(drv_audit_diag))
+		return;
+
+	rp = pcie_find_root_port(pci_dev);
 
 	pci_read_config_word(pci_dev, PCI_VENDOR_ID, &vid);
 	pci_read_config_word(pci_dev, PCI_DEVICE_ID, &did);
