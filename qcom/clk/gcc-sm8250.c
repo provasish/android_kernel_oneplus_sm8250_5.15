@@ -4408,6 +4408,28 @@ static const struct qcom_cc_desc gcc_sm8250_desc = {
 	.num_clk_regulators = ARRAY_SIZE(gcc_sm8250_regulators),
 };
 
+/*
+ * Legacy 4.19 Kona DT omits #power-domain-cells on clock_gcc and serves all
+ * GCC GDSCs (PCIe, UFS, USB3, MMNOC TBU) via standalone gdsc-regulator nodes.
+ * Skip duplicate genpd GDSC registration when #power-domain-cells is absent.
+ */
+static const struct qcom_cc_desc gcc_sm8250_no_gdsc_desc = {
+	.config = &gcc_sm8250_regmap_config,
+	.clks = gcc_sm8250_clocks,
+	.num_clks = ARRAY_SIZE(gcc_sm8250_clocks),
+	.resets = gcc_sm8250_resets,
+	.num_resets = ARRAY_SIZE(gcc_sm8250_resets),
+	.clk_regulators = gcc_sm8250_regulators,
+	.num_clk_regulators = ARRAY_SIZE(gcc_sm8250_regulators),
+};
+
+static const struct qcom_cc_desc *gcc_sm8250_select_desc(struct device *dev)
+{
+	if (!of_property_read_bool(dev->of_node, "#power-domain-cells"))
+		return &gcc_sm8250_no_gdsc_desc;
+	return &gcc_sm8250_desc;
+}
+
 static const struct of_device_id gcc_sm8250_match_table[] = {
 	{ .compatible = "qcom,gcc-sm8250" },
 	{ }
@@ -4416,10 +4438,11 @@ MODULE_DEVICE_TABLE(of, gcc_sm8250_match_table);
 
 static int gcc_sm8250_probe(struct platform_device *pdev)
 {
+	const struct qcom_cc_desc *desc = gcc_sm8250_select_desc(&pdev->dev);
 	struct regmap *regmap;
 	int ret;
 
-	regmap = qcom_cc_map(pdev, &gcc_sm8250_desc);
+	regmap = qcom_cc_map(pdev, desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
@@ -4461,20 +4484,21 @@ static int gcc_sm8250_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0xb004, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0xb03c, BIT(0), BIT(0));
 
-	ret = qcom_cc_really_probe(pdev, &gcc_sm8250_desc, regmap);
+	ret = qcom_cc_really_probe(pdev, desc, regmap);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to register GCC clocks\n");
 		return ret;
 	}
 
-	dev_info(&pdev->dev, "Registered GCC clocks\n");
+	dev_info(&pdev->dev, "Registered GCC clocks (%s)\n",
+		 desc == &gcc_sm8250_no_gdsc_desc ? "no-gdsc" : "gdsc");
 
 	return ret;
 }
 
 static void gcc_sm8250_sync_state(struct device *dev)
 {
-	qcom_cc_sync_state(dev, &gcc_sm8250_desc);
+	qcom_cc_sync_state(dev, gcc_sm8250_select_desc(dev));
 }
 
 static struct platform_driver gcc_sm8250_driver = {
