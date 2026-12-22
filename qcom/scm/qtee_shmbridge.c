@@ -486,8 +486,17 @@ static int qtee_shmbridge_init(struct platform_device *pdev)
 	pr_err("qtee shmbridge registered default bridge with size %d bytes\n",
 		default_bridge.size);
 
-	default_bridge.vaddr = (void *)__get_free_pages(GFP_KERNEL|__GFP_COMP,
+	/* Keep the default pool under 4 GiB so 32-bit TAs (ELFCLASS32) can use it. */
+	default_bridge.vaddr = (void *)__get_free_pages(
+				GFP_KERNEL | GFP_DMA32 | __GFP_COMP,
 				get_order(default_bridge.size));
+	if (!default_bridge.vaddr) {
+		pr_warn("qtee shmbridge: DMA32 alloc failed for %zu bytes, falling back\n",
+			default_bridge.size);
+		default_bridge.vaddr = (void *)__get_free_pages(
+				GFP_KERNEL | __GFP_COMP,
+				get_order(default_bridge.size));
+	}
 	if (!default_bridge.vaddr)
 		return -ENOMEM;
 
@@ -499,6 +508,9 @@ static int qtee_shmbridge_init(struct platform_device *pdev)
 		ret = -ENOMEM;
 		goto exit_freebuf;
 	}
+	if ((u64)default_bridge.paddr + default_bridge.size > (1ULL << 32))
+		pr_warn("qtee shmbridge: default bridge %pa (+%zu) exceeds 4 GiB; 32-bit TAs may fail\n",
+			&default_bridge.paddr, default_bridge.size);
 	default_bridge.dev = &pdev->dev;
 
 	/* create a general mem pool */
@@ -555,7 +567,8 @@ static int qtee_shmbridge_init(struct platform_device *pdev)
 	/* SM8250 4.19 TZ/HYP does not expect the EL2 kernel-protect bootup milestone */
 	if (of_property_read_bool(pdev->dev.of_node,
 				  "qcom,skip-mem-protection")) {
-		pr_info("qtee shmbridge: default bridge registered, mem protection call skipped\n");
+		pr_info("qtee shmbridge: default bridge registered at %pa (%zu bytes), mem protection call skipped\n",
+			&default_bridge.paddr, default_bridge.size);
 		return 0;
 	}
 
