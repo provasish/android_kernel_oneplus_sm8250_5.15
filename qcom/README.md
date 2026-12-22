@@ -1,7 +1,7 @@
 # SM8250 (Kona) Qualcomm SoC DLKM Tree (`qcom/`)
 
 Out-of-tree Qualcomm SM8250 (Kona) SoC loadable kernel modules (**85 modules
-across 12 subsystems** — 155 `.c` sources, 89 local `.h` headers, and 95
+across 12 subsystems** — 155 `.c` sources, 89 local `.h` headers, and 96
 private headers under `qcom/include/`), built against the shared Linux
 `5.15.197` GKI core (`out/core`) with ThinLTO and Clang CFI (`CONFIG_CFI_CLANG=y`).
 
@@ -16,7 +16,7 @@ This repository uses the Android 13 / ColorOS 16 GKI 2.0 split architecture:
   Oplus BSP modules, and upstream `kernelsu.ko`).
 - **Qualcomm SoC DLKMs (`qcom/`)** carry the downstream Qualcomm drivers that
   replace uncompiled upstream shadow files in the core tree. `qcom/include/`
-  contains only the minimal 95-header closure verified to have **zero
+  contains only the minimal 96-header closure verified to have **zero
   references from `out/core` `.*.o.cmd`**, prepended via `LINUXINCLUDE` only
   when compiling `qcom/*`.
 - **Rule of thumb for contributors**: Never overwrite core `drivers/` or
@@ -28,7 +28,7 @@ This repository uses the Android 13 / ColorOS 16 GKI 2.0 split architecture:
 ## Upstream Provenance & Licensing
 
 - **License**: GPL-2.0 (`GPL-2.0-only` / `GPL-2.0` / `GPL-2.0-or-later` across
-  all 154 imported `.c` sources; UAPI headers carry `Linux-syscall-note`).
+  all 155 imported `.c` sources; UAPI headers carry `Linux-syscall-note`).
 - **Upstream Qualcomm Baseline**: `AU_LINUX_KERNEL.PLATFORM.2.0.R1.00.00.00.004.146`
   (`msm-kernel` commit `8b939bbf6d3011c609584555ff690bd1f53af696`).
 - **Additional Imported Open-Source Components**:
@@ -38,10 +38,10 @@ This repository uses the Android 13 / ColorOS 16 GKI 2.0 split architecture:
 ## Migrated Subsystems (85 / 85 `msm-kernel` & Legacy SoC Modules)
 
 All 85 modules are shared across **OnePlus 8T (`kebab`)** and **OPPO Find X3
-(`findx3`)**: **80** deploy to the first-stage boot ramdisk
-(`/lib/modules/5.15/`), and **5** deploy to `/vendor/lib/modules/5.15/`
-(`mhi_dev_uci.ko`, `msm_geni_serial.ko`, `panel_event_notifier.ko`,
-`pci_msm_drv.ko`, `qpnp_power_on.ko`).
+(`findx3`)**: **81** deploy to the first-stage boot ramdisk
+(`/lib/modules/5.15/`), and **4** deploy to `/vendor/lib/modules/5.15/`
+(`mhi_dev_uci.ko`, `msm_geni_serial.ko`, `pci_msm_drv.ko`, `qpnp_power_on.ko`;
+`panel_event_notifier.ko` was promoted to the first-stage boot ramdisk).
 
 | Order | Subdir | Count | Partition | Modules & Key SM8250 Adaptations |
 |---:|---|---:|---|---|
@@ -56,11 +56,16 @@ All 85 modules are shared across **OnePlus 8T (`kebab`)** and **OPPO Find X3
 | 9 | `qcom/storage/` | 6 | Boot (6) | `sg`, `phy-qcom-ufs`, `phy-qcom-ufs-qmp-v4`, `phy-qcom-ufs-qmp-v4-kona`, `ufshcd-crypto-qti`, `ufs_qcom` (`ufs-qcom-ice`) |
 | 10 | `qcom/pinctrl/` | 4 | Boot (4) | `pinctrl-msm` + `pinctrl-kona` (TLMM reserved-ranges `v30h`), `pinctrl-spmi-gpio` (volkey `irq_dispose_mapping` fix), `qcom-pdc` |
 | 11 | `qcom/ipc_rproc/` | 10 | Boot (9), Vendor (1: `mhi_dev_uci`) | `qcom_smd`, `qcom_glink_smem`, `qcom_glink_spss`, `glink_probe` (`e5bi`), `rproc_qcom_common`, `qcom_q6v5` + `qcom_q6v5_pas` (`e5bc`), `qrtr-smd` (`e5bv`), `frpc-adsprpc` (`e5ba`..`e5bv` full chain), `mhi_dev_uci` (`modem-r5`) |
-| 12 | `qcom/misc/` | 3 | Boot (1: `sensors_ssc`), Vendor (2: `msm_geni_serial`, `panel_event_notifier`) | `msm_geni_serial` (BT UART hang fix, `-D__DISABLE_TRACE_MMIO__`), `sensors_ssc` (regulator bring-up), `panel_event_notifier` (NULL guard) |
+| 12 | `qcom/misc/` | 3 | Boot (2: `panel_event_notifier`, `sensors_ssc`), Vendor (1: `msm_geni_serial`) | `msm_geni_serial` (BT UART hang fix, `-D__DISABLE_TRACE_MMIO__`), `sensors_ssc` (regulator bring-up), `panel_event_notifier` (OPLUS layout + NULL guard) |
 
 > Build order in `qcom/Makefile` is topologically ordered: each subsystem
 > appends its generated `Module.symvers` to `KBUILD_EXTRA_SYMBOLS` for
 > subsequent subsystems.
+>
+> **Standalone WLAN driver (`qcom/wlan/`)**: The QCA6390 `qca_cld3_wlan.ko`
+> (`5.2.1.62O`) source tree is stored under `qcom/wlan/` and is intentionally
+> excluded from `qcom/Makefile`'s `DEFAULT_QCOM_SUBDIRS`; build it directly via
+> `make -C qcom/wlan KDIR=... CORE_SRC=... OUT_MODS=... EXTRA_SYMVERS=...`.
 
 ## Cross-Tree Symvers (`external_donor.symvers`)
 
@@ -79,7 +84,7 @@ Requires a verified `out/core` built by `./build.sh core` (Android Clang
 14.0.7 `r450784e`) and git-tracked `qcom/` sources.
 
 ```sh
-# 1. Isolated, verified build of all 84 qcom/ DLKMs (kebab or findx3)
+# 1. Isolated, verified build of all 85 qcom/ DLKMs (kebab or findx3)
 OPLUS_TARGET=kebab KDIR=$PWD/out/core \
   MODULES_OUT=$PWD/out/core/qcom-modules-run1 \
   JOBS=$(nproc) ./build.sh qcom-modules
