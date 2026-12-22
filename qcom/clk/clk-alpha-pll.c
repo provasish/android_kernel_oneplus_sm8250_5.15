@@ -14,6 +14,7 @@
 #include "clk-alpha-pll.h"
 #include "clk-debug.h"
 #include "common.h"
+#include "vdd-class.h"
 
 #define PLL_MODE(p)		((p)->offset + 0x0)
 # define PLL_OUTCTRL		BIT(0)
@@ -2209,7 +2210,10 @@ static int alpha_pll_trion_prepare(struct clk_hw *hw)
 static int alpha_pll_lucid_prepare(struct clk_hw *hw)
 {
 	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
-	u32 val;
+	struct clk_hw *p;
+	unsigned long prate, cal_rate;
+	u32 val, cal_l;
+	int cal_vdd_level = -1;
 	int ret;
 
 	ret = clk_prepare_regmap(hw);
@@ -2221,11 +2225,58 @@ static int alpha_pll_lucid_prepare(struct clk_hw *hw)
 	if (val & LUCID_PCAL_DONE)
 		return 0;
 
+	if (pll->config) {
+		/*
+		 * Reconfigure the PLL if CAL_L_VAL is 0 (which implies that all
+		 * clock controller registers have been reset).
+		 */
+		regmap_read(pll->clkr.regmap, PLL_CAL_L_VAL(pll), &val);
+		if (!val) {
+			pr_debug("reconfiguring %s after it was reset\n",
+				 clk_hw_get_name(hw));
+			clk_lucid_pll_configure(pll, pll->clkr.regmap,
+						pll->config);
+		}
+	}
+
+	/*
+	 * Power-on self-calibration runs at ~1305 MHz (CAL_L * prate), which
+	 * may require a higher corner than the current clock rate. Temporarily
+	 * vote the calibration VDD level during calibration.
+	 */
+	p = clk_hw_get_parent(hw);
+	prate = p ? clk_hw_get_rate(p) : 0;
+	cal_l = (pll->config && pll->config->cal_l) ?
+			pll->config->cal_l : TRION_PLL_CAL_VAL;
+	if (prate && pll->clkr.vdd_data.rate_max) {
+		cal_rate = (unsigned long)cal_l * prate;
+		cal_vdd_level = clk_find_vdd_level(hw, &pll->clkr.vdd_data,
+						   cal_rate);
+		if (cal_vdd_level > pll->clkr.vdd_data.vdd_level) {
+			ret = clk_vote_vdd_level(&pll->clkr.vdd_data,
+						 cal_vdd_level);
+			if (ret)
+				goto err_unprepare;
+		} else {
+			cal_vdd_level = -1;
+		}
+	}
+
 	/* On/off to calibrate */
 	ret = clk_trion_pll_enable(hw);
 	if (!ret)
 		clk_trion_pll_disable(hw);
 
+	if (cal_vdd_level > 0)
+		clk_unvote_vdd_level(&pll->clkr.vdd_data, cal_vdd_level);
+
+	if (ret)
+		goto err_unprepare;
+
+	return 0;
+
+err_unprepare:
+	clk_unprepare_regmap(hw);
 	return ret;
 }
 
@@ -2925,8 +2976,31 @@ static int clk_alpha_pll_zonda_init(struct clk_hw *hw)
 	return 0;
 }
 
+static int alpha_pll_zonda_prepare(struct clk_hw *hw)
+{
+	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	u32 val;
+	int ret;
+
+	ret = clk_prepare_regmap(hw);
+	if (ret)
+		return ret;
+
+	if (pll->config) {
+		regmap_read(pll->clkr.regmap, PLL_CONFIG_CTL(pll), &val);
+		if (!val) {
+			pr_debug("reconfiguring %s after it was reset\n",
+				 clk_hw_get_name(hw));
+			clk_zonda_pll_configure(pll, pll->clkr.regmap,
+						pll->config);
+		}
+	}
+
+	return 0;
+}
+
 const struct clk_ops clk_alpha_pll_zonda_ops = {
-	.prepare = clk_prepare_regmap,
+	.prepare = alpha_pll_zonda_prepare,
 	.unprepare = clk_unprepare_regmap,
 	.pre_rate_change = clk_pre_change_regmap,
 	.post_rate_change = clk_post_change_regmap,
