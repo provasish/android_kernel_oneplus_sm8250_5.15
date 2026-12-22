@@ -30,6 +30,7 @@
 #endif
 #include <i_qdf_lock.h>
 #include <linux/suspend.h>
+#include <linux/wakeup_reason.h>
 
 /**
  * qdf_mutex_create() - Initialize a mutex
@@ -471,6 +472,23 @@ void qdf_pm_system_wakeup(void)
 }
 
 qdf_export_symbol(qdf_pm_system_wakeup);
+
+/**
+ * qdf_pm_system_wakeup_irq() - attribute wakeup IRQ and wake system
+ * @irq: Linux IRQ number that triggered system wakeup
+ * @name: Descriptive IRQ label for wakeup_reason reporting
+ *
+ * Return: None
+ */
+void qdf_pm_system_wakeup_irq(int irq, const char *name)
+{
+#ifdef CONFIG_SUSPEND
+	if (irq > 0)
+		log_abnormal_wakeup_reason("IRQ %d, %s", irq,
+					   name ? name : "wlan_wake_irq");
+#endif
+	pm_system_wakeup();
+}
 
 #ifdef FEATURE_RUNTIME_PM
 /**
