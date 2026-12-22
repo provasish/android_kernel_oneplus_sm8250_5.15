@@ -1894,6 +1894,7 @@ static int msm_pm_suspend(struct device *dev)
 	struct drm_device *ddev;
 	struct msm_drm_private *priv;
 	struct msm_kms *kms;
+	int ret = 0;
 
 	if (!dev)
 		return -EINVAL;
@@ -1906,12 +1907,15 @@ static int msm_pm_suspend(struct device *dev)
 	kms = priv->kms;
 
 	if (kms && kms->funcs && kms->funcs->pm_suspend)
-		return kms->funcs->pm_suspend(dev);
+		ret = kms->funcs->pm_suspend(dev);
+	else
+		/* disable hot-plug polling */
+		drm_kms_helper_poll_disable(ddev);
 
-	/* disable hot-plug polling */
-	drm_kms_helper_poll_disable(ddev);
+	if (!ret)
+		sde_power_mmcx_keep_suspend(&priv->phandle, true);
 
-	return 0;
+	return ret;
 }
 
 static int msm_pm_resume(struct device *dev)
@@ -1929,6 +1933,8 @@ static int msm_pm_resume(struct device *dev)
 
 	priv = ddev->dev_private;
 	kms = priv->kms;
+
+	sde_power_mmcx_keep_suspend(&priv->phandle, false);
 
 	if (kms && kms->funcs && kms->funcs->pm_resume)
 		return kms->funcs->pm_resume(dev);
