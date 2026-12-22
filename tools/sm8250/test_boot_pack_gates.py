@@ -122,6 +122,14 @@ class BootPackGatesTests(unittest.TestCase):
         self.assertNotIn("fx3", decoded)
         self.assertNotIn("hb_ms", decoded)
         self.assertEqual(len(footer) % 4, 0)
+        self.assertIn(
+            "androidboot.vbmeta.device_state=unlocked",
+            pack_boot.UNIFIED_CMDLINE_TOKENS,
+        )
+        self.assertLessEqual(
+            len(" ".join(pack_boot.UNIFIED_CMDLINE_TOKENS).encode("ascii")),
+            511,
+        )
 
         tampered = bytearray(footer)
         tampered[0] ^= 0xFF
