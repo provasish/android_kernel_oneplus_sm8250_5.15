@@ -5,11 +5,9 @@
  */
 
 #include <linux/clk-provider.h>
-#include <linux/delay.h>
 #include <linux/of.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
-#include <linux/random.h>
 #include <linux/regmap.h>
 #include <linux/reset-controller.h>
 #include <linux/pm_runtime.h>
@@ -1851,24 +1849,12 @@ static int disp_cc_sm8250_probe(struct platform_device *pdev)
 	return ret;
 }
 
-/* Bring-up: the first boots after a flash should cover both choices. */
-static int keep_boot_votes = -1;
-module_param(keep_boot_votes, int, 0444);
-MODULE_PARM_DESC(keep_boot_votes, "Keep the boot clock and rail votes: 0 no, 1 yes, -1 random per boot (default)");
-
 static void disp_cc_sm8250_sync_state(struct device *dev)
 {
 	struct qcom_cc_desc *desc =
 		of_device_is_compatible(dev->of_node, "qcom,kona-dispcc") ?
 		&disp_cc_kona_desc : &disp_cc_sm8250_desc;
 
-	if (keep_boot_votes < 0)
-		keep_boot_votes = get_random_u32() & 1;
-	dev_info(dev, "boot votes: %s\n", keep_boot_votes ? "kept" : "dropped");
-	/* Let the crash log commit the choice first. */
-	msleep(30);
-	if (keep_boot_votes)
-		return;
 	qcom_cc_sync_state(dev, desc);
 }
 
