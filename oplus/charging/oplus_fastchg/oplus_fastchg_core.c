@@ -12,6 +12,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
+#include <linux/suspend.h>
 #include <linux/uaccess.h>
 #include <linux/workqueue.h>
 
@@ -45,6 +46,7 @@ static struct device *oplus_dev_ac;
 static struct device *oplus_dev_common;
 static struct delayed_work oplus_monitor_work;
 static atomic_t oplus_unloading = ATOMIC_INIT(0);
+static atomic_t oplus_suspending = ATOMIC_INIT(0);
 
 /* ---------------- Power Supply Telemetry Reader ---------------- */
 static int psy_read_int(struct power_supply *psy, enum power_supply_property prop, int *out)
@@ -190,9 +192,9 @@ void oplus_chg_notify_psy_changed(void)
 
 void oplus_chg_kick_monitor_now(void)
 {
-	if (atomic_read(&oplus_unloading))
+	if (atomic_read(&oplus_unloading) || atomic_read(&oplus_suspending))
 		return;
-	mod_delayed_work(system_wq, &oplus_monitor_work, msecs_to_jiffies(100));
+	mod_delayed_work(system_freezable_wq, &oplus_monitor_work, msecs_to_jiffies(100));
 }
 
 void oplus_chg_sync_bms_state(void)
@@ -348,7 +350,7 @@ static void oplus_monitor_work_fn(struct work_struct *work)
 	struct oplus_chg_telemetry t;
 	int prev_proto;
 
-	if (atomic_read(&oplus_unloading))
+	if (atomic_read(&oplus_unloading) || atomic_read(&oplus_suspending))
 		return;
 
 	/*
@@ -369,10 +371,39 @@ static void oplus_monitor_work_fn(struct work_struct *work)
 	if (prev_proto != g_oplus_chg.protocol_type)
 		oplus_chg_notify_hal_uevent();
 
-	if (!atomic_read(&oplus_unloading))
-		schedule_delayed_work(&oplus_monitor_work,
-				      msecs_to_jiffies(OPLUS_MONITOR_INTERVAL_MS));
+	if (!atomic_read(&oplus_unloading) && !atomic_read(&oplus_suspending))
+		queue_delayed_work(system_freezable_wq, &oplus_monitor_work,
+				   msecs_to_jiffies(OPLUS_MONITOR_INTERVAL_MS));
 }
+
+static int oplus_fastchg_pm_notify(struct notifier_block *nb,
+				   unsigned long action, void *data)
+{
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+	case PM_HIBERNATION_PREPARE:
+		atomic_set(&oplus_suspending, 1);
+		smp_wmb();
+		cancel_delayed_work_sync(&oplus_monitor_work);
+		break;
+	case PM_POST_SUSPEND:
+	case PM_POST_HIBERNATION:
+		atomic_set(&oplus_suspending, 0);
+		smp_wmb();
+		if (!atomic_read(&oplus_unloading))
+			mod_delayed_work(system_freezable_wq, &oplus_monitor_work,
+					 msecs_to_jiffies(200));
+		break;
+	default:
+		break;
+	}
+
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block oplus_fastchg_pm_nb = {
+	.notifier_call = oplus_fastchg_pm_notify,
+};
 
 /* ---------------- /sys/class/oplus_chg/battery ---------------- */
 static ssize_t charge_technology_show(struct device *dev,
@@ -979,7 +1010,8 @@ static int __init oplus_fastchg_module_init(void)
 	if (ret)
 		pr_warn("oplus_fastchg: rk826 driver register rc=%d\n", ret);
 
-	schedule_delayed_work(&oplus_monitor_work, msecs_to_jiffies(500));
+	register_pm_notifier(&oplus_fastchg_pm_nb);
+	queue_delayed_work(system_freezable_wq, &oplus_monitor_work, msecs_to_jiffies(500));
 	pr_info("oplus_fastchg: initialized (mp2650_ctrl=%d svooc=%d max_lvl=%d)\n",
 		oplus_enable_mp2650_ctrl ? 1 : 0, oplus_enable_svooc ? 1 : 0,
 		oplus_svooc_max_lvl);
@@ -990,6 +1022,7 @@ static void __exit oplus_fastchg_module_exit(void)
 {
 	atomic_set(&oplus_unloading, 1);
 	smp_wmb();
+	unregister_pm_notifier(&oplus_fastchg_pm_nb);
 	cancel_delayed_work_sync(&oplus_monitor_work);
 	oplus_rk826_exit();
 	oplus_mp2650_exit();
