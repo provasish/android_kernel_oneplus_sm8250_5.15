@@ -578,6 +578,7 @@ void __qdf_wake_lock_destroy(qdf_wake_lock_t *lock,
 	__qdf_wake_lock_destroy(lock, __func__, __LINE__)
 
 void qdf_pm_system_wakeup(void);
+void qdf_pm_system_wakeup_irq(int irq, const char *name);
 
 QDF_STATUS qdf_spinlock_acquire(qdf_spinlock_t *lock);
 
