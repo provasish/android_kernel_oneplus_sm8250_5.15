@@ -1236,11 +1236,11 @@ static bool drv_disable_l12;
 module_param(drv_disable_l12, bool, 0644);
 MODULE_PARM_DESC(drv_disable_l12, "Disable L1.2 during legacy RC0 QCA6390 DRV hand-off");
 
-static bool drv_disable_l1ss = true;
+static bool drv_disable_l1ss;
 module_param(drv_disable_l1ss, bool, 0644);
 MODULE_PARM_DESC(drv_disable_l1ss, "Disable all L1 substates during legacy RC0 QCA6390 DRV hand-off, retaining L1");
 
-static bool drv_diag = true;
+static bool drv_diag;
 module_param(drv_diag, bool, 0644);
 MODULE_PARM_DESC(drv_diag, "Log PARF CLKREQ/LTSSM/PM state and rpmsg results around DRV hand-off");
 
