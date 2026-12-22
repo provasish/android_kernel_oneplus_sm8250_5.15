@@ -1,0 +1,6 @@
+# SM8250 ColorOS 17 vendor_service_contexts append snippet (BUG-012)
+# Maps Android 17 system_server's AIDL probe for vendor.qti.qspmhal.IQspmhal/default
+# onto the existing vendor_qspmsvc_service label (find-only for system_server/app_api_service;
+# add restricted by neverallow to vendor_perfservice) so servicemanager cleanly returns
+# not-found and falls back to HIDL @1.0::IQspmhal/default without AVC denial spam.
+vendor.qti.qspmhal.IQspmhal/default  u:object_r:vendor_qspmsvc_service:s0
