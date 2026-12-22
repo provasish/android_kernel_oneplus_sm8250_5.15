@@ -1312,6 +1312,7 @@ static const struct of_device_id qcom_llcc_of_match[] = {
 	{ .compatible = "qcom,diwali-llcc", .data = &diwali_cfg },
 	{ .compatible = "qcom,kalama-llcc", .data = &kalama_cfg },
 	{ .compatible = "qcom,kona-llcc", .data = &kona_cfg },
+	{ .compatible = "qcom,llcc-v2", .data = &kona_cfg },
 	{ .compatible = "qcom,cinder-llcc", .data = &cinder_cfg },
 	{ .compatible = "qcom,lemans-llcc", .data = &lemans_cfg },
 	{ .compatible = "qcom,crow-llcc", .data = &crow_cfg },

@@ -128,12 +128,20 @@ struct oplus_rk826_dev {
 	int strategy_ht0;
 	int strategy_ht1;
 	int strategy_ht2;
+	int strategy_lt0;
+	int strategy_lt1;
+	int strategy_lt2;
 	int strategy_hc0;
 	int strategy_hc1;
 	int strategy_hc2;
+	int strategy_lc0;
+	int strategy_lc1;
+	int strategy_lc2;
 
 	/* Runtime protocol state */
 	int switch_mode;
+	int batt_temp_status;
+	bool mcu_awake;
 	bool is_power_on;
 	bool adapter_model_pending;
 	bool normalchg_disabled;
@@ -141,11 +149,8 @@ struct oplus_rk826_dev {
 	int pre_ret_info;
 	int ramp_lvl;
 	int volt_taper_lvl;
-	int taper_cap_lvl;
 	u8 vlow_streak;
 	u8 unplug_debounce;
-	unsigned long early_full_until_jiffies;
-	u8 early_full_retries;
 	unsigned long unplug_since_jiffies;
 	u8 last_rx_data;
 	u8 last_adapter_id;
@@ -155,8 +160,20 @@ struct oplus_rk826_dev {
 
 	struct work_struct fastchg_work;
 	struct work_struct wdt_work;
+	struct delayed_work check_charger_out_work;
 	struct timer_list wdt_timer;
 	struct wakeup_source *ws;
+};
+
+/* Stock 4.19 oplus_vooc.c strategy1 thermal hysteresis states */
+enum {
+	RK826_BAT_TEMP_NORMAL_HIGH = 0,
+	RK826_BAT_TEMP_HIGH0,
+	RK826_BAT_TEMP_HIGH1,
+	RK826_BAT_TEMP_HIGH2,
+	RK826_BAT_TEMP_LOW0,
+	RK826_BAT_TEMP_LOW1,
+	RK826_BAT_TEMP_LOW2,
 };
 
 static struct oplus_rk826_dev *g_rk826;
@@ -242,6 +259,7 @@ static void rk826_reset_mcu(struct oplus_rk826_dev *rk)
 	usleep_range(5000, 6000);
 	if (rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
 		gpio_direction_output(rk->switch1_gpio, 1);
+	rk->mcu_awake = true;
 	mutex_unlock(&rk->pinctrl_lock);
 }
 
@@ -257,6 +275,7 @@ static void rk826_sleep_mcu(struct oplus_rk826_dev *rk)
 	usleep_range(10000, 11000);
 	gpio_direction_output(rk->reset_gpio, 0);
 	usleep_range(1000, 1500);
+	rk->mcu_awake = false;
 	mutex_unlock(&rk->pinctrl_lock);
 }
 
@@ -351,30 +370,108 @@ static void rk826_decode_adapter(u8 id, int *power_mw, int *subtype)
 	*subtype = OPLUS_CHG_SUBTYPE_VOOC;
 }
 
+static int rk826_strategy1_temp_level(struct oplus_rk826_dev *rk, int temp_deci)
+{
+	int ret = rk->strategy_normal_cur;
+
+	/* Stock 4.19 oplus_vooc_set_current_1_temp_normal_range() hysteresis */
+	switch (rk->batt_temp_status) {
+	case RK826_BAT_TEMP_NORMAL_HIGH:
+		if (temp_deci > rk->strategy_ht0) {
+			rk->batt_temp_status = RK826_BAT_TEMP_HIGH0;
+			ret = rk->strategy_hc0;
+		} else {
+			ret = rk->strategy_normal_cur;
+		}
+		break;
+	case RK826_BAT_TEMP_HIGH0:
+		if (temp_deci > rk->strategy_ht1) {
+			rk->batt_temp_status = RK826_BAT_TEMP_HIGH1;
+			ret = rk->strategy_hc1;
+		} else if (temp_deci < rk->strategy_lt0) {
+			rk->batt_temp_status = RK826_BAT_TEMP_LOW0;
+			ret = rk->strategy_lc0;
+		} else {
+			ret = rk->strategy_hc0;
+		}
+		break;
+	case RK826_BAT_TEMP_HIGH1:
+		if (temp_deci > rk->strategy_ht2) {
+			rk->batt_temp_status = RK826_BAT_TEMP_HIGH2;
+			ret = rk->strategy_hc2;
+		} else if (temp_deci < rk->strategy_lt1) {
+			rk->batt_temp_status = RK826_BAT_TEMP_LOW1;
+			ret = rk->strategy_lc1;
+		} else {
+			ret = rk->strategy_hc1;
+		}
+		break;
+	case RK826_BAT_TEMP_HIGH2:
+		if (temp_deci < rk->strategy_lt2) {
+			rk->batt_temp_status = RK826_BAT_TEMP_LOW2;
+			ret = rk->strategy_lc2;
+		} else {
+			ret = rk->strategy_hc2;
+		}
+		break;
+	case RK826_BAT_TEMP_LOW0:
+		if (temp_deci > rk->strategy_ht0) {
+			rk->batt_temp_status = RK826_BAT_TEMP_HIGH0;
+			ret = rk->strategy_hc0;
+		} else {
+			ret = rk->strategy_lc0;
+		}
+		break;
+	case RK826_BAT_TEMP_LOW1:
+		if (temp_deci > rk->strategy_ht1) {
+			rk->batt_temp_status = RK826_BAT_TEMP_HIGH1;
+			ret = rk->strategy_hc1;
+		} else if (temp_deci < rk->strategy_lt0) {
+			rk->batt_temp_status = RK826_BAT_TEMP_LOW0;
+			ret = rk->strategy_lc0;
+		} else {
+			ret = rk->strategy_lc1;
+		}
+		break;
+	case RK826_BAT_TEMP_LOW2:
+		if (temp_deci > rk->strategy_ht2) {
+			rk->batt_temp_status = RK826_BAT_TEMP_HIGH2;
+			ret = rk->strategy_hc2;
+		} else if (temp_deci < rk->strategy_lt1) {
+			rk->batt_temp_status = RK826_BAT_TEMP_LOW1;
+			ret = rk->strategy_lc1;
+		} else {
+			ret = rk->strategy_lc2;
+		}
+		break;
+	default:
+		rk->batt_temp_status = RK826_BAT_TEMP_NORMAL_HIGH;
+		ret = rk->strategy_normal_cur;
+		break;
+	}
+
+	return ret;
+}
+
 static int rk826_compute_current_level(struct oplus_rk826_dev *rk,
 				       const struct oplus_chg_telemetry *t)
 {
 	int max_lvl = (rk->reply_bits == 7) ? 12 : 6;
-	int lvl = rk->strategy_normal_cur; /* 7-bit default 0x0c, 4-bit default 0x06 */
+	int lvl = rk826_strategy1_temp_level(rk, t->temp_deci);
 	int cap_lvl = clamp(oplus_svooc_max_lvl, 1, max_lvl);
 
-	/* Thermal taper per SM8250 DT vooc_strategy1_* */
-	if (t->temp_deci >= rk->strategy_ht2)
-		lvl = min(lvl, rk->strategy_hc2);
-	else if (t->temp_deci >= rk->strategy_ht1)
-		lvl = min(lvl, rk->strategy_hc1);
-	else if (t->temp_deci >= rk->strategy_ht0)
-		lvl = min(lvl, rk->strategy_hc0);
-
-	/* SOC taper (stock oplus_vooc.c lines 1717-1735) */
+	/* SOC taper (stock 4.19 oplus_vooc.c lines 1717-1735) */
 	if (t->soc > 85)
 		lvl = min(lvl, 3);
 	else if (t->soc > 75)
 		lvl = min(lvl, 5);
 
-	/* ColorOS cool_down throttling */
+	/*
+	 * ColorOS cool_down throttling (stock 4.19 oplus_vooc.c:1036-1099):
+	 * cool_down >= 1 is a direct current-level index (1 = lowest, max_lvl = highest).
+	 */
 	if (g_oplus_chg.cool_down > 0) {
-		int cd_lvl = max(1, max_lvl - g_oplus_chg.cool_down);
+		int cd_lvl = clamp(g_oplus_chg.cool_down, 1, max_lvl);
 
 		lvl = min(lvl, cd_lvl);
 	}
@@ -422,10 +519,8 @@ static int rk826_compute_current_level(struct oplus_rk826_dev *rk,
 	if (rk->ramp_lvl > 0)
 		lvl = min(lvl, rk->ramp_lvl);
 	lvl = min(lvl, rk->volt_taper_lvl);
-	if (rk->taper_cap_lvl > 0)
-		cap_lvl = min(cap_lvl, rk->taper_cap_lvl);
-
 	lvl = min(lvl, cap_lvl);
+
 	if (rk->pre_ret_info > 0 && t->soc > 75)
 		lvl = min(lvl, rk->pre_ret_info);
 	rk->pre_ret_info = lvl;
@@ -461,17 +556,78 @@ static int rk826_encode_soc_temp(const struct oplus_chg_telemetry *t)
 	return (soc_range << 4) | temp_range;
 }
 
-static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *reason,
-				      bool to_normal, bool to_warm)
+static void rk826_hw_disengage_locked(struct oplus_rk826_dev *rk)
 {
-	dev_info(rk->dev, "rk826: exit fastchg (%s)\n", reason);
 	del_timer(&rk->wdt_timer);
-	rk826_set_switch_mode(rk, OPLUS_SWITCH_NORMAL_MODE);
-	rk826_sleep_mcu(rk);
+	if (rk->switch_mode != OPLUS_SWITCH_NORMAL_MODE)
+		rk826_set_switch_mode(rk, OPLUS_SWITCH_NORMAL_MODE);
+	if (rk->mcu_awake)
+		rk826_sleep_mcu(rk);
+}
+
+/* Stock 4.19 reset_fastchg_after_usbout() equivalent */
+static void rk826_reset_after_usbout_locked(struct oplus_rk826_dev *rk)
+{
+	cancel_delayed_work(&rk->check_charger_out_work);
+	rk826_hw_disengage_locked(rk);
 
 	rk->adapter_model_pending = false;
 	rk->normalchg_disabled = false;
 	rk->w_soc_temp_to_mcu = false;
+	rk->batt_temp_status = RK826_BAT_TEMP_NORMAL_HIGH;
+	rk->ramp_lvl = 1;
+	rk->volt_taper_lvl = rk->strategy_normal_cur;
+	rk->vlow_streak = 0;
+	rk->unplug_debounce = 0;
+
+	oplus_bms_set_allow_reading(true);
+	g_oplus_chg.allow_i2c_reading = true;
+	g_oplus_chg.sv_active = false;
+	g_oplus_chg.sv_ing = false;
+	g_oplus_chg.sv_to_normal = false;
+	g_oplus_chg.sv_to_warm = false;
+	g_oplus_chg.sv_dummy_started = false;
+	g_oplus_chg.sv_transition_keep = false;
+	g_oplus_chg.fast_chg_type = OPLUS_CHG_SUBTYPE_DEFAULT;
+	g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_DEFAULT;
+	g_oplus_chg.adapter_power_mw = 0;
+	g_oplus_chg.ui_power_mw = 0;
+
+	oplus_mp2650_suspend_charger(false);
+	if (g_oplus_chg.mmi_charging_enable)
+		oplus_mp2650_enable_charging(true);
+
+	if (rk->ws)
+		__pm_relax(rk->ws);
+
+	oplus_chg_sync_bms_state();
+	oplus_chg_notify_hal_uevent();
+	oplus_chg_notify_psy_changed();
+	oplus_chg_kick_monitor_now();
+}
+
+static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *reason,
+				      bool to_normal, bool to_warm,
+				      bool dummy_started, bool keep_transition)
+{
+	dev_info(rk->dev, "rk826: exit fastchg (%s, to_norm=%d to_warm=%d dummy=%d keep=%d)\n",
+		 reason, to_normal ? 1 : 0, to_warm ? 1 : 0,
+		 dummy_started ? 1 : 0, keep_transition ? 1 : 0);
+
+	if (!keep_transition) {
+		rk826_reset_after_usbout_locked(rk);
+		g_oplus_chg.sv_to_normal = to_normal;
+		g_oplus_chg.sv_to_warm = to_warm;
+		g_oplus_chg.sv_dummy_started = dummy_started;
+		return;
+	}
+
+	rk826_hw_disengage_locked(rk);
+
+	rk->adapter_model_pending = false;
+	rk->normalchg_disabled = false;
+	rk->w_soc_temp_to_mcu = false;
+	rk->batt_temp_status = RK826_BAT_TEMP_NORMAL_HIGH;
 	rk->ramp_lvl = 1;
 	rk->volt_taper_lvl = rk->strategy_normal_cur;
 	rk->vlow_streak = 0;
@@ -483,12 +639,14 @@ static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *re
 	g_oplus_chg.sv_ing = false;
 	g_oplus_chg.sv_to_normal = to_normal;
 	g_oplus_chg.sv_to_warm = to_warm;
-	g_oplus_chg.fast_chg_type = OPLUS_CHG_SUBTYPE_DEFAULT;
-	g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_DEFAULT;
-	g_oplus_chg.adapter_power_mw = 0;
-	g_oplus_chg.ui_power_mw = 0;
+	g_oplus_chg.sv_dummy_started = dummy_started;
+	/*
+	 * Hold online/status across the adapter's 10V->5V transition window
+	 * (stock 4.19 oplus_vooc_check_charger_out 3000ms work).
+	 */
+	g_oplus_chg.sv_transition_keep = true;
 
-	/* Restore normal 2S charger path on MP2650 */
+	/* Restore normal 2S charger path on MP2650 after 350ms settle */
 	oplus_mp2650_suspend_charger(false);
 	if (g_oplus_chg.mmi_charging_enable)
 		oplus_mp2650_enable_charging(true);
@@ -496,18 +654,65 @@ static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *re
 	if (rk->ws)
 		__pm_relax(rk->ws);
 
+	mod_delayed_work(system_wq, &rk->check_charger_out_work,
+			 msecs_to_jiffies(OPLUS_VOOC_CHECK_CHARGER_OUT_MS));
+
 	oplus_chg_sync_bms_state();
 	oplus_chg_notify_hal_uevent();
 	oplus_chg_kick_monitor_now();
 }
 
+static void rk826_check_charger_out_work_fn(struct work_struct *work)
+{
+	struct oplus_rk826_dev *rk = container_of(to_delayed_work(work),
+						  struct oplus_rk826_dev,
+						  check_charger_out_work);
+	struct oplus_chg_telemetry t;
+	int mp_vbus = 0;
+
+	mutex_lock(&rk->proto_lock);
+	if (g_oplus_chg.sv_active) {
+		g_oplus_chg.sv_transition_keep = false;
+		mutex_unlock(&rk->proto_lock);
+		return;
+	}
+
+	memset(&t, 0, sizeof(t));
+	oplus_chg_read_telemetry_ex(&t, false);
+	if (g_oplus_chg.mp2650_ready)
+		mp_vbus = oplus_mp2650_get_vbus_mv();
+
+	if (!t.usb_present && mp_vbus < 2000) {
+		dev_info(rk->dev, "rk826: check_charger_out confirmed unplug (mp_vbus=%dmV)\n",
+			 mp_vbus);
+		rk826_reset_after_usbout_locked(rk);
+	} else {
+		dev_info(rk->dev,
+			 "rk826: check_charger_out present (usb=%d mp_vbus=%dmV to_norm=%d to_warm=%d dummy=%d)\n",
+			 t.usb_present, mp_vbus,
+			 g_oplus_chg.sv_to_normal ? 1 : 0,
+			 g_oplus_chg.sv_to_warm ? 1 : 0,
+			 g_oplus_chg.sv_dummy_started ? 1 : 0);
+		g_oplus_chg.sv_transition_keep = false;
+		oplus_chg_sync_bms_state();
+		oplus_chg_notify_hal_uevent();
+		oplus_chg_notify_psy_changed();
+		oplus_chg_kick_monitor_now();
+	}
+	mutex_unlock(&rk->proto_lock);
+}
+
 static void rk826_wdt_work_fn(struct work_struct *work)
 {
 	struct oplus_rk826_dev *rk = container_of(work, struct oplus_rk826_dev, wdt_work);
+	int mp_vbus = 0;
 
 	mutex_lock(&rk->proto_lock);
 	rk->wdt_expire_count++;
-	rk826_exit_fastchg_locked(rk, "watchdog_timeout", false, false);
+	if (g_oplus_chg.mp2650_ready)
+		mp_vbus = oplus_mp2650_get_vbus_mv();
+	rk826_exit_fastchg_locked(rk, "watchdog_timeout", false, false,
+				  mp_vbus >= 2000, mp_vbus >= 2000);
 	rk826_eint_register(rk);
 	mutex_unlock(&rk->proto_lock);
 }
@@ -519,34 +724,6 @@ static void rk826_wdt_timer_cb(struct timer_list *t)
 	schedule_work(&rk->wdt_work);
 }
 
-static void rk826_handle_early_full_exit_locked(struct oplus_rk826_dev *rk)
-{
-	struct oplus_chg_telemetry t;
-	bool early_false_full;
-
-	memset(&t, 0, sizeof(t));
-	oplus_chg_read_telemetry_ex(&t, false);
-
-	early_false_full = t.valid &&
-			   t.soc < 85 &&
-			   rk->early_full_retries < OPLUS_SVOOC_EARLY_FULL_MAX_RETRY;
-
-	if (early_false_full) {
-		rk->early_full_retries++;
-		rk->early_full_until_jiffies =
-			jiffies + msecs_to_jiffies(OPLUS_SVOOC_EARLY_FULL_COOLDOWN_MS);
-		rk->taper_cap_lvl = max(1, (rk->last_ret_info > 1 ? rk->last_ret_info - 1 : 1));
-		dev_info(rk->dev,
-			 "rk826: early 0x5a at soc=%d%% vpack=%dmV, cooldown %ds (retry %u/%u cap_lvl=%d)\n",
-			 t.soc, t.vpack_mv, OPLUS_SVOOC_EARLY_FULL_COOLDOWN_MS / 1000,
-			 rk->early_full_retries, OPLUS_SVOOC_EARLY_FULL_MAX_RETRY,
-			 rk->taper_cap_lvl);
-		rk826_exit_fastchg_locked(rk, "early_normal_temp_full", false, false);
-	} else {
-		rk826_exit_fastchg_locked(rk, "normal_temp_full", true, false);
-	}
-}
-
 static void rk826_fastchg_work_fn(struct work_struct *work)
 {
 	struct oplus_rk826_dev *rk = container_of(work, struct oplus_rk826_dev, fastchg_work);
@@ -554,11 +731,12 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 	int i, bit, ret_info = 0x02;
 	u8 data = 0, data_head = 0;
 	bool skip_reply = false;
-	bool errcode_delay = false;
+	bool exit_delay_350ms = false;
 	bool pending_exit = false;
 	bool exit_to_normal = false;
 	bool exit_to_warm = false;
-	bool exit_early_full = false;
+	bool exit_dummy = false;
+	bool exit_keep = false;
 	const char *exit_reason = NULL;
 
 	mutex_lock(&rk->proto_lock);
@@ -570,6 +748,7 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 	}
 
 	rk826_eint_unregister(rk);
+	rk->mcu_awake = true;
 
 	for (i = 0; i < 7; i++) {
 		bit = rk826_read_ap_bit(rk);
@@ -581,17 +760,24 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 	dev_info(rk->dev, "rk826: rx=0x%02x (head=0x%02x pending_id=%d)\n",
 		 data, data_head, rk->adapter_model_pending ? 1 : 0);
 
+	/* Stock 4.19 oplus_vooc_recv_errcode() */
 	if (data_head == 0x70 && rk->reply_bits == 7) {
+		bool was_active = g_oplus_chg.sv_active;
+
 		dev_warn(rk->dev, "rk826: mcu error code 0x%02x\n", data);
+		rk826_hw_disengage_locked(rk);
 		pending_exit = true;
 		exit_reason = "mcu_errcode";
 		exit_to_normal = (data == 0x74);
+		exit_dummy = was_active && (data != 0x74);
+		exit_keep = true;
 		skip_reply = true;
-		errcode_delay = true;
+		exit_delay_350ms = true;
 		goto out;
 	}
 
 	if ((data_head != 0x50) && !rk->adapter_model_pending) {
+		rk826_hw_disengage_locked(rk);
 		pending_exit = true;
 		exit_reason = "bad_header";
 		skip_reply = true;
@@ -599,9 +785,11 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 	}
 
 	if (data == VOOC_NOTIFY_FAST_PRESENT) {
+		cancel_delayed_work(&rk->check_charger_out_work);
 		if (rk->ws)
 			__pm_stay_awake(rk->ws);
 		rk->pre_ret_info = rk->strategy_normal_cur;
+		rk->batt_temp_status = RK826_BAT_TEMP_NORMAL_HIGH;
 		rk->ramp_lvl = 1;
 		rk->volt_taper_lvl = rk->strategy_normal_cur;
 		rk->vlow_streak = 0;
@@ -614,6 +802,8 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		g_oplus_chg.sv_ing = false;
 		g_oplus_chg.sv_to_normal = false;
 		g_oplus_chg.sv_to_warm = false;
+		g_oplus_chg.sv_dummy_started = false;
+		g_oplus_chg.sv_transition_keep = false;
 
 		/* Limit MP2650 input during handshake before full suspend */
 		oplus_mp2650_set_icl_ma(1200);
@@ -635,6 +825,7 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		rk->adapter_model_pending = false;
 		rk->last_adapter_id = data;
 		if (data == 0x0f || data == 0x1f || data == 0x3f || data == 0x7f) {
+			rk826_hw_disengage_locked(rk);
 			pending_exit = true;
 			exit_reason = "invalid_adapter_id";
 			skip_reply = true;
@@ -695,9 +886,15 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 				 "rk826: safety_limit valid=%d mmi=%d temp=%d vpack=%d c1=%d c2=%d diff=%d\n",
 				 t.valid ? 1 : 0, g_oplus_chg.mmi_charging_enable ? 1 : 0,
 				 t.temp_deci, t.vpack_mv, t.cell1_mv, t.cell2_mv, t.cell_diff_mv);
+			rk826_hw_disengage_locked(rk);
 			pending_exit = true;
 			exit_reason = "safety_limit";
 			exit_to_warm = (t.temp_deci >= rk->high_temp);
+			exit_to_normal = !exit_to_warm &&
+					 (t.vpack_mv >= OPLUS_VPACK_HARD_OVP_MV ||
+					  (t.cells_valid && t.vcell_max_mv >= OPLUS_VCELL_HARD_OVP_MV));
+			exit_keep = g_oplus_chg.mmi_charging_enable;
+			exit_delay_350ms = true;
 			ret_info = 0x03;
 		} else {
 			ret_info = rk826_compute_current_level(rk, &t);
@@ -710,8 +907,11 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		oplus_chg_notify_hal_uevent();
 	} else if (data == VOOC_NOTIFY_LOW_TEMP_FULL) {
 		if (rk->reply_bits != 7) {
+			rk826_hw_disengage_locked(rk);
 			pending_exit = true;
 			exit_reason = "low_temp_full";
+			exit_keep = true;
+			exit_delay_350ms = true;
 			ret_info = 0x02;
 		} else {
 		bool was_active = g_oplus_chg.sv_active;
@@ -739,25 +939,59 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 			mod_timer(&rk->wdt_timer, jiffies + msecs_to_jiffies(RK826_WATCHDOG_MS));
 		}
 	} else if (data == VOOC_NOTIFY_NORMAL_TEMP_FULL) {
+		/*
+		 * Stock 4.19 oplus_vooc.c:1749-1759, 1945-1962:
+		 * Disengage switch & sleep MCU before reply, wait 350ms for
+		 * adapter 10V->5V transition, latch sv_to_normal (or sv_to_warm
+		 * if in warm range), and never retry until cable unplug.
+		 */
+		bool warm_full = g_oplus_chg.telem.valid &&
+				 g_oplus_chg.telem.temp_deci >= rk->normal_high_temp;
+
+		rk826_hw_disengage_locked(rk);
 		pending_exit = true;
-		exit_early_full = true;
+		exit_reason = warm_full ? "warm_temp_full" : "normal_temp_full";
+		exit_to_normal = !warm_full;
+		exit_to_warm = warm_full;
+		exit_keep = true;
+		exit_delay_350ms = true;
 		ret_info = 0x02;
 	} else if (data == VOOC_NOTIFY_FAST_ABSENT) {
+		int mp_vbus = g_oplus_chg.mp2650_ready ? oplus_mp2650_get_vbus_mv() : 0;
+		bool still_plugged;
+
+		memset(&t, 0, sizeof(t));
+		oplus_chg_read_telemetry_ex(&t, false);
+		still_plugged = t.usb_present || mp_vbus >= 2000;
+
+		rk826_hw_disengage_locked(rk);
 		pending_exit = true;
 		exit_reason = "fast_absent";
+		exit_dummy = still_plugged && g_oplus_chg.sv_active;
+		exit_keep = still_plugged;
+		exit_delay_350ms = still_plugged;
 		ret_info = 0x02;
 	} else if (data == VOOC_NOTIFY_TEMP_OVER || data == VOOC_NOTIFY_BTB_TEMP_OVER) {
+		rk826_hw_disengage_locked(rk);
 		pending_exit = true;
-		exit_reason = "temp_over";
-		exit_to_warm = true;
+		exit_reason = (data == VOOC_NOTIFY_BTB_TEMP_OVER) ? "btb_temp_over" : "temp_over";
+		exit_to_normal = (data == VOOC_NOTIFY_BTB_TEMP_OVER);
+		exit_to_warm = (data == VOOC_NOTIFY_TEMP_OVER);
+		exit_keep = true;
+		exit_delay_350ms = true;
 		ret_info = 0x02;
 	} else if (data == VOOC_NOTIFY_BAD_CONNECTED || data == VOOC_NOTIFY_DATA_UNKNOWN ||
 		   data == VOOC_NOTIFY_ADAPTER_FW_UPDATE) {
 		/* Never perform adapter firmware update; cleanly fall back */
+		rk826_hw_disengage_locked(rk);
 		pending_exit = true;
 		exit_reason = "bad_conn_or_fw_skip";
+		exit_to_normal = (data == VOOC_NOTIFY_BAD_CONNECTED);
+		exit_keep = (data != VOOC_NOTIFY_ADAPTER_FW_UPDATE);
+		exit_delay_350ms = true;
 		ret_info = 0x02;
 	} else {
+		rk826_hw_disengage_locked(rk);
 		pending_exit = true;
 		exit_reason = "unknown_cmd";
 		skip_reply = true;
@@ -776,17 +1010,14 @@ out:
 	rk826_set_clock_active(rk);
 	usleep_range(10000, 11000);
 	rk826_set_clock_sleep(rk);
-	if (errcode_delay)
+	if (exit_delay_350ms)
 		usleep_range(350000, 355000);
 	else
 		usleep_range(25000, 26000);
 
-	if (pending_exit) {
-		if (exit_early_full)
-			rk826_handle_early_full_exit_locked(rk);
-		else
-			rk826_exit_fastchg_locked(rk, exit_reason, exit_to_normal, exit_to_warm);
-	}
+	if (pending_exit)
+		rk826_exit_fastchg_locked(rk, exit_reason, exit_to_normal,
+					  exit_to_warm, exit_dummy, exit_keep);
 
 	rk826_eint_register(rk);
 
@@ -796,6 +1027,7 @@ out:
 void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 {
 	struct oplus_rk826_dev *rk = g_rk826;
+	int mp_vbus = 0;
 	bool eligible;
 
 	if (!rk || !oplus_enable_svooc)
@@ -804,14 +1036,27 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 	mutex_lock(&rk->proto_lock);
 
 	if (g_oplus_chg.otg_active) {
-		if (g_oplus_chg.sv_active || rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
-			rk826_exit_fastchg_locked(rk, "otg_active", false, false);
+		if (g_oplus_chg.sv_active || g_oplus_chg.sv_transition_keep ||
+		    rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
+			rk826_exit_fastchg_locked(rk, "otg_active", false, false, false, false);
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
 
-	/* If unplugged, return D+/D- to NORMAL_CHARGER_MODE; debounce 1 tick during active SVOOC */
-	if (!t->usb_present) {
+	if (g_oplus_chg.mp2650_ready)
+		mp_vbus = oplus_mp2650_get_vbus_mv();
+
+	/*
+	 * During 3s 10V->5V transition hold (4.19 check_charger_out_work),
+	 * ignore transient VBUS dips until the 3s confirmation work fires.
+	 */
+	if (g_oplus_chg.sv_transition_keep && !t->usb_present) {
+		mutex_unlock(&rk->proto_lock);
+		return;
+	}
+
+	/* If unplugged, return D+/D- to NORMAL_CHARGER_MODE; debounce transient VBUS glitches */
+	if (!t->usb_present && mp_vbus < 2500) {
 		if (g_oplus_chg.sv_active && rk->unplug_debounce < 1) {
 			rk->unplug_debounce++;
 			oplus_chg_kick_monitor_now();
@@ -819,15 +1064,13 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 			return;
 		}
 		if (g_oplus_chg.sv_active || rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
-			rk826_exit_fastchg_locked(rk, "usb_unplug", false, false);
+			rk826_exit_fastchg_locked(rk, "usb_unplug", false, false, false, false);
 		if (!rk->unplug_since_jiffies)
 			rk->unplug_since_jiffies = jiffies;
 		if (time_after_eq(jiffies, rk->unplug_since_jiffies + msecs_to_jiffies(3000))) {
 			g_oplus_chg.sv_to_normal = false;
 			g_oplus_chg.sv_to_warm = false;
-			rk->early_full_retries = 0;
-			rk->early_full_until_jiffies = 0;
-			rk->taper_cap_lvl = 0;
+			g_oplus_chg.sv_dummy_started = false;
 		}
 		mutex_unlock(&rk->proto_lock);
 		return;
@@ -838,7 +1081,7 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 	/* Never disrupt PC USB (SDP) data connection */
 	if (t->pc_port_online || t->usb_type == POWER_SUPPLY_TYPE_USB) {
 		if (rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
-			rk826_exit_fastchg_locked(rk, "pc_usb_sdp", false, false);
+			rk826_exit_fastchg_locked(rk, "pc_usb_sdp", false, false, false, false);
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
@@ -849,13 +1092,23 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		return;
 	}
 
+	/*
+	 * Wait for 3s 10V->5V transition hold to finish before re-entering VOOC
+	 * on a recoverable sv_dummy_started drop.
+	 */
+	if (g_oplus_chg.sv_transition_keep) {
+		mutex_unlock(&rk->proto_lock);
+		return;
+	}
+
 	eligible = t->valid &&
 		   g_oplus_chg.mmi_charging_enable &&
 		   !g_oplus_chg.sv_to_normal &&
 		   !g_oplus_chg.sv_to_warm &&
 		   (!rk->early_full_until_jiffies ||
 		    time_after_eq(jiffies, rk->early_full_until_jiffies)) &&
-		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP) &&
+		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
+		    t->usb_type == POWER_SUPPLY_TYPE_USB_PD) &&
 		   t->temp_deci >= rk->low_temp &&
 		   t->temp_deci < rk->high_temp &&
 		   t->soc >= rk->low_soc &&
@@ -864,8 +1117,9 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 
 	if (eligible) {
 		dev_info(rk->dev,
-			 "rk826: switching D+/D- to VOOC mode (type=%d soc=%d temp=%d vpack=%dmV)\n",
-			 t->usb_type, t->soc, t->temp_deci, t->vpack_mv);
+			 "rk826: switching D+/D- to VOOC mode (type=%d soc=%d temp=%d vpack=%dmV dummy=%d)\n",
+			 t->usb_type, t->soc, t->temp_deci, t->vpack_mv,
+			 g_oplus_chg.sv_dummy_started ? 1 : 0);
 		rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
 		rk826_reset_mcu(rk);
 		rk826_eint_register(rk);
@@ -881,8 +1135,9 @@ void oplus_rk826_abort_fastchg(const char *reason)
 	if (!rk)
 		return;
 	mutex_lock(&rk->proto_lock);
-	if (g_oplus_chg.sv_active || rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
-		rk826_exit_fastchg_locked(rk, reason, false, false);
+	if (g_oplus_chg.sv_active || g_oplus_chg.sv_transition_keep ||
+	    rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
+		rk826_exit_fastchg_locked(rk, reason, false, false, false, false);
 	mutex_unlock(&rk->proto_lock);
 }
 
@@ -895,10 +1150,12 @@ int oplus_rk826_dump_summary(char *buf, size_t len)
 
 	return scnprintf(buf, len,
 		"rk826: bound=1 ver=%u bits=%u enable=%d max_lvl=%d sw_mode=%d sv_active=%d sv_ing=%d "
-		"adapter_id=0x%02x last_rx=0x%02x last_ret=%d irqs=%u wdt=%u\n",
+		"to_norm=%d to_warm=%d dummy=%d keep=%d adapter_id=0x%02x last_rx=0x%02x last_ret=%d irqs=%u wdt=%u\n",
 		rk->vooc_version, rk->reply_bits,
 		oplus_enable_svooc ? 1 : 0, oplus_svooc_max_lvl, rk->switch_mode,
 		g_oplus_chg.sv_active ? 1 : 0, g_oplus_chg.sv_ing ? 1 : 0,
+		g_oplus_chg.sv_to_normal ? 1 : 0, g_oplus_chg.sv_to_warm ? 1 : 0,
+		g_oplus_chg.sv_dummy_started ? 1 : 0, g_oplus_chg.sv_transition_keep ? 1 : 0,
 		rk->last_adapter_id, rk->last_rx_data, rk->last_ret_info,
 		rk->irq_count, rk->wdt_expire_count);
 }
@@ -1009,14 +1266,32 @@ static int oplus_rk826_parse_dt(struct oplus_rk826_dev *rk)
 		rk->strategy_ht1 = 420;
 	if (of_property_read_u32(np, "qcom,vooc_strategy1_batt_high_temp2", &rk->strategy_ht2))
 		rk->strategy_ht2 = 430;
+	if (of_property_read_u32(np, "qcom,vooc_strategy1_batt_low_temp0", &rk->strategy_lt0))
+		rk->strategy_lt0 = 390;
+	if (of_property_read_u32(np, "qcom,vooc_strategy1_batt_low_temp1", &rk->strategy_lt1))
+		rk->strategy_lt1 = 410;
+	if (of_property_read_u32(np, "qcom,vooc_strategy1_batt_low_temp2", &rk->strategy_lt2))
+		rk->strategy_lt2 = 420;
 	if (of_property_read_u32(np, "qcom,vooc_strategy1_high_current0", &rk->strategy_hc0))
 		rk->strategy_hc0 = 9;
 	if (of_property_read_u32(np, "qcom,vooc_strategy1_high_current1", &rk->strategy_hc1))
 		rk->strategy_hc1 = 7;
 	if (of_property_read_u32(np, "qcom,vooc_strategy1_high_current2", &rk->strategy_hc2))
 		rk->strategy_hc2 = 5;
-	if (of_property_read_u32(np, "qcom,vooc_project", &g_oplus_chg.vooc_project))
-		g_oplus_chg.vooc_project = OPLUS_VOOC_PROJECT_65W_2S;
+	if (of_property_read_u32(np, "qcom,vooc_strategy1_low_current0", &rk->strategy_lc0))
+		rk->strategy_lc0 = rk->strategy_normal_cur;
+	if (of_property_read_u32(np, "qcom,vooc_strategy1_low_current1", &rk->strategy_lc1))
+		rk->strategy_lc1 = 9;
+	if (of_property_read_u32(np, "qcom,vooc_strategy1_low_current2", &rk->strategy_lc2))
+		rk->strategy_lc2 = 7;
+	if (of_property_read_u32(np, "qcom,vooc_project", &g_oplus_chg.vooc_project)) {
+		struct device_node *smb5_np = of_find_compatible_node(NULL, NULL, "qcom,qpnp-smb5");
+
+		if (!smb5_np || of_property_read_u32(smb5_np, "qcom,vooc_project", &g_oplus_chg.vooc_project))
+			g_oplus_chg.vooc_project = OPLUS_VOOC_PROJECT_65W_2S;
+		if (smb5_np)
+			of_node_put(smb5_np);
+	}
 
 	rk->data_irq = gpio_to_irq(rk->data_gpio);
 	return 0;
@@ -1038,6 +1313,7 @@ static int oplus_rk826_probe(struct i2c_client *client,
 	mutex_init(&rk->proto_lock);
 	INIT_WORK(&rk->fastchg_work, rk826_fastchg_work_fn);
 	INIT_WORK(&rk->wdt_work, rk826_wdt_work_fn);
+	INIT_DELAYED_WORK(&rk->check_charger_out_work, rk826_check_charger_out_work_fn);
 	timer_setup(&rk->wdt_timer, rk826_wdt_timer_cb, 0);
 	i2c_set_clientdata(client, rk);
 
@@ -1070,6 +1346,7 @@ static int oplus_rk826_remove(struct i2c_client *client)
 		oplus_rk826_abort_fastchg("module_remove");
 		rk826_eint_unregister(rk);
 		del_timer_sync(&rk->wdt_timer);
+		cancel_delayed_work_sync(&rk->check_charger_out_work);
 		cancel_work_sync(&rk->fastchg_work);
 		cancel_work_sync(&rk->wdt_work);
 		if (rk->ws)

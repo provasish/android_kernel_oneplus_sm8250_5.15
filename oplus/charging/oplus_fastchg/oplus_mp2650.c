@@ -12,6 +12,7 @@
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/pm.h>
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
@@ -646,10 +647,36 @@ static const struct i2c_device_id oplus_mp2650_id[] = {
 };
 MODULE_DEVICE_TABLE(i2c, oplus_mp2650_id);
 
+static int __maybe_unused oplus_mp2650_pm_suspend(struct device *dev)
+{
+	struct oplus_mp2650_dev *mp = dev_get_drvdata(dev);
+
+	if (mp) {
+		mutex_lock(&mp->i2c_lock);
+		atomic_set(&mp->suspended, 1);
+		mutex_unlock(&mp->i2c_lock);
+	}
+	return 0;
+}
+
+static int __maybe_unused oplus_mp2650_pm_resume(struct device *dev)
+{
+	struct oplus_mp2650_dev *mp = dev_get_drvdata(dev);
+
+	if (mp)
+		atomic_set(&mp->suspended, 0);
+	return 0;
+}
+
+static const struct dev_pm_ops oplus_mp2650_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(oplus_mp2650_pm_suspend, oplus_mp2650_pm_resume)
+};
+
 static struct i2c_driver oplus_mp2650_driver = {
 	.driver = {
 		.name = "oplus-mp2650-charger",
 		.of_match_table = oplus_mp2650_of_match,
+		.pm = &oplus_mp2650_pm_ops,
 	},
 	.probe = oplus_mp2650_probe,
 	.remove = oplus_mp2650_remove,

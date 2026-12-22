@@ -12,6 +12,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
+#include <linux/suspend.h>
 #include <linux/uaccess.h>
 #include <linux/workqueue.h>
 
@@ -45,6 +46,7 @@ static struct device *oplus_dev_ac;
 static struct device *oplus_dev_common;
 static struct delayed_work oplus_monitor_work;
 static atomic_t oplus_unloading = ATOMIC_INIT(0);
+static atomic_t oplus_suspending = ATOMIC_INIT(0);
 
 /* ---------------- Power Supply Telemetry Reader ---------------- */
 static int psy_read_int(struct power_supply *psy, enum power_supply_property prop, int *out)
@@ -172,11 +174,27 @@ void oplus_chg_notify_hal_uevent(void)
 		kobject_uevent(&oplus_dev_common->kobj, KOBJ_CHANGE);
 }
 
+void oplus_chg_notify_psy_changed(void)
+{
+	struct power_supply *psy;
+
+	psy = power_supply_get_by_name("usb");
+	if (psy) {
+		power_supply_changed(psy);
+		power_supply_put(psy);
+	}
+	psy = power_supply_get_by_name("battery");
+	if (psy) {
+		power_supply_changed(psy);
+		power_supply_put(psy);
+	}
+}
+
 void oplus_chg_kick_monitor_now(void)
 {
-	if (atomic_read(&oplus_unloading))
+	if (atomic_read(&oplus_unloading) || atomic_read(&oplus_suspending))
 		return;
-	mod_delayed_work(system_wq, &oplus_monitor_work, msecs_to_jiffies(100));
+	mod_delayed_work(system_freezable_wq, &oplus_monitor_work, msecs_to_jiffies(100));
 }
 
 void oplus_chg_sync_bms_state(void)
@@ -191,7 +209,9 @@ void oplus_chg_sync_bms_state(void)
 	}
 	if (!vbus_mv)
 		vbus_mv = g_oplus_chg.telem.usb_vbus_mv;
-	oplus_bms_set_fastchg_state(g_oplus_chg.sv_active || g_oplus_chg.sv_ing,
+	oplus_bms_set_fastchg_state(g_oplus_chg.sv_active ||
+				    g_oplus_chg.sv_ing ||
+				    g_oplus_chg.sv_transition_keep,
 				    vbus_mv);
 }
 
@@ -253,6 +273,9 @@ static void oplus_apply_mp2650_policy(const struct oplus_chg_telemetry *t)
 	g_oplus_chg.notify_code = notify;
 
 	if (!t->usb_present) {
+		/* Preserve state during active SVOOC or 3s 10V->5V transition hold */
+		if (g_oplus_chg.sv_active || g_oplus_chg.sv_transition_keep)
+			return;
 		g_oplus_chg.adapter_power_mw = 0;
 		g_oplus_chg.ui_power_mw = 0;
 		g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_DEFAULT;
@@ -293,8 +316,9 @@ static void oplus_apply_mp2650_policy(const struct oplus_chg_telemetry *t)
 	if (g_oplus_chg.normal_cool_down > 0)
 		target_fcc = min(target_fcc, max(300, target_fcc - g_oplus_chg.normal_cool_down * 200));
 
-	/* Update non-VOOC HAL state */
-	if (!g_oplus_chg.sv_active) {
+	/* Update non-VOOC HAL state (preserve latched VOOC/SVOOC info per 4.19 until real unplug) */
+	if (!g_oplus_chg.sv_active && !g_oplus_chg.sv_to_normal &&
+	    !g_oplus_chg.sv_to_warm && !g_oplus_chg.sv_dummy_started) {
 		if (is_hv_pd) {
 			g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_PD;
 			g_oplus_chg.fast_chg_type = OPLUS_CHG_SUBTYPE_PD;
@@ -326,7 +350,7 @@ static void oplus_monitor_work_fn(struct work_struct *work)
 	struct oplus_chg_telemetry t;
 	int prev_proto;
 
-	if (atomic_read(&oplus_unloading))
+	if (atomic_read(&oplus_unloading) || atomic_read(&oplus_suspending))
 		return;
 
 	/*
@@ -347,10 +371,39 @@ static void oplus_monitor_work_fn(struct work_struct *work)
 	if (prev_proto != g_oplus_chg.protocol_type)
 		oplus_chg_notify_hal_uevent();
 
-	if (!atomic_read(&oplus_unloading))
-		schedule_delayed_work(&oplus_monitor_work,
-				      msecs_to_jiffies(OPLUS_MONITOR_INTERVAL_MS));
+	if (!atomic_read(&oplus_unloading) && !atomic_read(&oplus_suspending))
+		queue_delayed_work(system_freezable_wq, &oplus_monitor_work,
+				   msecs_to_jiffies(OPLUS_MONITOR_INTERVAL_MS));
 }
+
+static int oplus_fastchg_pm_notify(struct notifier_block *nb,
+				   unsigned long action, void *data)
+{
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+	case PM_HIBERNATION_PREPARE:
+		atomic_set(&oplus_suspending, 1);
+		smp_wmb();
+		cancel_delayed_work_sync(&oplus_monitor_work);
+		break;
+	case PM_POST_SUSPEND:
+	case PM_POST_HIBERNATION:
+		atomic_set(&oplus_suspending, 0);
+		smp_wmb();
+		if (!atomic_read(&oplus_unloading))
+			mod_delayed_work(system_freezable_wq, &oplus_monitor_work,
+					 msecs_to_jiffies(200));
+		break;
+	default:
+		break;
+	}
+
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block oplus_fastchg_pm_nb = {
+	.notifier_call = oplus_fastchg_pm_notify,
+};
 
 /* ---------------- /sys/class/oplus_chg/battery ---------------- */
 static ssize_t charge_technology_show(struct device *dev,
@@ -365,7 +418,11 @@ static DEVICE_ATTR_RO(charge_technology);
 static ssize_t fast_charge_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
-	int fast = (g_oplus_chg.sv_ing || g_oplus_chg.sv_active ||
+	bool vooc_keep = (g_oplus_chg.sv_to_normal || g_oplus_chg.sv_to_warm ||
+			  g_oplus_chg.sv_dummy_started) &&
+			 (g_oplus_chg.telem.usb_present || g_oplus_chg.sv_transition_keep) &&
+			 (g_oplus_chg.telem.batt_status != POWER_SUPPLY_STATUS_FULL);
+	int fast = (g_oplus_chg.sv_ing || g_oplus_chg.sv_active || vooc_keep ||
 		    g_oplus_chg.protocol_type == OPLUS_CHG_SUBTYPE_PD) ? 1 : 0;
 	return sysfs_emit(buf, "%d\n", fast);
 }
@@ -549,8 +606,11 @@ static DEVICE_ATTR_RO(fast_chg_type);
 static ssize_t online_show(struct device *dev,
 			   struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%d\n",
-			  (g_oplus_chg.telem.usb_online || g_oplus_chg.telem.usb_present) ? 1 : 0);
+	int on = (g_oplus_chg.telem.usb_online || g_oplus_chg.telem.usb_present ||
+		  g_oplus_chg.sv_active || g_oplus_chg.sv_ing ||
+		  g_oplus_chg.sv_transition_keep) ? 1 : 0;
+
+	return sysfs_emit(buf, "%d\n", on);
 }
 static DEVICE_ATTR_RO(online);
 
@@ -638,8 +698,10 @@ ATTRIBUTE_GROUPS(oplus_usb);
 static ssize_t ac_online_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
-	int on = (g_oplus_chg.telem.usb_present && !g_oplus_chg.telem.pc_port_online &&
-		  g_oplus_chg.telem.usb_type != POWER_SUPPLY_TYPE_USB) ? 1 : 0;
+	int on = (g_oplus_chg.sv_active || g_oplus_chg.sv_ing ||
+		  g_oplus_chg.sv_transition_keep ||
+		  (g_oplus_chg.telem.usb_present && !g_oplus_chg.telem.pc_port_online &&
+		   g_oplus_chg.telem.usb_type != POWER_SUPPLY_TYPE_USB)) ? 1 : 0;
 	return sysfs_emit(buf, "%d\n", on);
 }
 static struct device_attribute dev_attr_ac_online =
@@ -755,7 +817,8 @@ static ssize_t chg_diag_show(struct device *dev,
 		t->pc_port_online, t->usb_vbus_mv);
 	len += scnprintf(buf + len, PAGE_SIZE - len,
 		"hal: tech=%d proto=%d fast_chg_type=0x%x adapter_mw=%d ui_mw=%d mmi_en=%d notify=0x%x\n",
-		OPLUS_VOOC_PROJECT_65W_2S, g_oplus_chg.protocol_type, g_oplus_chg.fast_chg_type,
+		g_oplus_chg.vooc_project ? g_oplus_chg.vooc_project : OPLUS_VOOC_PROJECT_65W_2S,
+		g_oplus_chg.protocol_type, g_oplus_chg.fast_chg_type,
 		g_oplus_chg.adapter_power_mw, g_oplus_chg.ui_power_mw,
 		g_oplus_chg.mmi_charging_enable ? 1 : 0, g_oplus_chg.notify_code);
 	len += oplus_mp2650_dump_summary(buf + len, PAGE_SIZE - len);
@@ -947,7 +1010,8 @@ static int __init oplus_fastchg_module_init(void)
 	if (ret)
 		pr_warn("oplus_fastchg: rk826 driver register rc=%d\n", ret);
 
-	schedule_delayed_work(&oplus_monitor_work, msecs_to_jiffies(500));
+	register_pm_notifier(&oplus_fastchg_pm_nb);
+	queue_delayed_work(system_freezable_wq, &oplus_monitor_work, msecs_to_jiffies(500));
 	pr_info("oplus_fastchg: initialized (mp2650_ctrl=%d svooc=%d max_lvl=%d)\n",
 		oplus_enable_mp2650_ctrl ? 1 : 0, oplus_enable_svooc ? 1 : 0,
 		oplus_svooc_max_lvl);
@@ -958,6 +1022,7 @@ static void __exit oplus_fastchg_module_exit(void)
 {
 	atomic_set(&oplus_unloading, 1);
 	smp_wmb();
+	unregister_pm_notifier(&oplus_fastchg_pm_nb);
 	cancel_delayed_work_sync(&oplus_monitor_work);
 	oplus_rk826_exit();
 	oplus_mp2650_exit();

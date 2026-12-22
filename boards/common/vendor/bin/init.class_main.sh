@@ -130,7 +130,9 @@ case "$baseband" in
 
     case "$datamode" in
         "tethered")
-            start vendor.dataqti
+            if [ -e /dev/rmnet_ctrl ] || [ -e /dev/rmnet_ctrl0 ]; then
+                start vendor.dataqti
+            fi
             if [ "$low_ram" != "true" ]; then
                 if [ "$wifionly" != "wifi-only" ]; then
                   start vendor.dataadpl
@@ -138,7 +140,9 @@ case "$baseband" in
             fi
             ;;
         "concurrent")
-            start vendor.dataqti
+            if [ -e /dev/rmnet_ctrl ] || [ -e /dev/rmnet_ctrl0 ]; then
+                start vendor.dataqti
+            fi
             if [ "$low_ram" != "true" ]; then
                 if [ "$wifionly" != "wifi-only" ]; then
                   start vendor.dataadpl

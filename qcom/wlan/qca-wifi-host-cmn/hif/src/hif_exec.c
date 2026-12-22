@@ -962,7 +962,7 @@ hif_check_and_trigger_sys_resume(struct hif_softc *scn, int irq)
 {
 	if (scn->bus_suspended && scn->linkstate_vote) {
 		hif_info_rl("interrupt rcvd:%d trigger sys resume", irq);
-		qdf_pm_system_wakeup();
+		qdf_pm_system_wakeup_irq(irq, "wlan_ce_irq");
 	}
 }
 

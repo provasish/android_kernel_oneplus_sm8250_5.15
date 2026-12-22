@@ -3587,8 +3587,15 @@ int smblib_get_prop_usb_online(struct smb_charger *chg,
 	}
 
 	if (smb5_has_external_mp2650()) {
+		bool sv_active = false;
+
 		if (chg->otg_en) {
 			val->intval = 0;
+			return 0;
+		}
+		oplus_bms_get_fastchg_state(&sv_active, NULL);
+		if (sv_active) {
+			val->intval = 1;
 			return 0;
 		}
 		return smblib_get_prop_usb_present(chg, val);
@@ -3618,6 +3625,16 @@ int smblib_get_usb_online(struct smb_charger *chg,
 			union power_supply_propval *val)
 {
 	int rc;
+
+	if (smb5_has_external_mp2650() && !chg->otg_en) {
+		bool sv_active = false;
+
+		oplus_bms_get_fastchg_state(&sv_active, NULL);
+		if (sv_active) {
+			val->intval = 1;
+			return 0;
+		}
+	}
 
 	rc = smblib_get_prop_usb_online(chg, val);
 	if (!val->intval)

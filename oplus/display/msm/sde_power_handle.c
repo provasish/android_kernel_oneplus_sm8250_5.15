@@ -13,6 +13,7 @@
 #include <linux/slab.h>
 #include <linux/mutex.h>
 #include <linux/of_platform.h>
+#include <linux/regulator/consumer.h>
 
 #include <linux/sde_io_util.h>
 #include <linux/sde_rsc.h>
@@ -345,6 +346,71 @@ err:
 			in_ab_quota, in_ib_quota, rc);
 
 	return rc;
+}
+
+void sde_power_mmcx_keep_get(struct sde_power_handle *phandle)
+{
+	int rc;
+
+	if (!phandle || !phandle->mmcx_keep_vreg)
+		return;
+
+	mutex_lock(&phandle->mmcx_keep_lock);
+	phandle->mmcx_keep_refcnt++;
+	if (!phandle->mmcx_keep_suspended && !phandle->mmcx_keep_active) {
+		rc = regulator_enable(phandle->mmcx_keep_vreg);
+		if (rc)
+			pr_err("mmcx keep enable failed rc=%d\n", rc);
+		else
+			phandle->mmcx_keep_active = true;
+	}
+	mutex_unlock(&phandle->mmcx_keep_lock);
+}
+
+void sde_power_mmcx_keep_put(struct sde_power_handle *phandle)
+{
+	if (!phandle || !phandle->mmcx_keep_vreg)
+		return;
+
+	mutex_lock(&phandle->mmcx_keep_lock);
+	if (phandle->mmcx_keep_refcnt <= 0) {
+		pr_warn("mmcx keep put underflow\n");
+		mutex_unlock(&phandle->mmcx_keep_lock);
+		return;
+	}
+	phandle->mmcx_keep_refcnt--;
+	if (phandle->mmcx_keep_refcnt == 0 && phandle->mmcx_keep_active) {
+		regulator_disable(phandle->mmcx_keep_vreg);
+		phandle->mmcx_keep_active = false;
+	}
+	mutex_unlock(&phandle->mmcx_keep_lock);
+}
+
+void sde_power_mmcx_keep_suspend(struct sde_power_handle *phandle,
+		bool suspend)
+{
+	int rc;
+
+	if (!phandle || !phandle->mmcx_keep_vreg)
+		return;
+
+	mutex_lock(&phandle->mmcx_keep_lock);
+	phandle->mmcx_keep_suspended = suspend;
+	if (suspend) {
+		if (phandle->mmcx_keep_active) {
+			regulator_disable(phandle->mmcx_keep_vreg);
+			phandle->mmcx_keep_active = false;
+		}
+	} else {
+		if (phandle->mmcx_keep_refcnt > 0 && !phandle->mmcx_keep_active) {
+			rc = regulator_enable(phandle->mmcx_keep_vreg);
+			if (rc)
+				pr_err("mmcx keep resume enable failed rc=%d\n", rc);
+			else
+				phandle->mmcx_keep_active = true;
+		}
+	}
+	mutex_unlock(&phandle->mmcx_keep_lock);
 }
 
 int sde_power_data_bus_set_quota(struct sde_power_handle *phandle,
@@ -733,6 +799,16 @@ int sde_power_resource_init(struct platform_device *pdev,
 	phandle->rsc_client_init = false;
 
 	mutex_init(&phandle->phandle_lock);
+	mutex_init(&phandle->mmcx_keep_lock);
+	phandle->mmcx_keep_refcnt = 0;
+	phandle->mmcx_keep_active = false;
+	phandle->mmcx_keep_suspended = false;
+	phandle->mmcx_keep_vreg = devm_regulator_get_optional(&pdev->dev, "mmcx");
+	if (IS_ERR(phandle->mmcx_keep_vreg)) {
+		pr_warn("optional mmcx keep regulator unavailable: %ld\n",
+				PTR_ERR(phandle->mmcx_keep_vreg));
+		phandle->mmcx_keep_vreg = NULL;
+	}
 
 	return rc;
 
@@ -778,6 +854,15 @@ void sde_power_resource_deinit(struct platform_device *pdev,
 		list_del(&curr_event->list);
 	}
 	mutex_unlock(&phandle->phandle_lock);
+
+	mutex_lock(&phandle->mmcx_keep_lock);
+	if (phandle->mmcx_keep_active && phandle->mmcx_keep_vreg) {
+		regulator_disable(phandle->mmcx_keep_vreg);
+		phandle->mmcx_keep_active = false;
+	}
+	phandle->mmcx_keep_refcnt = 0;
+	phandle->mmcx_keep_suspended = false;
+	mutex_unlock(&phandle->mmcx_keep_lock);
 
 	sde_power_bus_unregister(phandle);
 

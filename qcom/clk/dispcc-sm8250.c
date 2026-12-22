@@ -1722,6 +1722,12 @@ static struct qcom_cc_desc disp_cc_sm8250_desc = {
 	.num_critical_clk = ARRAY_SIZE(critical_clk_list),
 };
 
+/*
+ * Legacy 4.19 Kona DT descriptor: omit MDSS_GDSC registration because
+ * gdsc-regulator owns mdss_core_gdsc@af03000 separately. Registering the
+ * same GDSC as an unreferenced genpd leaves af00000.qcom,dispcc-mmcx
+ * permanently enabled after bootloader handoff.
+ */
 static struct qcom_cc_desc disp_cc_kona_desc = {
 	.config = &disp_cc_sm8250_regmap_config,
 	.clks = disp_cc_kona_clocks,
@@ -1730,8 +1736,6 @@ static struct qcom_cc_desc disp_cc_kona_desc = {
 	.num_clk_regulators = ARRAY_SIZE(disp_cc_sm8250_regulators),
 	.resets = disp_cc_sm8250_resets,
 	.num_resets = ARRAY_SIZE(disp_cc_sm8250_resets),
-	.gdscs = disp_cc_sm8250_gdscs,
-	.num_gdscs = ARRAY_SIZE(disp_cc_sm8250_gdscs),
 	.critical_clk_en = critical_clk_list,
 	.num_critical_clk = ARRAY_SIZE(critical_clk_list),
 };

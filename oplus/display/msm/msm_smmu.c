@@ -503,7 +503,7 @@ static int msm_smmu_fault_handler(struct iommu_domain *domain,
 		int flags, void *token)
 {
 	struct msm_smmu_client *client;
-	int rc = -EINVAL;
+	int rc = -ENOSYS;
 
 	if (!token) {
 		DRM_ERROR("Error: token is NULL\n");
