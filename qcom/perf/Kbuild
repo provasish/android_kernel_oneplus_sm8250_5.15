@@ -57,3 +57,6 @@ obj-m += msm_performance.o
 
 obj-m += msm-tsens-driver.o
 msm-tsens-driver-y := msm-tsens.o tsens2xxx.o tsens-dbg.o tsens-calib.o tsens-mtc.o tsens1xxx.o
+
+CFLAGS_sm8250-thermal.o := $(TSENS_FLAGS)
+obj-m += sm8250-thermal.o
