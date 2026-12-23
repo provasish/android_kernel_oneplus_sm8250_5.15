@@ -31499,8 +31499,27 @@ static void msm_routing_pcm_destruct(struct snd_soc_component *component,
 	msm_pcm_routing_hwdep_free(pcm);
 }
 
+/*
+ * The routing mixers have no registers behind them. Without these the core
+ * reports an error for each access, and takes the error code for a register
+ * value with all bits set, so every route starts out connected.
+ */
+static unsigned int msm_routing_read(struct snd_soc_component *component,
+				     unsigned int reg)
+{
+	return 0;
+}
+
+static int msm_routing_write(struct snd_soc_component *component,
+			     unsigned int reg, unsigned int val)
+{
+	return 0;
+}
+
 static struct snd_soc_component_driver msm_soc_routing_component = {
 	.name		= DRV_NAME,
+	.read		= msm_routing_read,
+	.write		= msm_routing_write,
 	.hw_params	= msm_pcm_routing_component_hw_params,
 	.close		= msm_pcm_routing_component_close,
 	.prepare	= msm_pcm_routing_component_prepare,
