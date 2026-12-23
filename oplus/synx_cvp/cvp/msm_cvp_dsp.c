@@ -188,7 +188,7 @@ static int cvp_dsp_rpmsg_probe(struct rpmsg_device *rpdev)
 	uint32_t cdsp_state, cvp_shutdown;
 	uint64_t msg_ptr;
 	uint32_t msg_ptr_len;
-	int srcVM[DEST_VM_NUM] = {VMID_HLOS, VMID_CDSP_Q6};
+	u32 srcVM[DEST_VM_NUM] = {VMID_HLOS, VMID_CDSP_Q6};
 	int destVM[SRC_VM_NUM] = {VMID_HLOS};
 	int destVMperm[SRC_VM_NUM] = { PERM_READ | PERM_WRITE | PERM_EXEC };
 
@@ -292,7 +292,7 @@ int cvp_dsp_send_cmd_hfi_queue(phys_addr_t *phys_addr,
 	struct msm_cvp_core *core;
 	struct cvp_dsp_cmd_msg local_cmd_msg;
 	struct cvp_dsp_apps *me = &gfa_cv;
-	int srcVM[SRC_VM_NUM] = {VMID_HLOS};
+	u32 srcVM[SRC_VM_NUM] = {VMID_HLOS};
 	int destVM[DEST_VM_NUM] = {VMID_HLOS, VMID_CDSP_Q6};
 	int destVMperm[DEST_VM_NUM] = { PERM_READ | PERM_WRITE | PERM_EXEC,
 		PERM_READ | PERM_WRITE | PERM_EXEC };
@@ -430,7 +430,7 @@ int cvp_dsp_shutdown(uint32_t session_flag)
 	struct cvp_dsp_apps *me = &gfa_cv;
 	int err, local_cmd_msg_rsp, timeout;
 	struct cvp_dsp_cmd_msg local_cmd_msg;
-	int srcVM[DEST_VM_NUM] = {VMID_HLOS, VMID_CDSP_Q6};
+	u32 srcVM[DEST_VM_NUM] = {VMID_HLOS, VMID_CDSP_Q6};
 	int destVM[SRC_VM_NUM] = {VMID_HLOS};
 	int destVMperm[SRC_VM_NUM] = { PERM_READ | PERM_WRITE | PERM_EXEC };
 
