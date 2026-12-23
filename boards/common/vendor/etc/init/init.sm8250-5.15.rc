@@ -1,8 +1,11 @@
 # Shared second-stage 5.15 module & bring-up orchestration for OPLUS SM8250.
 # Installed at /vendor/etc/init/init.sm8250-5.15.rc (auto-loaded by init; no
-# vendor init.qcom.rc import required). All actions are gated by
-# property:ro.kernel.version=5.15 so 4.19 / 6.18 boots skip this file cleanly;
-# per-device hardware cohorts are gated by property:ro.boot.prjname=<id>.
+# vendor init.qcom.rc import required). Version gating is performed inside
+# /vendor/bin/vendor_modprobe.sh and the shutdown shell guard rather than via
+# property:ro.kernel.version=5.15, because ro.kernel.version is default_prop
+# and rejected by vendor_init's unexported property trigger check.
+# Per-device hardware cohorts are gated by property:ro.boot.prjname=<id>
+# (bootloader_prop, readable by vendor_init).
 
 service sm8250_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix sm8250_pdc_wakeup sm8250_sleep_stats nxp-nci oplus_nfc horae_shell_temp oplus_bsp_mm_osvelte oplus_bsp_midas oplus_procs_load oplus_freqqos_monitor oplus_bsp_task_cpustats oplus_bsp_sched_assist oplus_schedinfo oplus_bsp_task_load oplus_bsp_frame_boost ua_cpu_ioctl task_overload game_opt oplus_binder_strategy oplus_locking_strategy oplus_bsp_task_sched oplus_bsp_qos_sched oplus_bsp_kswapd_opt oplus_bsp_dynamic_readahead
     disabled
@@ -53,7 +56,7 @@ service sm8250_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/mod
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
-on post-fs && property:ro.kernel.version=5.15
+on post-fs
     exec_start sm8250_input_modules
     exec_start sm8250_cnss_modules
     exec_start sm8250_modem_esoc
@@ -64,39 +67,40 @@ on post-fs && property:ro.kernel.version=5.15
 
 # Device-specific alert slider cohort (6 OnePlus SM8250 models):
 # 19805=8T, 20809=8T TMO, 20828=9R, 19811=8 Pro, 19821=8, 19855=8 TMO
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=19805
+on post-fs && property:ro.boot.prjname=19805
     exec_start sm8250_tri_key_modules
 
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=20809
+on post-fs && property:ro.boot.prjname=20809
     exec_start sm8250_tri_key_modules
 
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=20828
+on post-fs && property:ro.boot.prjname=20828
     exec_start sm8250_tri_key_modules
 
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=19811
+on post-fs && property:ro.boot.prjname=19811
     exec_start sm8250_tri_key_modules
 
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=19821
+on post-fs && property:ro.boot.prjname=19821
     exec_start sm8250_tri_key_modules
 
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=19855
+on post-fs && property:ro.boot.prjname=19855
     exec_start sm8250_tri_key_modules
 
 # Device-specific Samsung S6SY792 touch cohort (2 Realme SM8250 models):
 # 21615=GT Master Explorer, 21619=GT Neo 2
 # Declared after sm8250_input_modules so oplus_bsp_tp_comon is already loaded.
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=21615
+on post-fs && property:ro.boot.prjname=21615
     exec_start sm8250_touch_sec_modules
 
-on post-fs && property:ro.kernel.version=5.15 && property:ro.boot.prjname=21619
+on post-fs && property:ro.boot.prjname=21619
     exec_start sm8250_touch_sec_modules
 
-on post-fs-data && property:ro.kernel.version=5.15
-    wait /sys/devices/platform/soc/b0000000.qcom,cnss-qca6390/fs_ready 5
+on post-fs-data
+    # Avoid 'wait' on 5.15-only sysfs nodes so 6.18 boots never stall:
+    # sm8250_cnss_modules already loaded in post-fs and 988000.i2c probes
+    # during early kernel init (~1.9s).
     write /sys/devices/platform/soc/b0000000.qcom,cnss-qca6390/fs_ready 1
     # Load the camera cohort before 'on boot' runs class_start hal so
     # vendor.camera-provider-2-4 finds /dev/media* on its first launch.
-    wait /sys/devices/platform/soc/988000.i2c 2
     exec_start sm8250_camera_modules
     # qca_cld3_wlan.ko (built with WLAN_CTRL_NAME=wlan) natively creates
     # /dev/wlan; ueventd applies 0660 wifi:wifi + vendor_wlan_device.
@@ -108,11 +112,11 @@ on post-fs-data && property:ro.kernel.version=5.15
 # qrtr_mhi modules must tolerate QCRIL starting before AMSS, so this file
 # carries no qcrild/IMS sequencing.
 
-# Stage 6: shutdown-time cpuidle deep-state gate (zero standby cost)
+# Stage 6: shutdown-time cpuidle deep-state gate (zero standby cost, 5.15 only)
 # Runs via vendor_qti_init_shell because vendor_init lacks file write on
 # sysfs_devices_system_cpu under Enforcing.
-on property:sys.shutdown.requested=* && property:ro.kernel.version=5.15
-    exec u:r:vendor_qti_init_shell:s0 -- /vendor/bin/sh -c "echo 1 > /sys/devices/system/cpu/cpu0/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu1/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu2/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu3/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu4/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu5/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu6/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu7/cpuidle/state1/disable"
+on property:sys.shutdown.requested=*
+    exec u:r:vendor_qti_init_shell:s0 -- /vendor/bin/sh -c "case $(/vendor/bin/uname -r) in 5.15.*) echo 1 > /sys/devices/system/cpu/cpu0/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu1/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu2/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu3/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu4/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu5/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu6/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu7/cpuidle/state1/disable ;; esac"
 
-on shutdown && property:ro.kernel.version=5.15
-    exec u:r:vendor_qti_init_shell:s0 -- /vendor/bin/sh -c "echo 1 > /sys/devices/system/cpu/cpu0/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu1/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu2/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu3/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu4/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu5/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu6/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu7/cpuidle/state1/disable"
+on shutdown
+    exec u:r:vendor_qti_init_shell:s0 -- /vendor/bin/sh -c "case $(/vendor/bin/uname -r) in 5.15.*) echo 1 > /sys/devices/system/cpu/cpu0/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu1/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu2/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu3/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu4/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu5/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu6/cpuidle/state1/disable && echo 1 > /sys/devices/system/cpu/cpu7/cpuidle/state1/disable ;; esac"
