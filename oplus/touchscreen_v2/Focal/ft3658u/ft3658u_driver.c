@@ -1555,14 +1555,29 @@ static int fts_enable_black_gesture(struct chip_data_ft3658u *ts_data,
 static void fts3658u_enable_gesture_mask(void *chip_data, uint32_t enable)
 {
 	struct chip_data_ft3658u *ts_data = (struct chip_data_ft3658u *)chip_data;
-	int config1 = enable ? 0xff : 0;
-	int config2 = enable ? 0xff : 0;
-	int config4 = enable ? 0xff : 0;
 
-	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG1, config1);
-	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG2, config2);
-	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG4, config4);
+	if (enable) {
+		/* apply the requested set, not every gesture */
+		fts_enable_black_gesture(ts_data, true);
+		return;
+	}
+
+	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG1, 0);
+	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG2, 0);
+	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG4, 0);
 	msleep(1);
+}
+
+/*
+ * The core stores the value from double_tap_enable_indep in
+ * gesture_enable_indep only if this op exists. The registers are written by
+ * fts_enable_black_gesture() when the panel enters gesture mode. Without the
+ * stored value every gesture stays enabled, whatever the user has chosen in
+ * the settings.
+ */
+static void fts3658u_set_gesture_state(void *chip_data, int state)
+{
+	TPD_INFO("%s: state=0x%x\n", __func__, state);
 }
 
 static int fts_enable_edge_limit(struct chip_data_ft3658u *ts_data, int enable)
@@ -2444,6 +2459,7 @@ static struct oplus_touchpanel_operations fts_ops = {
 	.health_report              = fts3658u_health_report,
 	.get_gesture_info           = fts3658u_get_gesture_info,
 	.enable_gesture_mask        = fts3658u_enable_gesture_mask,
+	.set_gesture_state          = fts3658u_set_gesture_state,
 	.ftm_process                = fts3658u_ftm_process,
 	.enable_fingerprint         = fts3658u_enable_fingerprint_underscreen,
 	.screenon_fingerprint_info  = fts3658u_screenon_fingerprint_info,
