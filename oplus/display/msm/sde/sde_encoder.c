@@ -3540,6 +3540,18 @@ static void sde_encoder_virt_disable(struct drm_encoder *drm_enc)
 	if (sde_encoder_is_built_in_display(drm_enc) &&
 			msm_is_mode_seamless_poms(&c_state->msm_mode))
 		drm_crtc_vblank_get(sde_enc->crtc);
+
+	/*
+	 * Encoders are disabled before their crtc. When the crtc is going off
+	 * for good, a vblank reference still held by userspace would keep the
+	 * interrupt on and the wait below could only time out, so turn vblank
+	 * off here already. Doing it again in the crtc disable is harmless.
+	 */
+	if (sde_encoder_is_built_in_display(drm_enc) && sde_enc->crtc &&
+			!sde_enc->crtc->state->active &&
+			!msm_is_mode_seamless_poms(&c_state->msm_mode))
+		drm_crtc_vblank_off(sde_enc->crtc);
+
 	/*
 	 * For primary command mode and video mode encoders, execute the
 	 * resource control pre-stop operations before the physical encoders
