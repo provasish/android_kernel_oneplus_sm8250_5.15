@@ -46,7 +46,7 @@ int is_nfc_data_available_for_read(struct nfc_dev *nfc_dev)
 	nfc_dev->nfc_enable_intr(nfc_dev);
 
 	ret = wait_event_interruptible_timeout(nfc_dev->read_wq,
-			!nfc_dev->i2c_dev.irq_enabled,
+			!READ_ONCE(nfc_dev->i2c_dev.irq_enabled),
 			msecs_to_jiffies(MAX_IRQ_WAIT_TIME));
 	return ret;
 }
