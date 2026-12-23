@@ -10,6 +10,8 @@
  *	Andrew F. Davis <afd@ti.com>
  */
 #include <linux/cma.h>
+#include <linux/delay.h>
+#include <linux/sched/signal.h>
 #include <linux/compat.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
@@ -322,6 +324,7 @@ static struct dma_buf *cma_heap_allocate(struct cma_heap *cma_heap,
 	struct page *cma_pages;
 	struct dma_buf *dmabuf;
 	int ret = -ENOMEM;
+	int tries;
 	pgoff_t pg;
 
 	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
@@ -336,7 +339,22 @@ static struct dma_buf *cma_heap_allocate(struct cma_heap *cma_heap,
 	if (align > CONFIG_CMA_ALIGNMENT)
 		align = CONFIG_CMA_ALIGNMENT;
 
-	cma_pages = cma_alloc(cma_heap->cma, pagecount, align, false);
+	/*
+	 * Early in boot pages of the region are often pinned for a moment.
+	 * Try again for up to a quarter of a second before giving up.
+	 */
+	for (tries = 0; ; tries++) {
+		bool last = tries == 5;
+
+		cma_pages = cma_alloc(cma_heap->cma, pagecount, align, !last);
+		if (cma_pages || last)
+			break;
+		if (fatal_signal_pending(current)) {
+			ret = -EINTR;
+			break;
+		}
+		msleep(50);
+	}
 	if (!cma_pages)
 		goto free_buffer;
 
