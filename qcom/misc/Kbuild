@@ -13,3 +13,4 @@ CFLAGS_msm_geni_serial.o := -D__DISABLE_TRACE_MMIO__
 obj-m += msm_geni_serial.o
 obj-m += sensors_ssc.o
 obj-m += panel_event_notifier.o
+obj-m += nvmem_qfprom.o

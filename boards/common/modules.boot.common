@@ -96,6 +96,8 @@ qcom_va_minidump.ko
 boot_mode.ko
 panel_event_notifier.ko
 msm_drm.ko
+# GPU speed bin fuse, has to come before msm_kgsl
+nvmem_qfprom.ko
 msm_kgsl.ko
 
 # IPC / remoteproc / QRTR / MHI core

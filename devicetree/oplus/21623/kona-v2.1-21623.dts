@@ -3,6 +3,7 @@
 #include "../../qcom/kona-v2.1.dtsi"
 #include "../common/kona-v2-gpu-sm8250.dtsi"
 #include "../../qcom/kona-v2.1-gpu.dtsi"
+#include "../realme_common/kona-realme-gpu-bins.dtsi"
 #include "../realme_common/kona-pinctrl-realme.dtsi"
 #include "../realme_common/kona-realme.dtsi"
 #include "kona-21623.dtsi"

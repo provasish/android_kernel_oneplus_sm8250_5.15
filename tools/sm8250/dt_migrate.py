@@ -1809,8 +1809,9 @@ def gate_migrated_dt(root: DTNode, expect_psci_cpuidle: bool = False) -> None:
             raise SystemExit("GATE FAIL: kgsl-3d0 still has 4.19 l3_vote clock")
         if "qcom,bus-table-ddr" not in kgsl.props:
             raise SystemExit("GATE FAIL: kgsl-3d0 missing qcom,bus-table-ddr")
-        if "nvmem-cells" in kgsl.props:
-            raise SystemExit("GATE FAIL: kgsl-3d0 still has nvmem-cells (R12)")
+        if ("nvmem-cells" in kgsl.props
+                and kgsl.props.get("nvmem-cell-names") != '"speed_bin"'):
+            raise SystemExit("GATE FAIL: kgsl-3d0 still has 4.19 nvmem-cells (R12)")
         bins = kgsl.children.get("qcom,gpu-pwrlevel-bins")
         if bins is not None:
             for bname, bnode in bins.children.items():
