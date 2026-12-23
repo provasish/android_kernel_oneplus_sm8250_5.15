@@ -38,10 +38,15 @@
 #define BQ_REG_TTF			0x18
 #define BQ_REG_CC			0x2a
 #define BQ_REG_SOC			0x2c
+#define BQ_REG_SOH			0x2e
 
 #define BQ28Z610_MAC_CELL_EN_ADDR	0x3e
 #define BQ28Z610_MAC_CELL_CMD_DA1	0x0071
+#define BQ28Z610_MAC_CELL_CMD_QMAX	0x0075
 #define BQ28Z610_MAC_CELL_DATA_ADDR	0x40
+
+#define OPLUS_DEFAULT_DESIGN_CAP_MAH	4500
+#define OPLUS_DEFAULT_VBATT_NUM		2
 
 #define BQ_CTRL_DEVICE_TYPE		0x0001
 #define BQ_DEVICE_TYPE_BQ28Z610		0xffa5
@@ -185,6 +190,10 @@ struct oplus_bms_dev {
 	int rm_uah;
 	int fcc_uah;
 	int cycles;
+	int soh;
+	int design_cap_mah;
+	int vbatt_num;
+	bool smart_chg_soh_support;
 	int ttf_s;
 	int tte_s;
 	u16 flags;
@@ -324,6 +333,98 @@ static bool bq_read_2cell_mv_locked(struct oplus_bms_dev *chip, int vpack_mv,
 	return true;
 }
 
+static bool bq_read_zy0603_soh_locked(struct oplus_bms_dev *chip, int *soh_out)
+{
+	struct i2c_client *client = chip->client;
+	u8 tx[3] = {
+		BQ28Z610_MAC_CELL_EN_ADDR,
+		BQ28Z610_MAC_CELL_CMD_QMAX & 0xff,
+		BQ28Z610_MAC_CELL_CMD_QMAX >> 8,
+	};
+	struct i2c_msg wmsg = { .addr = client->addr, .flags = 0, .len = 3, .buf = tx };
+	u8 rx6[6] = { 0 };
+	u8 rx4[4] = { 0 };
+	int qmax1 = 0, qmax2 = 0, total_qmax, soh, rc;
+
+	if (chip->design_cap_mah <= 0)
+		return false;
+
+	rc = i2c_transfer(client->adapter, &wmsg, 1);
+	if (rc != 1)
+		return false;
+
+	usleep_range(1000, 1500);
+
+	rc = bq_read_block(chip, BQ28Z610_MAC_CELL_EN_ADDR, rx6, sizeof(rx6));
+	if (!rc && rx6[0] == (BQ28Z610_MAC_CELL_CMD_QMAX & 0xff) &&
+	    rx6[1] == (BQ28Z610_MAC_CELL_CMD_QMAX >> 8)) {
+		qmax1 = rx6[2] | (rx6[3] << 8);
+		qmax2 = rx6[4] | (rx6[5] << 8);
+	} else {
+		rc = bq_read_block(chip, BQ28Z610_MAC_CELL_DATA_ADDR, rx4, sizeof(rx4));
+		if (rc)
+			return false;
+		qmax1 = rx4[0] | (rx4[1] << 8);
+		qmax2 = rx4[2] | (rx4[3] << 8);
+	}
+
+	if (qmax1 < 500 || qmax1 > 8000 || qmax2 < 500 || qmax2 > 8000)
+		return false;
+
+	total_qmax = qmax1 + qmax2;
+	soh = (total_qmax * 100) / chip->design_cap_mah;
+	*soh_out = clamp(soh, 1, 100);
+	return true;
+}
+
+static bool bq_read_soh_locked(struct oplus_bms_dev *chip, int *soh_out)
+{
+	int val = 0, rc;
+
+	/*
+	 * Stock 4.19 zy602_soh_hardware_defect_avoidance_scheme():
+	 * ZY0603 (0xA5FF) SOH register 0x2E has a hardware defect; compute SOH
+	 * from AltMAC Qmax (0x0075) against DT qcom,batt_capacity_mah first.
+	 */
+	if (chip->device_type == BQ_DEVICE_TYPE_ZY0603 &&
+	    bq_read_zy0603_soh_locked(chip, soh_out))
+		return true;
+
+	rc = bq_read_word(chip, BQ_REG_SOH, &val);
+	if (rc)
+		return false;
+
+	if (val < 0 || val > 120)
+		return false;
+
+	*soh_out = min(val, 100);
+	return true;
+}
+
+static void oplus_bms_parse_batt_dt(struct oplus_bms_dev *chip)
+{
+	struct device_node *smb_np;
+	u32 val;
+
+	chip->design_cap_mah = OPLUS_DEFAULT_DESIGN_CAP_MAH;
+	chip->vbatt_num = of_property_read_bool(chip->dev->of_node, "qcom,batt_bq28z610") ?
+			  OPLUS_DEFAULT_VBATT_NUM : 1;
+	chip->smart_chg_soh_support = false;
+
+	smb_np = of_find_compatible_node(NULL, NULL, "qcom,qpnp-smb5");
+	if (smb_np) {
+		if (!of_property_read_u32(smb_np, "qcom,batt_capacity_mah", &val) &&
+		    val >= 500 && val <= 20000)
+			chip->design_cap_mah = (int)val;
+		if (!of_property_read_u32(smb_np, "qcom,vbatt_num", &val) &&
+		    val >= 1 && val <= 2)
+			chip->vbatt_num = (int)val;
+		chip->smart_chg_soh_support =
+			of_property_read_bool(smb_np, "qcom,smart_chg_soh_support");
+		of_node_put(smb_np);
+	}
+}
+
 static bool bq_valid_soc(int soc)
 {
 	return soc >= 0 && soc <= 100;
@@ -342,7 +443,8 @@ static bool bq_valid_voltage(int uv)
 static int oplus_bms_refresh_locked(struct oplus_bms_dev *chip)
 {
 	int val, rc, errors = 0;
-	int vpack_mv = 0, c1 = 0, c2 = 0;
+	int vpack_mv = 0, c1 = 0, c2 = 0, soh = -1;
+	int cells = chip->vbatt_num > 0 ? chip->vbatt_num : 1;
 	bool cells_ok;
 
 	rc = bq_read_word(chip, BQ_REG_SOC, &val);
@@ -378,19 +480,22 @@ static int oplus_bms_refresh_locked(struct oplus_bms_dev *chip)
 
 	rc = bq_read_word(chip, BQ_REG_RM, &val);
 	if (!rc)
-		chip->rm_uah = val * 1000;
+		chip->rm_uah = val * cells * 1000;
 	else
 		errors++;
 
 	rc = bq_read_word(chip, BQ_REG_FCC, &val);
 	if (!rc)
-		chip->fcc_uah = val * 1000;
+		chip->fcc_uah = val * cells * 1000;
 	else
 		errors++;
 
 	rc = bq_read_word(chip, BQ_REG_CC, &val);
 	if (!rc)
 		chip->cycles = val;
+
+	if (bq_read_soh_locked(chip, &soh))
+		chip->soh = soh;
 
 	rc = bq_read_word(chip, BQ_REG_TTF, &val);
 	if (!rc)
@@ -437,6 +542,10 @@ static int oplus_bms_refresh_locked(struct oplus_bms_dev *chip)
 		chip->snap.cycle_count = chip->cycles;
 		chip->snap.flags = chip->flags;
 		chip->snap.device_type = chip->device_type;
+		chip->snap.soh = chip->soh;
+		chip->snap.design_cap_mah = chip->design_cap_mah;
+		chip->snap.vbatt_num = chip->vbatt_num;
+		chip->snap.smart_chg_soh_support = chip->smart_chg_soh_support;
 
 		chip->has_cache = true;
 		chip->last_refresh_jiffies = jiffies;
@@ -524,7 +633,8 @@ static int oplus_bms_read_channel(struct oplus_bms_dev *chip, int chan, int *val
 		*val = chip->cycles;
 		break;
 	case OPLUS_BMS_CHARGE_FULL_DESIGN:
-		rc = -ENODATA;
+		if (chip->design_cap_mah <= 0) { rc = -ENODATA; break; }
+		*val = chip->design_cap_mah * 1000;
 		break;
 	case OPLUS_BMS_TIME_TO_FULL_NOW:
 		if (chip->ttf_s < 0) { rc = -ENODATA; break; }
@@ -584,6 +694,9 @@ static int oplus_bms_psy_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CHARGE_FULL:
 		chan = OPLUS_BMS_CHARGE_FULL;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
+		chan = OPLUS_BMS_CHARGE_FULL_DESIGN;
+		break;
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
 		chan = OPLUS_BMS_CYCLE_COUNT;
 		break;
@@ -612,6 +725,7 @@ static enum power_supply_property oplus_bms_psy_props[] = {
 	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_TIME_TO_FULL_NOW,
 	POWER_SUPPLY_PROP_PRESENT,
@@ -686,6 +800,7 @@ EXPORT_SYMBOL_GPL(oplus_bms_get_cached_snapshot);
 
 static atomic_t g_bms_sv_active = ATOMIC_INIT(0);
 static atomic_t g_bms_chg_vbus_mv = ATOMIC_INIT(0);
+static atomic_t g_bms_chg_inhibit = ATOMIC_INIT(0);
 
 void oplus_bms_set_fastchg_state(bool sv_active, int chg_vbus_mv)
 {
@@ -702,6 +817,18 @@ void oplus_bms_get_fastchg_state(bool *sv_active, int *chg_vbus_mv)
 		*chg_vbus_mv = atomic_read(&g_bms_chg_vbus_mv);
 }
 EXPORT_SYMBOL_GPL(oplus_bms_get_fastchg_state);
+
+void oplus_bms_set_chg_inhibit(bool inhibited)
+{
+	atomic_set(&g_bms_chg_inhibit, inhibited ? 1 : 0);
+}
+EXPORT_SYMBOL_GPL(oplus_bms_set_chg_inhibit);
+
+bool oplus_bms_get_chg_inhibit(void)
+{
+	return atomic_read(&g_bms_chg_inhibit) != 0;
+}
+EXPORT_SYMBOL_GPL(oplus_bms_get_chg_inhibit);
 
 static int oplus_bms_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
@@ -721,8 +848,9 @@ static int oplus_bms_probe(struct i2c_client *client, const struct i2c_device_id
 		return -ENOMEM;
 	chip->client = client;
 	chip->dev = &client->dev;
-	chip->soc = chip->real_soc = chip->cycles = -1;
+	chip->soc = chip->real_soc = chip->cycles = chip->soh = -1;
 	chip->ttf_s = chip->tte_s = -1;
+	oplus_bms_parse_batt_dt(chip);
 	mutex_init(&chip->lock);
 	i2c_set_clientdata(client, chip);
 
@@ -777,9 +905,10 @@ static int oplus_bms_probe(struct i2c_client *client, const struct i2c_device_id
 		dev_warn(&client->dev, "initial snapshot warm-up failed rc=%d\n", rc);
 	else
 		dev_info(&client->dev,
-			 "initial snapshot soc=%d%% vpack=%dmV cells_valid=%d c1=%dmV c2=%dmV\n",
-			 chip->snap.soc, chip->snap.vpack_mv,
-			 chip->snap.cells_valid ? 1 : 0,
+			 "initial snapshot soc=%d%% soh=%d%% fcc=%duAh design=%dmAh vbatt_num=%d vpack=%dmV cells_valid=%d c1=%dmV c2=%dmV\n",
+			 chip->snap.soc, chip->snap.soh, chip->snap.fcc_uah,
+			 chip->snap.design_cap_mah, chip->snap.vbatt_num,
+			 chip->snap.vpack_mv, chip->snap.cells_valid ? 1 : 0,
 			 chip->snap.cell1_mv, chip->snap.cell2_mv);
 
 	WRITE_ONCE(g_oplus_bms, chip);

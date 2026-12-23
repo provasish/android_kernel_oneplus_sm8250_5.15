@@ -1384,7 +1384,7 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 			union power_supply_propval v = { 0 };
 
 			oplus_bms_get_fastchg_state(&sv_active, &vbus_mv);
-			if (sv_active) {
+			if (sv_active && !oplus_bms_get_chg_inhibit()) {
 				pval->intval = 10000;
 			} else if (vbus_mv > 0) {
 				pval->intval = vbus_mv;

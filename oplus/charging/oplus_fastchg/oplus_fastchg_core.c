@@ -36,7 +36,15 @@ MODULE_PARM_DESC(svooc_max_lvl, "Max RK826 current level index 1..12 (12=6.5A, d
 struct oplus_fastchg_state g_oplus_chg = {
 	.mmi_charging_enable = true,
 	.allow_i2c_reading = true,
-	.chg_up_limit = 100,
+	.up_limit_soc = 100,
+	.up_limit_recharge_soc = 95,
+	.plc_soc_thr = 20,
+	.plc_status = OPLUS_PLC_STATUS_DISABLE,
+	.telem = {
+		.soh = -1,
+		.design_cap_mah = 4500,
+		.vbatt_num = OPLUS_CELL_COUNT,
+	},
 };
 
 static struct class *oplus_chg_class;
@@ -73,6 +81,9 @@ int oplus_chg_read_telemetry_ex(struct oplus_chg_telemetry *t, bool force_sync)
 
 	memset(t, 0, sizeof(*t));
 	memset(&snap, 0, sizeof(snap));
+	t->soh = -1;
+	t->design_cap_mah = 4500;
+	t->vbatt_num = OPLUS_CELL_COUNT;
 
 	bms_rc = force_sync ? oplus_bms_sync_refresh(&snap) :
 			      oplus_bms_get_cached_snapshot(&snap);
@@ -92,6 +103,10 @@ int oplus_chg_read_telemetry_ex(struct oplus_chg_telemetry *t, bool force_sync)
 		t->fcc_uah = snap.fcc_uah;
 		t->rm_uah = snap.rm_uah;
 		t->cycle_count = snap.cycle_count;
+		t->soh = snap.soh;
+		t->design_cap_mah = snap.design_cap_mah > 0 ? snap.design_cap_mah : 4500;
+		t->vbatt_num = snap.vbatt_num > 0 ? snap.vbatt_num : OPLUS_CELL_COUNT;
+		t->smart_chg_soh_support = snap.smart_chg_soh_support;
 		ret_v = 0;
 		ret_t = 0;
 		ret_soc = 0;
@@ -119,6 +134,9 @@ int oplus_chg_read_telemetry_ex(struct oplus_chg_telemetry *t, bool force_sync)
 		if (psy_read_int(bms ? bms : batt, POWER_SUPPLY_PROP_CHARGE_COUNTER, &t->rm_uah))
 			psy_read_int(bms ? bms : batt, POWER_SUPPLY_PROP_CHARGE_NOW, &t->rm_uah);
 		psy_read_int(bms ? bms : batt, POWER_SUPPLY_PROP_CYCLE_COUNT, &t->cycle_count);
+		if (!psy_read_int(bms ? bms : batt, POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN, &val) &&
+		    val > 0)
+			t->design_cap_mah = val / 1000;
 	}
 
 	if (!batt)
@@ -197,6 +215,85 @@ void oplus_chg_kick_monitor_now(void)
 	mod_delayed_work(system_freezable_wq, &oplus_monitor_work, msecs_to_jiffies(100));
 }
 
+bool oplus_chg_is_charging_allowed(void)
+{
+	return READ_ONCE(g_oplus_chg.mmi_charging_enable) &&
+	       !READ_ONCE(g_oplus_chg.up_limit_cutoff) &&
+	       !READ_ONCE(g_oplus_chg.plc_bypass_active);
+}
+
+static void oplus_eval_up_limit_locked(const struct oplus_chg_telemetry *t)
+{
+	if (!g_oplus_chg.up_limit_enable ||
+	    g_oplus_chg.up_limit_soc <= 0 || g_oplus_chg.up_limit_soc >= 100) {
+		g_oplus_chg.up_limit_over_cnt = 0;
+		WRITE_ONCE(g_oplus_chg.up_limit_cutoff, false);
+		return;
+	}
+
+	if (!t->valid)
+		return;
+
+	if (t->soc > g_oplus_chg.up_limit_soc) {
+		g_oplus_chg.up_limit_over_cnt = 0;
+		WRITE_ONCE(g_oplus_chg.up_limit_cutoff, true);
+	} else if (t->soc == g_oplus_chg.up_limit_soc) {
+		if (g_oplus_chg.up_limit_force) {
+			g_oplus_chg.up_limit_over_cnt = OPLUS_CHG_UP_DELAY_COUNT;
+			WRITE_ONCE(g_oplus_chg.up_limit_cutoff, true);
+		} else {
+			if (g_oplus_chg.up_limit_over_cnt < OPLUS_CHG_UP_DELAY_COUNT)
+				g_oplus_chg.up_limit_over_cnt++;
+			if (g_oplus_chg.up_limit_over_cnt >= OPLUS_CHG_UP_DELAY_COUNT)
+				WRITE_ONCE(g_oplus_chg.up_limit_cutoff, true);
+		}
+	} else if (t->soc >= g_oplus_chg.up_limit_recharge_soc) {
+		/* Hysteresis band: hold current cutoff state */
+		g_oplus_chg.up_limit_over_cnt = 0;
+	} else {
+		g_oplus_chg.up_limit_over_cnt = 0;
+		WRITE_ONCE(g_oplus_chg.up_limit_cutoff, false);
+	}
+}
+
+static void oplus_eval_plc_locked(const struct oplus_chg_telemetry *t)
+{
+	bool plugged = t->usb_present || g_oplus_chg.sv_active ||
+		       g_oplus_chg.sv_transition_keep;
+
+	if (!g_oplus_chg.plc_switch) {
+		g_oplus_chg.plc_timeout = false;
+		WRITE_ONCE(g_oplus_chg.plc_bypass_active, false);
+		g_oplus_chg.plc_status = OPLUS_PLC_STATUS_DISABLE;
+		return;
+	}
+
+	if (!plugged) {
+		g_oplus_chg.plc_timeout = false;
+		WRITE_ONCE(g_oplus_chg.plc_bypass_active, false);
+		g_oplus_chg.plc_status = OPLUS_PLC_STATUS_WAIT;
+		return;
+	}
+
+	if (g_oplus_chg.plc_last_feed_jiffies &&
+	    time_after(jiffies, g_oplus_chg.plc_last_feed_jiffies +
+				msecs_to_jiffies(OPLUS_PLC_WATCHDOG_MS))) {
+		g_oplus_chg.plc_timeout = true;
+		WRITE_ONCE(g_oplus_chg.plc_bypass_active, false);
+		g_oplus_chg.plc_status = OPLUS_PLC_STATUS_TIMEOUT;
+		return;
+	}
+
+	g_oplus_chg.plc_timeout = false;
+	if (t->valid && t->soc >= g_oplus_chg.plc_soc_thr) {
+		WRITE_ONCE(g_oplus_chg.plc_bypass_active, true);
+		g_oplus_chg.plc_status = OPLUS_PLC_STATUS_ENABLE;
+	} else {
+		WRITE_ONCE(g_oplus_chg.plc_bypass_active, false);
+		g_oplus_chg.plc_status = OPLUS_PLC_STATUS_WAIT;
+	}
+}
+
 void oplus_chg_sync_bms_state(void)
 {
 	int vbus_mv = 0;
@@ -213,6 +310,7 @@ void oplus_chg_sync_bms_state(void)
 				    g_oplus_chg.sv_ing ||
 				    g_oplus_chg.sv_transition_keep,
 				    vbus_mv);
+	oplus_bms_set_chg_inhibit(!oplus_chg_is_charging_allowed());
 }
 
 /* ---------------- JEITA / Thermal / 2S Safety Policy ---------------- */
@@ -263,11 +361,7 @@ static void oplus_apply_mp2650_policy(const struct oplus_chg_telemetry *t)
 		notify |= BIT(2); /* bat_ovp / cell_imbalance */
 	}
 
-	if (!g_oplus_chg.mmi_charging_enable)
-		allow_chg = false;
-
-	if (g_oplus_chg.chg_up_limit > 0 && g_oplus_chg.chg_up_limit < 100 &&
-	    t->soc >= g_oplus_chg.chg_up_limit)
+	if (!oplus_chg_is_charging_allowed())
 		allow_chg = false;
 
 	g_oplus_chg.notify_code = notify;
@@ -348,7 +442,10 @@ static void oplus_apply_mp2650_policy(const struct oplus_chg_telemetry *t)
 static void oplus_monitor_work_fn(struct work_struct *work)
 {
 	struct oplus_chg_telemetry t;
-	int prev_proto;
+	int prev_proto, prev_plc_status;
+	bool prev_allowed, now_allowed;
+	bool need_abort = false;
+	const char *abort_reason = NULL;
 
 	if (atomic_read(&oplus_unloading) || atomic_read(&oplus_suspending))
 		return;
@@ -361,15 +458,33 @@ static void oplus_monitor_work_fn(struct work_struct *work)
 	oplus_chg_read_telemetry_ex(&t, false);
 	mutex_lock(&g_oplus_chg.lock);
 	prev_proto = g_oplus_chg.protocol_type;
+	prev_plc_status = g_oplus_chg.plc_status;
+	prev_allowed = oplus_chg_is_charging_allowed();
 	g_oplus_chg.telem = t;
+	oplus_eval_up_limit_locked(&t);
+	oplus_eval_plc_locked(&t);
+	now_allowed = oplus_chg_is_charging_allowed();
+	if (!now_allowed && (g_oplus_chg.sv_active || g_oplus_chg.sv_ing)) {
+		need_abort = true;
+		abort_reason = g_oplus_chg.plc_bypass_active ? "plc_bypass" :
+			       g_oplus_chg.up_limit_cutoff ? "chg_up_limit" :
+			       "mmi_disable";
+	}
 	oplus_apply_mp2650_policy(&t);
 	mutex_unlock(&g_oplus_chg.lock);
+
+	if (need_abort)
+		oplus_rk826_abort_fastchg(abort_reason);
 
 	oplus_rk826_evaluate_switch(&t);
 	oplus_chg_sync_bms_state();
 
-	if (prev_proto != g_oplus_chg.protocol_type)
+	if (prev_proto != g_oplus_chg.protocol_type ||
+	    prev_plc_status != g_oplus_chg.plc_status ||
+	    prev_allowed != now_allowed) {
 		oplus_chg_notify_hal_uevent();
+		oplus_chg_notify_psy_changed();
+	}
 
 	if (!atomic_read(&oplus_unloading) && !atomic_read(&oplus_suspending))
 		queue_delayed_work(system_freezable_wq, &oplus_monitor_work,
@@ -491,6 +606,46 @@ static ssize_t battery_cc_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(battery_cc);
 
+static ssize_t battery_soh_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	int soh = g_oplus_chg.telem.soh;
+
+	if (soh < 0) {
+		struct oplus_bms_snapshot snap;
+
+		if (!oplus_bms_get_cached_snapshot(&snap) && snap.valid)
+			soh = snap.soh;
+	}
+	return sysfs_emit(buf, "%d\n", soh);
+}
+static DEVICE_ATTR_RO(battery_soh);
+
+static ssize_t design_capacity_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	int cap = g_oplus_chg.telem.design_cap_mah;
+
+	if (cap <= 0) {
+		struct oplus_bms_snapshot snap;
+
+		if (!oplus_bms_get_cached_snapshot(&snap) && snap.valid &&
+		    snap.design_cap_mah > 0)
+			cap = snap.design_cap_mah;
+		else
+			cap = 4500;
+	}
+	return sysfs_emit(buf, "%d\n", cap);
+}
+static DEVICE_ATTR_RO(design_capacity);
+
+static ssize_t smartchg_soh_support_show(struct device *dev,
+					 struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", g_oplus_chg.telem.smart_chg_soh_support ? 1 : 0);
+}
+static DEVICE_ATTR_RO(smartchg_soh_support);
+
 static ssize_t battery_notify_code_show(struct device *dev,
 					struct device_attribute *attr, char *buf)
 {
@@ -515,6 +670,8 @@ static ssize_t mmi_charging_enable_store(struct device *dev,
 	g_oplus_chg.mmi_charging_enable = (val != 0);
 	if (!g_oplus_chg.mmi_charging_enable)
 		oplus_rk826_abort_fastchg("mmi_disable");
+	oplus_chg_sync_bms_state();
+	oplus_chg_notify_psy_changed();
 	oplus_chg_kick_monitor_now();
 	return count;
 }
@@ -585,6 +742,9 @@ static struct attribute *oplus_battery_attrs[] = {
 	&dev_attr_battery_fcc.attr,
 	&dev_attr_battery_rm.attr,
 	&dev_attr_battery_cc.attr,
+	&dev_attr_battery_soh.attr,
+	&dev_attr_design_capacity.attr,
+	&dev_attr_smartchg_soh_support.attr,
 	&dev_attr_battery_notify_code.attr,
 	&dev_attr_mmi_charging_enable.attr,
 	&dev_attr_cool_down.attr,
@@ -785,18 +945,80 @@ static DEVICE_ATTR_RW(boot_completed);
 static ssize_t chg_up_limit_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%d\n", g_oplus_chg.chg_up_limit);
+	return sysfs_emit(buf, "%d,%d,%d,%d,%d\n",
+			  g_oplus_chg.up_limit_enable ? 1 : 0,
+			  g_oplus_chg.up_limit_soc,
+			  g_oplus_chg.up_limit_force ? 1 : 0,
+			  g_oplus_chg.up_limit_recharge_soc,
+			  g_oplus_chg.up_limit_callname);
 }
 
 static ssize_t chg_up_limit_store(struct device *dev,
 				  struct device_attribute *attr,
 				  const char *buf, size_t count)
 {
-	int val = 100;
+	int p[5] = { 0, 100, 0, 95, 0 };
+	char kbuf[128];
+	char *cur, *tok;
+	int n = 0;
+	bool need_abort = false;
+	size_t len = min(count, sizeof(kbuf) - 1);
 
-	if (kstrtoint(buf, 0, &val))
+	memcpy(kbuf, buf, len);
+	kbuf[len] = '\0';
+	cur = strim(kbuf);
+	if (!*cur)
 		return -EINVAL;
-	g_oplus_chg.chg_up_limit = clamp(val, 50, 100);
+
+	if (strchr(cur, ',')) {
+		while ((tok = strsep(&cur, ",")) != NULL && n < 5) {
+			tok = strim(tok);
+			if (!*tok)
+				return -EINVAL;
+			if (kstrtoint(tok, 10, &p[n]))
+				return -EINVAL;
+			n++;
+		}
+		if (n < 2)
+			return -EINVAL;
+		if (n < 4)
+			p[3] = clamp(p[1] - 5, 50, p[1]);
+	} else {
+		int single = 100;
+
+		if (kstrtoint(cur, 10, &single))
+			return -EINVAL;
+		single = clamp(single, 50, 100);
+		p[0] = (single < 100) ? 1 : 0;
+		p[1] = single;
+		p[2] = 1;
+		p[3] = (single > 55) ? (single - 5) : 50;
+		p[4] = 0;
+	}
+
+	mutex_lock(&g_oplus_chg.lock);
+	g_oplus_chg.up_limit_enable = (p[0] == 1);
+	g_oplus_chg.up_limit_soc = clamp(p[1], 50, 100);
+	g_oplus_chg.up_limit_force = (p[2] != 0);
+	g_oplus_chg.up_limit_recharge_soc = clamp(p[3], 50, g_oplus_chg.up_limit_soc);
+	g_oplus_chg.up_limit_callname = p[4];
+	g_oplus_chg.up_limit_over_cnt = 0;
+	oplus_eval_up_limit_locked(&g_oplus_chg.telem);
+	need_abort = g_oplus_chg.up_limit_cutoff &&
+		     (g_oplus_chg.sv_active || g_oplus_chg.sv_ing);
+	pr_info("oplus_fastchg: chg_up_limit en=%d limit=%d force=%d rechg=%d call=%d cutoff=%d\n",
+		g_oplus_chg.up_limit_enable ? 1 : 0,
+		g_oplus_chg.up_limit_soc,
+		g_oplus_chg.up_limit_force ? 1 : 0,
+		g_oplus_chg.up_limit_recharge_soc,
+		g_oplus_chg.up_limit_callname,
+		g_oplus_chg.up_limit_cutoff ? 1 : 0);
+	mutex_unlock(&g_oplus_chg.lock);
+
+	if (need_abort)
+		oplus_rk826_abort_fastchg("chg_up_limit");
+	oplus_chg_sync_bms_state();
+	oplus_chg_notify_psy_changed();
 	oplus_chg_kick_monitor_now();
 	return count;
 }
@@ -809,18 +1031,24 @@ static ssize_t chg_diag_show(struct device *dev,
 	const struct oplus_chg_telemetry *t = &g_oplus_chg.telem;
 
 	len += scnprintf(buf + len, PAGE_SIZE - len,
-		"oplus_fastchg: valid=%d soc=%d%% vpack=%dmV vcell=%dmV (cells_ok=%d c1=%dmV c2=%dmV diff=%dmV) "
+		"oplus_fastchg: valid=%d soc=%d%% soh=%d%% fcc=%dmAh rm=%dmAh design=%dmAh vpack=%dmV vcell=%dmV (cells_ok=%d c1=%dmV c2=%dmV diff=%dmV) "
 		"ibatt=%dmA temp=%d(0.1C) usb_present=%d usb_online=%d usb_type=%d pc=%d vbus_pmic=%dmV\n",
-		t->valid ? 1 : 0, t->soc, t->vpack_mv, t->vcell_mv,
+		t->valid ? 1 : 0, t->soc, t->soh, t->fcc_uah / 1000, t->rm_uah / 1000,
+		t->design_cap_mah, t->vpack_mv, t->vcell_mv,
 		t->cells_valid ? 1 : 0, t->cell1_mv, t->cell2_mv, t->cell_diff_mv,
 		t->ibatt_ma, t->temp_deci, t->usb_present, t->usb_online, t->usb_type,
 		t->pc_port_online, t->usb_vbus_mv);
 	len += scnprintf(buf + len, PAGE_SIZE - len,
-		"hal: tech=%d proto=%d fast_chg_type=0x%x adapter_mw=%d ui_mw=%d mmi_en=%d notify=0x%x\n",
+		"hal: tech=%d proto=%d fast_chg_type=0x%x adapter_mw=%d ui_mw=%d mmi_en=%d notify=0x%x "
+		"up_limit=%d(%d/%d,cut=%d) plc=%d(sw=%d,thr=%d,act=%d)\n",
 		g_oplus_chg.vooc_project ? g_oplus_chg.vooc_project : OPLUS_VOOC_PROJECT_65W_2S,
 		g_oplus_chg.protocol_type, g_oplus_chg.fast_chg_type,
 		g_oplus_chg.adapter_power_mw, g_oplus_chg.ui_power_mw,
-		g_oplus_chg.mmi_charging_enable ? 1 : 0, g_oplus_chg.notify_code);
+		g_oplus_chg.mmi_charging_enable ? 1 : 0, g_oplus_chg.notify_code,
+		g_oplus_chg.up_limit_enable ? 1 : 0, g_oplus_chg.up_limit_soc,
+		g_oplus_chg.up_limit_recharge_soc, g_oplus_chg.up_limit_cutoff ? 1 : 0,
+		g_oplus_chg.plc_status, g_oplus_chg.plc_switch ? 1 : 0,
+		g_oplus_chg.plc_soc_thr, g_oplus_chg.plc_bypass_active ? 1 : 0);
 	len += oplus_mp2650_dump_summary(buf + len, PAGE_SIZE - len);
 	len += oplus_da9313_dump_summary(buf + len, PAGE_SIZE - len);
 	len += oplus_rk826_dump_summary(buf + len, PAGE_SIZE - len);
@@ -831,9 +1059,87 @@ static DEVICE_ATTR_RO(chg_diag);
 static ssize_t plc_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "0\n");
+	return sysfs_emit(buf, "status=%d\nswitch=%d\nsoc=%d\ncallname=%d\n",
+			  g_oplus_chg.plc_status,
+			  g_oplus_chg.plc_switch ? 1 : 0,
+			  g_oplus_chg.plc_soc_thr,
+			  g_oplus_chg.plc_callname);
 }
-static DEVICE_ATTR_RO(plc);
+
+static ssize_t plc_store(struct device *dev,
+			 struct device_attribute *attr,
+			 const char *buf, size_t count)
+{
+	char kbuf[128];
+	char *cur, *tok;
+	bool parsed = false;
+	bool need_abort = false;
+	size_t len = min(count, sizeof(kbuf) - 1);
+
+	memcpy(kbuf, buf, len);
+	kbuf[len] = '\0';
+	cur = strim(kbuf);
+	if (!*cur)
+		return -EINVAL;
+
+	mutex_lock(&g_oplus_chg.lock);
+	while ((tok = strsep(&cur, "|, ")) != NULL) {
+		char *eq;
+		int val = 0;
+
+		tok = strim(tok);
+		if (!*tok)
+			continue;
+		/* Strip optional Battery.apk "1+" prefix if written directly */
+		if (strncmp(tok, "1+", 2) == 0)
+			tok += 2;
+		eq = strchr(tok, '=');
+		if (!eq)
+			continue;
+		*eq++ = '\0';
+		if (kstrtoint(strim(eq), 10, &val))
+			continue;
+
+		if (strcmp(tok, "switch") == 0) {
+			g_oplus_chg.plc_switch = (val != 0);
+			g_oplus_chg.plc_timeout = false;
+			if (g_oplus_chg.plc_switch)
+				g_oplus_chg.plc_last_feed_jiffies = jiffies;
+			parsed = true;
+		} else if (strcmp(tok, "soc") == 0) {
+			g_oplus_chg.plc_soc_thr = clamp(val, 20, 95);
+			parsed = true;
+		} else if (strcmp(tok, "callname") == 0) {
+			g_oplus_chg.plc_callname = val;
+			parsed = true;
+		}
+	}
+
+	if (!parsed) {
+		mutex_unlock(&g_oplus_chg.lock);
+		return -EINVAL;
+	}
+
+	oplus_eval_plc_locked(&g_oplus_chg.telem);
+	need_abort = g_oplus_chg.plc_bypass_active &&
+		     (g_oplus_chg.sv_active || g_oplus_chg.sv_ing);
+	pr_info("oplus_fastchg: plc sw=%d thr=%d call=%d status=%d bypass=%d\n",
+		g_oplus_chg.plc_switch ? 1 : 0,
+		g_oplus_chg.plc_soc_thr,
+		g_oplus_chg.plc_callname,
+		g_oplus_chg.plc_status,
+		g_oplus_chg.plc_bypass_active ? 1 : 0);
+	mutex_unlock(&g_oplus_chg.lock);
+
+	if (need_abort)
+		oplus_rk826_abort_fastchg("plc_bypass");
+	oplus_chg_sync_bms_state();
+	oplus_chg_notify_hal_uevent();
+	oplus_chg_notify_psy_changed();
+	oplus_chg_kick_monitor_now();
+	return count;
+}
+static DEVICE_ATTR_RW(plc);
 
 static struct attribute *oplus_common_attrs[] = {
 	&dev_attr_adapter_power.attr,
@@ -1029,6 +1335,7 @@ static void __exit oplus_fastchg_module_exit(void)
 	oplus_da9313_exit();
 	cancel_delayed_work_sync(&oplus_monitor_work);
 	oplus_bms_set_fastchg_state(false, 0);
+	oplus_bms_set_chg_inhibit(false);
 	oplus_destroy_charger_proc();
 	oplus_destroy_oplus_chg_sysfs();
 	pr_info("oplus_fastchg: unloaded\n");
