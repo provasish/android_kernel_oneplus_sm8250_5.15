@@ -7,7 +7,7 @@ the modules and AnyKernel3 itself.
 |---|---|
 | `anykernel.sh`, `banner` | AnyKernel3 setup: device check and kernel command line |
 | `modules.load` | Modules the first-stage init loads from the boot ramdisk, in order |
-| `modules.list` | Wi-Fi, Bluetooth, camera, and extra heat sensor modules, loaded by `kernel/eld_modules.c` once `/data` is mounted |
+| `modules.list` | Wi-Fi, Bluetooth, camera, extra heat sensor and scheduler modules, loaded by `kernel/eld_modules.c` once `/data` is mounted |
 | `eld/install.sh` | Puts the helper scripts on `/data/adb` while flashing |
 | `eld/fix_media.sh` | Repairs shared-storage access, so photos and screenshots can be saved |
 | `eld/load_cam.sh` | Runs after boot: stops services this kernel cannot support, then runs `fix_media.sh` |

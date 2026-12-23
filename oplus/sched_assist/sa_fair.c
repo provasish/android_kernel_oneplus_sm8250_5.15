@@ -502,7 +502,7 @@ bool set_ux_task_to_prefer_cpu_before(struct task_struct *task, int *orig_target
 
 	if (!invalid_target) {
 		orig_rq = cpu_rq(*orig_target_cpu);
-		orig_orq = (struct oplus_rq *) orig_rq->android_oem_data1;
+		orig_orq = get_oplus_rq(orig_rq);
 		orig_cls_id = topology_physical_package_id(*orig_target_cpu);
 	}
 	if (!invalid_target && !test_task_ux(orig_rq->curr) && !orq_has_ux_tasks(orig_orq) && !orig_rq->rt.rt_nr_running
@@ -527,7 +527,7 @@ retry:
 		&ux_cputopo.sched_cls[cls_nr].cpus);
 	for_each_cpu(cpu, &search_cpus) {
 		rq = cpu_rq(cpu);
-		orq = (struct oplus_rq *) rq->android_oem_data1;
+		orq = get_oplus_rq(rq);
 
 		if (cls_nr == 0 && !task_fits_capacity(task, rq->cpu_capacity))
 			break;

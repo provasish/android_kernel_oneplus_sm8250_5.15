@@ -17,3 +17,4 @@ msm-cvp.ko
 horae_shell_temp.ko
 bcl-sensors.ko
 qmi-ts-sensors.ko
+oplus_bsp_sched_assist.ko
