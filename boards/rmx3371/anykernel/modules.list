@@ -14,3 +14,6 @@ leds-qpnp-flash-v2.ko
 synx-driver.ko
 camera.ko
 msm-cvp.ko
+horae_shell_temp.ko
+bcl-sensors.ko
+qmi-ts-sensors.ko

@@ -60,3 +60,8 @@ msm-tsens-driver-y := msm-tsens.o tsens2xxx.o tsens-dbg.o tsens-calib.o tsens-mt
 
 CFLAGS_sm8250-thermal.o := $(TSENS_FLAGS)
 obj-m += sm8250-thermal.o
+
+obj-m += bcl-sensors.o
+
+obj-m += qmi-ts-sensors.o
+qmi-ts-sensors-y := qmi-ts-core.o thermal_sensor_service_v01.o
