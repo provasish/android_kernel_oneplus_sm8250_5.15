@@ -1503,8 +1503,66 @@ static void fts3658u_main_register_read(struct seq_file *s, void *chip_data)
 static int fts_enable_black_gesture(struct chip_data_ft3658u *ts_data,
                                     bool enable)
 {
-	TPD_INFO("MODE_GESTURE, write 0xD0=%d", enable);
-	return touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_EN, enable);
+	int i = 0;
+	int ret = 0;
+	int config1 = 0xff;
+	int config2 = 0xff;
+	int config4 = 0xff;
+	int state = ts_data->ts ? ts_data->ts->gesture_enable_indep : 0;
+
+	if (ts_data->ts && ts_data->ts->black_gesture_indep_support && state) {
+		if (enable) {
+			SET_GESTURE_BIT(state, RIGHT2LEFT_SWIP, config1, 0)
+			SET_GESTURE_BIT(state, LEFT2RIGHT_SWIP, config1, 1)
+			SET_GESTURE_BIT(state, DOWN2UP_SWIP, config1, 2)
+			SET_GESTURE_BIT(state, UP2DOWN_SWIP, config1, 3)
+			SET_GESTURE_BIT(state, DOU_TAP, config1, 4)
+			SET_GESTURE_BIT(state, DOU_SWIP, config1, 5)
+			SET_GESTURE_BIT(state, SINGLE_TAP, config1, 7)
+			SET_GESTURE_BIT(state, CIRCLE_GESTURE, config2, 0)
+			SET_GESTURE_BIT(state, W_GESTURE, config2, 1)
+			SET_GESTURE_BIT(state, M_GESTRUE, config2, 2)
+			SET_GESTURE_BIT(state, RIGHT_VEE, config4, 1)
+			SET_GESTURE_BIT(state, LEFT_VEE, config4, 2)
+			SET_GESTURE_BIT(state, DOWN_VEE, config4, 3)
+			SET_GESTURE_BIT(state, UP_VEE, config4, 4)
+		} else {
+			config1 = 0;
+			config2 = 0;
+			config4 = 0;
+		}
+	}
+
+	TPD_INFO("MODE_GESTURE, write 0xD0=%d cfg=(0x%x,0x%x,0x%x)", enable,
+		 config1, config2, config4);
+
+	if (enable) {
+		for (i = 0; i < 5; i++) {
+			touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG1, config1);
+			touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG2, config2);
+			touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG4, config4);
+			ret = touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_EN, enable);
+			msleep(1);
+			if (touch_i2c_read_byte(ts_data->client, FTS_REG_GESTURE_EN) == 1)
+				break;
+		}
+	} else {
+		ret = touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_EN, enable);
+	}
+	return ret;
+}
+
+static void fts3658u_enable_gesture_mask(void *chip_data, uint32_t enable)
+{
+	struct chip_data_ft3658u *ts_data = (struct chip_data_ft3658u *)chip_data;
+	int config1 = enable ? 0xff : 0;
+	int config2 = enable ? 0xff : 0;
+	int config4 = enable ? 0xff : 0;
+
+	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG1, config1);
+	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG2, config2);
+	touch_i2c_write_byte(ts_data->client, FTS_REG_GESTURE_CONFIG4, config4);
+	msleep(1);
 }
 
 static int fts_enable_edge_limit(struct chip_data_ft3658u *ts_data, int enable)
@@ -2385,6 +2443,7 @@ static struct oplus_touchpanel_operations fts_ops = {
 	.get_touch_points           = fts3658u_get_touch_points,
 	.health_report              = fts3658u_health_report,
 	.get_gesture_info           = fts3658u_get_gesture_info,
+	.enable_gesture_mask        = fts3658u_enable_gesture_mask,
 	.ftm_process                = fts3658u_ftm_process,
 	.enable_fingerprint         = fts3658u_enable_fingerprint_underscreen,
 	.screenon_fingerprint_info  = fts3658u_screenon_fingerprint_info,
