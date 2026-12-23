@@ -715,6 +715,15 @@ int cam_vfe_top_ver3_process_cmd(void *device_priv, uint32_t cmd_type,
 	case CAM_ISP_HW_CMD_APPLY_CLK_BW_UPDATE:
 		rc = cam_vfe_top_apply_clk_bw_update(&top_priv->top_common, cmd_args, arg_size);
 		break;
+	case CAM_ISP_HW_CMD_QUERY_CAP: {
+		struct cam_isp_hw_cap *ife_cap = (struct cam_isp_hw_cap *)cmd_args;
+
+		ife_cap->num_perf_counters = 0;
+		break;
+	}
+	case CAM_ISP_HW_CMD_IFE_DEBUG_CFG:
+		/* VFE480 (ver3) has no top perf_counters; bus_ver3 handles prefetch cfg */
+		break;
 	default:
 		rc = -EINVAL;
 		CAM_ERR(CAM_ISP, "Error, Invalid cmd:%d", cmd_type);
