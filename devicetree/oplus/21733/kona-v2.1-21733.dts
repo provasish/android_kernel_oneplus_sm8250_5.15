@@ -6,6 +6,7 @@
 #include "../realme_common/kona-realme-gpu-bins.dtsi"
 #include "../realme_common/kona-pinctrl-realme.dtsi"
 #include "../realme_common/kona-realme.dtsi"
+#include "../realme_common/kona-realme-cpu-sleep.dtsi"
 #include "../21623/kona-21623.dtsi"
 #include "../../qcom/kona-515-sync-state.dtsi"
 #include "kona-21733-515-fixups.dtsi"
