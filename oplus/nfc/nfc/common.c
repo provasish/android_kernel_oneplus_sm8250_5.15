@@ -493,12 +493,14 @@ int nfc_dev_flush(struct file *pfile, fl_owner_t id)
 	 * release blocked user thread waiting for pending read during close
 	 */
 	if (!mutex_trylock(&nfc_dev->read_mutex)) {
-		nfc_dev->release_read = true;
+		WRITE_ONCE(nfc_dev->release_read, true);
 		nfc_dev->nfc_disable_intr(nfc_dev);
 		wake_up(&nfc_dev->read_wq);
+		if (nfc_dev->interface == PLATFORM_IF_I2C)
+			wake_up_all(&nfc_dev->i2c_dev.pm_wq);
 		pr_debug("%s: waiting for release of blocked read\n", __func__);
 		mutex_lock(&nfc_dev->read_mutex);
-		nfc_dev->release_read = false;
+		WRITE_ONCE(nfc_dev->release_read, false);
 	} else {
 		pr_debug("%s: read thread already released\n", __func__);
 	}
