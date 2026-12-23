@@ -1527,9 +1527,8 @@ static int oplus_devinfo_probe(struct platform_device *pdev)
 		smem_size = ALIGN4(struct sensor_info);
 		rc = qcom_smem_alloc(QCOM_SMEM_HOST_ANY, SMEM_SENSOR, smem_size);
 		if (rc < 0 && rc != -EEXIST) {
-				pr_err("%s smem_alloc fail\n", __func__);
-				rc = -EFAULT;
-				return rc;
+				pr_err("%s smem_alloc fail %d\n", __func__, rc);
+				return rc == -EPROBE_DEFER ? rc : -EFAULT;
 		}
 
 		smem_size = 0;
