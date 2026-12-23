@@ -1276,6 +1276,12 @@ int sde_connector_pre_kickoff(struct drm_connector *connector)
 
 	if (c_conn->connector_type == DRM_MODE_CONNECTOR_DSI)
 		display->queue_cmd_waits = false;
+
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+	if (!rc && c_conn->connector_type == DRM_MODE_CONNECTOR_DSI &&
+	    oplus_ofp_legacy_is_enabled())
+		oplus_ofp_legacy_update_hbm(connector);
+#endif
 end:
 	return rc;
 }

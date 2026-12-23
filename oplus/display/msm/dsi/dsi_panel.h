@@ -434,6 +434,8 @@ struct dsi_panel {
 	bool is_secondary;
 #ifdef OPLUS_FEATURE_DISPLAY
 	bool need_power_on_backlight;
+	struct oplus_brightness_alpha *ba_seq;
+	int ba_count;
 	struct oplus_brightness_alpha *dc_ba_seq;
 	int dc_ba_count;
 	struct dsi_panel_oplus_privite oplus_priv;

@@ -551,6 +551,12 @@ struct sde_crtc_state {
 	uint32_t cwb_enc_mask;
 	uint32_t cached_cwb_enc_mask;
 	struct sde_hw_dim_layer dim_layer[SDE_MAX_DIM_LAYERS];
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+	bool fingerprint_mode;
+	bool fingerprint_pressed;
+	bool fp_dim_layer_active;
+	struct sde_hw_dim_layer fp_dim_layer;
+#endif
 	uint32_t num_ds;
 	uint32_t num_ds_enabled;
 	struct sde_hw_ds_cfg ds_cfg[SDE_MAX_DS_COUNT];

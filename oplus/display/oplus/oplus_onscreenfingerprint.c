@@ -72,12 +72,24 @@ static DEFINE_MUTEX(oplus_ofp_lock);
 static bool oplus_ofp_legacy_fod_panel = false;
 static unsigned int oplus_ofp_last_notifier_chain_value = OPLUS_OFP_UI_DISAPPEAR;
 
+static int legacy_hbm_on_delay_us = 0;
+module_param(legacy_hbm_on_delay_us, int, 0644);
+MODULE_PARM_DESC(legacy_hbm_on_delay_us, "Extra legacy FOD HBM_ON post delay in us beyond DT post_wait_ms (default: 0)");
+
+static int legacy_hbm_off_delay_us = 0;
+module_param(legacy_hbm_off_delay_us, int, 0644);
+MODULE_PARM_DESC(legacy_hbm_off_delay_us, "Extra legacy FOD HBM_OFF post delay in us beyond DT post_wait_ms (default: 0)");
+
 /* -------------------- extern -------------------- */
 /* extern params */
 extern bool is_pvt_panel;
 extern bool g_oplus_send_fps_code;
+extern int oplus_underbrightness_alpha;
+extern int oplus_panel_alpha;
+extern u32 oplus_last_backlight;
 
 /* extern functions */
+static int oplus_ofp_set_hbm_state(bool hbm_state);
 
 /* -------------------- oplus_ofp_params -------------------- */
 static int oplus_ofp_set_display_id(unsigned int display_id)
@@ -159,6 +171,144 @@ static int oplus_ofp_fp_type_compatible_mode_config(void)
 	return 0;
 }
 
+static int oplus_ofp_legacy_parse_fod_lut(struct dsi_panel *panel)
+{
+	struct dsi_parser_utils *utils = &panel->utils;
+	struct oplus_brightness_alpha *seq;
+	const u32 *arr;
+	u32 *arr_32;
+	u32 length = 0, count = 0;
+	int i, rc;
+
+	arr = utils->get_property(utils->data, "oplus,dsi-fod-brightness", &length);
+	if (!arr)
+		return -EINVAL;
+
+	length /= sizeof(u32);
+	if (!length || (length & 1)) {
+		OFP_ERR("[%s] oplus,dsi-fod-brightness invalid u32 count=%u\n",
+			panel->name, length);
+		return -EINVAL;
+	}
+
+	arr_32 = kcalloc(length, sizeof(u32), GFP_KERNEL);
+	if (!arr_32)
+		return -ENOMEM;
+
+	rc = utils->read_u32_array(utils->data, "oplus,dsi-fod-brightness",
+				   arr_32, length);
+	if (rc) {
+		kfree(arr_32);
+		return rc;
+	}
+
+	count = length / 2;
+	seq = kcalloc(count, sizeof(*seq), GFP_KERNEL);
+	if (!seq) {
+		kfree(arr_32);
+		return -ENOMEM;
+	}
+
+	for (i = 0; i < count; i++) {
+		seq[i].brightness = arr_32[i * 2];
+		seq[i].alpha = arr_32[i * 2 + 1];
+	}
+	kfree(arr_32);
+
+	kfree(panel->ba_seq);
+	panel->ba_seq = seq;
+	panel->ba_count = count;
+	OFP_INFO("[%s] parsed legacy fod LUT (%u pts: [%u->%u .. %u->%u])\n",
+		 panel->name, count, seq[0].brightness, seq[0].alpha,
+		 seq[count - 1].brightness, seq[count - 1].alpha);
+	return 0;
+}
+
+bool oplus_ofp_legacy_is_enabled(void)
+{
+	return oplus_ofp_legacy_fod_panel;
+}
+
+bool oplus_ofp_legacy_get_fp_press(void)
+{
+	struct oplus_ofp_params *p = oplus_ofp_get_params(oplus_ofp_display_id);
+
+	return p ? READ_ONCE(p->fp_press) : false;
+}
+
+unsigned int oplus_ofp_legacy_get_dimlayer_hbm(void)
+{
+	struct oplus_ofp_params *p = oplus_ofp_get_params(oplus_ofp_display_id);
+
+	return p ? READ_ONCE(p->dimlayer_hbm) : 0;
+}
+
+int oplus_ofp_legacy_get_fod_alpha(void)
+{
+	struct dsi_display *display = oplus_display_get_current_display();
+	struct oplus_ofp_params *p = oplus_ofp_get_params(oplus_ofp_display_id);
+	struct oplus_brightness_alpha *lut;
+	int count, i, bl, alpha;
+
+	if (!display || !display->panel || !p)
+		return 0;
+	if (oplus_panel_alpha)
+		return clamp(oplus_panel_alpha, 0, 255);
+	if (p->hbm_mode)
+		return 0;
+
+	lut = display->panel->ba_seq;
+	count = display->panel->ba_count;
+	if (!lut || count <= 0)
+		return 0;
+
+	bl = display->panel->bl_config.bl_level;
+	if (bl <= 1 && oplus_last_backlight > 1)
+		bl = oplus_last_backlight;
+
+	for (i = 0; i < count; i++) {
+		if (lut[i].brightness >= bl)
+			break;
+	}
+
+	if (i == 0)
+		alpha = lut[0].alpha;
+	else if (i >= count)
+		alpha = lut[count - 1].alpha;
+	else if (lut[i].brightness == lut[i - 1].brightness)
+		alpha = lut[i].alpha;
+	else
+		alpha = oplus_interpolate(bl,
+					  lut[i - 1].brightness,
+					  lut[i].brightness,
+					  lut[i - 1].alpha,
+					  lut[i].alpha);
+
+	return clamp(alpha, 0, 255);
+}
+
+bool oplus_ofp_legacy_backlight_filter(struct dsi_panel *panel, u32 bl_lvl)
+{
+	if (!oplus_ofp_legacy_fod_panel || !panel)
+		return false;
+
+	if (!oplus_ofp_get_hbm_state())
+		return false;
+
+	if (!bl_lvl) {
+		oplus_ofp_set_hbm_state(false);
+		oplus_underbrightness_alpha = 0;
+		return false;
+	}
+
+	oplus_last_backlight = bl_lvl;
+	if (oplus_ofp_legacy_get_dimlayer_hbm() || oplus_ofp_legacy_get_fp_press())
+		oplus_underbrightness_alpha = oplus_ofp_legacy_get_fod_alpha();
+	OFP_DEBUG("legacy HBM active: filter bl=%u alpha=%d\n",
+		  bl_lvl, oplus_underbrightness_alpha);
+	return true;
+}
+
 /* get fp_type value from panel dtsi */
 int oplus_ofp_init(void *dsi_panel)
 {
@@ -212,9 +362,10 @@ int oplus_ofp_init(void *dsi_panel)
 		if (utils->read_bool(utils->data, "oplus,dsi-fod-brightness")
 				&& !strcmp(panel->type, "primary")) {
 			oplus_ofp_legacy_fod_panel = true;
+			oplus_ofp_legacy_parse_fod_lut(panel);
 			p_oplus_ofp_params->uiready_event_wq = create_singlethread_workqueue("uiready_event_0");
 			INIT_WORK(&p_oplus_ofp_params->uiready_event_work, oplus_ofp_uiready_event_work_handler);
-			OFP_INFO("legacy fod panel detected: isolated fp_press HBM + uiready enabled\n");
+			OFP_INFO("legacy fod panel detected: LUT dim_alpha + HW dim_layer + pre_kickoff HBM enabled\n");
 		}
 	} else {
 		p_oplus_ofp_params->fp_type = value;
@@ -834,6 +985,14 @@ static int oplus_ofp_panel_cmd_set_nolock(void *dsi_panel, enum dsi_cmd_set_type
 		rc = -EINVAL;
 		OFP_DEBUG("should not send cmd sets if panel is not initialized\n");
 		goto error;
+	}
+
+	if (type == DSI_CMD_HBM_OFF && oplus_ofp_legacy_fod_panel &&
+	    panel->bl_config.bl_level > 0 && panel->oplus_priv.vendor_name &&
+	    !strcmp(panel->oplus_priv.vendor_name, "AMB655X")) {
+		/* Match stock 4.19 AMB655X HBM exit: pre-write normal 0x51 before 53 20 */
+		oplus_ofp_set_hbm_state(false);
+		dsi_panel_set_backlight(panel, panel->bl_config.bl_level);
 	}
 
 	OPLUS_OFP_TRACE_BEGIN("dsi_panel_tx_cmd_set");
@@ -3981,7 +4140,8 @@ int oplus_ofp_set_dimlayer_hbm(void *buf)
 
 	OFP_DEBUG("start\n");
 
-	if (!oplus_ofp_is_supported() || oplus_ofp_oled_capacitive_is_enabled() || oplus_ofp_ultrasonic_is_enabled()) {
+	if (!oplus_ofp_legacy_fod_panel &&
+	    (!oplus_ofp_is_supported() || oplus_ofp_oled_capacitive_is_enabled() || oplus_ofp_ultrasonic_is_enabled())) {
 		OFP_DEBUG("no need to set dimlayer hbm\n");
 		return 0;
 	}
@@ -3994,6 +4154,12 @@ int oplus_ofp_set_dimlayer_hbm(void *buf)
 	OPLUS_OFP_TRACE_BEGIN("oplus_ofp_set_dimlayer_hbm");
 
 	p_oplus_ofp_params->dimlayer_hbm = *dimlayer_hbm;
+	if (oplus_ofp_legacy_fod_panel) {
+		if (*dimlayer_hbm || p_oplus_ofp_params->fp_press)
+			oplus_underbrightness_alpha = oplus_ofp_legacy_get_fod_alpha();
+		else
+			oplus_underbrightness_alpha = 0;
+	}
 	OFP_INFO("dimlayer_hbm:%u\n", p_oplus_ofp_params->dimlayer_hbm);
 	OPLUS_OFP_TRACE_INT("oplus_ofp_dimlayer_hbm", p_oplus_ofp_params->dimlayer_hbm);
 
@@ -4036,7 +4202,8 @@ ssize_t oplus_ofp_set_dimlayer_hbm_attr(struct kobject *obj,
 
 	OFP_DEBUG("start\n");
 
-	if (!oplus_ofp_is_supported() || oplus_ofp_oled_capacitive_is_enabled() || oplus_ofp_ultrasonic_is_enabled()) {
+	if (!oplus_ofp_legacy_fod_panel &&
+	    (!oplus_ofp_is_supported() || oplus_ofp_oled_capacitive_is_enabled() || oplus_ofp_ultrasonic_is_enabled())) {
 		OFP_DEBUG("no need to set dimlayer hbm\n");
 		return count;
 	}
@@ -4051,6 +4218,12 @@ ssize_t oplus_ofp_set_dimlayer_hbm_attr(struct kobject *obj,
 	sscanf(buf, "%u", &dimlayer_hbm);
 
 	p_oplus_ofp_params->dimlayer_hbm = dimlayer_hbm;
+	if (oplus_ofp_legacy_fod_panel) {
+		if (dimlayer_hbm || p_oplus_ofp_params->fp_press)
+			oplus_underbrightness_alpha = oplus_ofp_legacy_get_fod_alpha();
+		else
+			oplus_underbrightness_alpha = 0;
+	}
 	OFP_INFO("dimlayer_hbm:%u\n", p_oplus_ofp_params->dimlayer_hbm);
 	OPLUS_OFP_TRACE_INT("oplus_ofp_dimlayer_hbm", p_oplus_ofp_params->dimlayer_hbm);
 
@@ -4084,6 +4257,101 @@ ssize_t oplus_ofp_get_dimlayer_hbm_attr(struct kobject *obj,
 	return sprintf(buf, "%u\n", p_oplus_ofp_params->dimlayer_hbm);
 }
 
+static void oplus_ofp_legacy_queue_uiready_locked(struct oplus_ofp_params *p, bool ready)
+{
+	unsigned int val = ready ? OPLUS_OFP_UI_READY : OPLUS_OFP_UI_DISAPPEAR;
+
+	p->notifier_chain_value = val;
+	if (oplus_ofp_last_notifier_chain_value != val &&
+	    !IS_ERR_OR_NULL(p->uiready_event_wq)) {
+		OFP_INFO("legacy fp_press queue UI_%s\n", ready ? "READY" : "DISAPPEAR");
+		oplus_ofp_last_notifier_chain_value = val;
+		queue_work(p->uiready_event_wq, &p->uiready_event_work);
+	}
+}
+
+int oplus_ofp_legacy_update_hbm(struct drm_connector *connector)
+{
+	struct sde_connector *c_conn;
+	struct drm_crtc *crtc;
+	struct dsi_display *display;
+	struct dsi_panel *panel;
+	struct oplus_ofp_params *p = oplus_ofp_get_params(oplus_ofp_display_id);
+	bool want_hbm, cur_hbm;
+	int rc = 0, delay_us;
+	u32 cur_vblank;
+
+	if (!oplus_ofp_legacy_fod_panel || !connector || !p)
+		return 0;
+	if (p->hbm_mode)
+		return 0;
+
+	c_conn = to_sde_connector(connector);
+	if (!c_conn || c_conn->connector_type != DRM_MODE_CONNECTOR_DSI)
+		return 0;
+	if (!c_conn->encoder || !c_conn->encoder->crtc || !c_conn->encoder->crtc->state)
+		return 0;
+
+	display = c_conn->display;
+	if (!display || !display->panel || !dsi_panel_initialized(display->panel))
+		return 0;
+
+	panel = display->panel;
+	if (panel->power_mode == SDE_MODE_DPMS_OFF) {
+		if (oplus_ofp_get_hbm_state()) {
+			oplus_ofp_set_hbm_state(false);
+			oplus_underbrightness_alpha = 0;
+		}
+		return 0;
+	}
+
+	crtc = c_conn->encoder->crtc;
+	want_hbm = to_sde_crtc_state(crtc->state)->fingerprint_mode;
+
+	mutex_lock(&oplus_ofp_lock);
+	cur_hbm = oplus_ofp_get_hbm_state();
+	if (want_hbm == cur_hbm) {
+		mutex_unlock(&oplus_ofp_lock);
+		return 0;
+	}
+
+	if (want_hbm) {
+		if (drm_crtc_vblank_get(crtc) == 0) {
+			cur_vblank = drm_crtc_vblank_count(crtc);
+			wait_event_timeout(*drm_crtc_vblank_waitqueue(crtc),
+					   cur_vblank != drm_crtc_vblank_count(crtc),
+					   msecs_to_jiffies(20));
+			drm_crtc_vblank_put(crtc);
+		}
+		rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_ON);
+		if (rc) {
+			OFP_ERR("legacy pre_kickoff DSI_CMD_HBM_ON failed, rc=%d\n", rc);
+		} else {
+			delay_us = clamp(READ_ONCE(legacy_hbm_on_delay_us), 0, 50000);
+			if (delay_us > 0)
+				usleep_range(delay_us, delay_us + 200);
+			OFP_INFO("legacy HBM_ENTER bl=%u alpha=%d delay=%dus fp=%d\n",
+				 panel->bl_config.bl_level, oplus_underbrightness_alpha,
+				 delay_us, p->fp_press ? 1 : 0);
+			if (p->fp_press)
+				oplus_ofp_legacy_queue_uiready_locked(p, true);
+		}
+	} else {
+		rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_OFF);
+		if (rc) {
+			OFP_ERR("legacy pre_kickoff DSI_CMD_HBM_OFF failed, rc=%d\n", rc);
+		} else {
+			delay_us = clamp(READ_ONCE(legacy_hbm_off_delay_us), 0, 50000);
+			if (delay_us > 0)
+				usleep_range(delay_us, delay_us + 100);
+			OFP_INFO("legacy HBM_EXIT bl=%u delay=%dus\n",
+				 panel->bl_config.bl_level, delay_us);
+		}
+	}
+	mutex_unlock(&oplus_ofp_lock);
+	return rc;
+}
+
 static void oplus_ofp_legacy_fp_press_sync(struct oplus_ofp_params *p_oplus_ofp_params, bool pressed)
 {
 	struct dsi_display *display = oplus_display_get_current_display();
@@ -4094,30 +4362,30 @@ static void oplus_ofp_legacy_fp_press_sync(struct oplus_ofp_params *p_oplus_ofp_
 
 	mutex_lock(&oplus_ofp_lock);
 	if (pressed) {
-		if (display && display->panel && dsi_panel_initialized(display->panel)) {
-			if (!oplus_ofp_get_hbm_state()) {
-				rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_ON);
-				if (rc)
-					OFP_ERR("legacy fp_press DSI_CMD_HBM_ON failed, rc=%d\n", rc);
+		/*
+		 * On bright-screen lockscreen (dimlayer_hbm=1), pre_kickoff owns
+		 * synchronized HBM_ON + HW dim_layer commit so the screen never
+		 * flashes at peak HBM brightness. Fall back to direct HBM_ON only
+		 * for screen-off/AOD unlocks where dimlayer_hbm wasn't preheated.
+		 */
+		if (p_oplus_ofp_params->dimlayer_hbm) {
+			if (oplus_ofp_get_hbm_state())
+				oplus_ofp_legacy_queue_uiready_locked(p_oplus_ofp_params, true);
+		} else {
+			oplus_underbrightness_alpha = oplus_ofp_legacy_get_fod_alpha();
+			if (display && display->panel && dsi_panel_initialized(display->panel)) {
+				if (!oplus_ofp_get_hbm_state()) {
+					rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_ON);
+					if (rc)
+						OFP_ERR("legacy fp_press DSI_CMD_HBM_ON failed, rc=%d\n", rc);
+				}
+				usleep_range(20000, 22000);
 			}
-			usleep_range(20000, 22000);
-		}
-		p_oplus_ofp_params->notifier_chain_value = OPLUS_OFP_UI_READY;
-		if (oplus_ofp_last_notifier_chain_value != OPLUS_OFP_UI_READY
-				&& !IS_ERR_OR_NULL(p_oplus_ofp_params->uiready_event_wq)) {
-			OFP_INFO("legacy fp_press queue UI_READY\n");
-			oplus_ofp_last_notifier_chain_value = OPLUS_OFP_UI_READY;
-			queue_work(p_oplus_ofp_params->uiready_event_wq, &p_oplus_ofp_params->uiready_event_work);
+			oplus_ofp_legacy_queue_uiready_locked(p_oplus_ofp_params, true);
 		}
 	} else {
-		p_oplus_ofp_params->notifier_chain_value = OPLUS_OFP_UI_DISAPPEAR;
-		if (oplus_ofp_last_notifier_chain_value != OPLUS_OFP_UI_DISAPPEAR
-				&& !IS_ERR_OR_NULL(p_oplus_ofp_params->uiready_event_wq)) {
-			OFP_INFO("legacy fp_press queue UI_DISAPPEAR\n");
-			oplus_ofp_last_notifier_chain_value = OPLUS_OFP_UI_DISAPPEAR;
-			queue_work(p_oplus_ofp_params->uiready_event_wq, &p_oplus_ofp_params->uiready_event_work);
-		}
-		if (oplus_ofp_get_hbm_state()) {
+		oplus_ofp_legacy_queue_uiready_locked(p_oplus_ofp_params, false);
+		if (!p_oplus_ofp_params->dimlayer_hbm && oplus_ofp_get_hbm_state()) {
 			if (display && display->panel && dsi_panel_initialized(display->panel)) {
 				rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_OFF);
 				if (rc)
@@ -4125,6 +4393,7 @@ static void oplus_ofp_legacy_fp_press_sync(struct oplus_ofp_params *p_oplus_ofp_
 			} else {
 				oplus_ofp_set_hbm_state(false);
 			}
+			oplus_underbrightness_alpha = 0;
 		}
 	}
 	mutex_unlock(&oplus_ofp_lock);
