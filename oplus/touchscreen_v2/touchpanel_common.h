@@ -1490,6 +1490,7 @@ void input_report_key_oplus(struct touchpanel_data *ts, unsigned int code,
 void esd_handle_switch(struct esd_information *esd_info, bool on);
 void clear_view_touchdown_flag(unsigned int tp_index);
 void tp_touch_btnkey_release(unsigned int tp_index);
+void tp_aod_tap_gesture_written(struct touchpanel_data *ts);
 extern int tp_util_get_vendor(struct hw_resource *hw_res,
 			      struct panel_info *panel_data);
 extern bool tp_judge_ic_match(char *tp_ic_name);
