@@ -1033,6 +1033,53 @@ fail:
 	return  ret;
 }
 
+/* Returns 0 if the DSP did not confirm the end of the stream in time */
+static int msm_pcm_wait_eos(struct snd_pcm_runtime *runtime,
+			    struct msm_audio *prtd)
+{
+	uint32_t timeout;
+
+	/* determine timeout length */
+	if (runtime->frame_bits == 0 || runtime->rate == 0) {
+		timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
+	} else {
+		timeout = (runtime->period_size *
+				CMD_EOS_TIMEOUT_MULTIPLIER) /
+				((runtime->frame_bits / 8) *
+				 runtime->rate);
+		if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
+			timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
+	}
+	pr_debug("%s: CMD_EOS timeout is %d\n", __func__, timeout);
+
+	return wait_event_timeout(the_locks.eos_wait,
+				  !test_bit(CMD_EOS, &prtd->cmd_pending),
+				  timeout);
+}
+
+/*
+ * The DSP confirms an EOS only once the backend has played it. Since the
+ * core closes the backends before the frontend, waiting in close is too
+ * late: do it here, the backends are still running.
+ */
+static int msm_component_hw_free(struct snd_soc_component *component,
+				 struct snd_pcm_substream *substream)
+{
+	struct msm_audio *prtd = substream->runtime->private_data;
+
+	if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK ||
+	    !prtd || !prtd->audio_client ||
+	    !test_bit(CMD_EOS, &prtd->cmd_pending))
+		return 0;
+
+	if (!msm_pcm_wait_eos(substream->runtime, prtd)) {
+		pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
+		       __func__, prtd->cmd_pending);
+		clear_bit(CMD_EOS, &prtd->cmd_pending);
+	}
+	return 0;
+}
+
 static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -1041,7 +1088,6 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 	struct snd_soc_component *component =
 			snd_soc_rtdcom_lookup(soc_prtd, DRV_NAME);
 	struct msm_plat_data *pdata;
-	uint32_t timeout;
 	int dir = 0;
 	int ret = 0;
 
@@ -1070,22 +1116,7 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 			if (pdata->perf_mode == LOW_LATENCY_PCM_MODE)
 				apr_end_rx_rt(prtd->audio_client->apr);
 		}
-		/* determine timeout length */
-		if (runtime->frame_bits == 0 || runtime->rate == 0) {
-			timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		} else {
-			timeout = (runtime->period_size *
-					CMD_EOS_TIMEOUT_MULTIPLIER) /
-					((runtime->frame_bits / 8) *
-					 runtime->rate);
-			if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
-				timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		}
-		pr_debug("%s: CMD_EOS timeout is %d\n", __func__, timeout);
-
-		ret = wait_event_timeout(the_locks.eos_wait,
-					 !test_bit(CMD_EOS, &prtd->cmd_pending),
-					 timeout);
+		ret = msm_pcm_wait_eos(runtime, prtd);
 		if (!ret)
 			pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
 			       __func__, prtd->cmd_pending);
@@ -3092,6 +3123,7 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.close		= msm_component_close,
 	.ioctl		= msm_component_ioctl,
 	.hw_params	= msm_component_hw_params,
+	.hw_free	= msm_component_hw_free,
 	.prepare	= msm_component_prepare,
 	.trigger	= msm_component_trigger,
 	.pointer	= msm_component_pointer,
