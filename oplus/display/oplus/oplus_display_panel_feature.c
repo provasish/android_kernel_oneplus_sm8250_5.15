@@ -453,6 +453,10 @@ void oplus_panel_update_backlight(struct dsi_panel *panel,
 		if (oplus_ofp_backlight_filter(panel, bl_lvl)) {
 			return;
 		}
+	} else if (oplus_ofp_legacy_is_enabled()) {
+		if (oplus_ofp_legacy_backlight_filter(panel, bl_lvl)) {
+			return;
+		}
 	}
 #endif /* OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT */
 	SDE_ATRACE_BEGIN("oplus_panel_update_backlight");

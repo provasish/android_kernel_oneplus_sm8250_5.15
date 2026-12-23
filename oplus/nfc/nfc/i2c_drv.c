@@ -65,7 +65,7 @@ int i2c_disable_irq(struct nfc_dev *dev)
 	spin_lock_irqsave(&dev->i2c_dev.irq_enabled_lock, flags);
 	if (dev->i2c_dev.irq_enabled) {
 		disable_irq_nosync(dev->i2c_dev.client->irq);
-		dev->i2c_dev.irq_enabled = false;
+		WRITE_ONCE(dev->i2c_dev.irq_enabled, false);
 	}
 	spin_unlock_irqrestore(&dev->i2c_dev.irq_enabled_lock, flags);
 
@@ -86,7 +86,7 @@ int i2c_enable_irq(struct nfc_dev *dev)
 
 	spin_lock_irqsave(&dev->i2c_dev.irq_enabled_lock, flags);
 	if (!dev->i2c_dev.irq_enabled) {
-		dev->i2c_dev.irq_enabled = true;
+		WRITE_ONCE(dev->i2c_dev.irq_enabled, true);
 		enable_irq(dev->i2c_dev.client->irq);
 	}
 	spin_unlock_irqrestore(&dev->i2c_dev.irq_enabled_lock, flags);
@@ -108,6 +108,56 @@ static irqreturn_t i2c_irq_handler(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
+int nfc_i2c_pm_get(struct nfc_dev *nfc_dev, int timeout_ms, bool nonblock,
+		   bool is_read)
+{
+	struct i2c_dev *i2c_dev = &nfc_dev->i2c_dev;
+	unsigned long deadline = timeout_ms > 0 ?
+		jiffies + msecs_to_jiffies(timeout_ms) : 0;
+
+	for (;;) {
+		down_read(&i2c_dev->pm_rwsem);
+		if (!i2c_dev->suspended)
+			return 0;
+		up_read(&i2c_dev->pm_rwsem);
+
+		if (nonblock)
+			return -EAGAIN;
+
+		if (is_read && READ_ONCE(nfc_dev->release_read))
+			return -EINTR;
+
+		if (timeout_ms > 0) {
+			long rem = (long)(deadline - jiffies);
+			long ret;
+
+			if (rem <= 0)
+				return -ETIMEDOUT;
+			ret = wait_event_interruptible_timeout(
+				i2c_dev->pm_wq,
+				!READ_ONCE(i2c_dev->suspended) ||
+				(is_read && READ_ONCE(nfc_dev->release_read)),
+				rem);
+			if (ret == 0)
+				return -ETIMEDOUT;
+			if (ret < 0)
+				return ret;
+		} else {
+			int ret = wait_event_interruptible(
+				i2c_dev->pm_wq,
+				!READ_ONCE(i2c_dev->suspended) ||
+				(is_read && READ_ONCE(nfc_dev->release_read)));
+			if (ret)
+				return ret;
+		}
+	}
+}
+
+void nfc_i2c_pm_put(struct nfc_dev *nfc_dev)
+{
+	up_read(&nfc_dev->i2c_dev.pm_rwsem);
+}
+
 int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 {
 	int ret;
@@ -127,15 +177,12 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 	if (!gpio_get_value(nfc_gpio->irq)) {
 		while (1) {
 			ret = 0;
-			if (!i2c_dev->irq_enabled) {
-				i2c_dev->irq_enabled = true;
-				enable_irq(i2c_dev->client->irq);
-			}
+			i2c_enable_irq(nfc_dev);
 			if (!gpio_get_value(nfc_gpio->irq)) {
 				if (timeout) {
 					ret = wait_event_interruptible_timeout(
 						nfc_dev->read_wq,
-						!i2c_dev->irq_enabled,
+						!READ_ONCE(i2c_dev->irq_enabled),
 						msecs_to_jiffies(timeout));
 					if (ret <= 0) {
 						pr_err("%s: timeout error\n",
@@ -145,7 +192,7 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 				} else {
 					ret = wait_event_interruptible(
 						nfc_dev->read_wq,
-						!i2c_dev->irq_enabled);
+						!READ_ONCE(i2c_dev->irq_enabled));
 					if (ret) {
 						pr_err("%s: err wakeup of wq\n",
 						       __func__);
@@ -179,8 +226,16 @@ int i2c_read(struct nfc_dev *nfc_dev, char *buf, size_t count, int timeout)
 	}
 
 	memset(buf, 0x00, count);
+	ret = nfc_i2c_pm_get(nfc_dev, timeout, false, true);
+	if (ret) {
+		if (READ_ONCE(nfc_dev->release_read))
+			return 0;
+		pr_err("%s: wait for resume failed %d\n", __func__, ret);
+		goto err;
+	}
 	/* Read data */
 	ret = i2c_master_recv(nfc_dev->i2c_dev.client, buf, count);
+	nfc_i2c_pm_put(nfc_dev);
 	NFCLOG_IPC(nfc_dev, false, "%s of %d bytes, ret %d", __func__, count,
 								ret);
 	if (ret <= 0) {
@@ -250,7 +305,15 @@ int i2c_write(struct nfc_dev *nfc_dev, const char *buf, size_t count,
 	}
 
 	for (retry_cnt = 1; retry_cnt <= max_retry_cnt; retry_cnt++) {
+		ret = nfc_i2c_pm_get(nfc_dev, NCI_CMD_RSP_TIMEOUT_MS, false,
+				     false);
+		if (ret) {
+			pr_err("%s: wait for resume failed %d\n", __func__,
+			       ret);
+			return ret;
+		}
 		ret = i2c_master_send(nfc_dev->i2c_dev.client, buf, count);
+		nfc_i2c_pm_put(nfc_dev);
 		NFCLOG_IPC(nfc_dev, false, "%s ret %d", __func__, ret);
 		if (ret <= 0) {
 			pr_warn("%s: write failed ret(%d), maybe in standby\n",
@@ -281,7 +344,12 @@ ssize_t nfc_i2c_dev_read(struct file *filp, char __user *buf, size_t count,
 		count = MAX_NCI_BUFFER_SIZE;
 
 	if (filp->f_flags & O_NONBLOCK) {
-		ret = i2c_master_recv(nfc_dev->i2c_dev.client, nfc_dev->read_kbuf, count);
+		ret = nfc_i2c_pm_get(nfc_dev, 0, true, true);
+		if (ret == 0) {
+			ret = i2c_master_recv(nfc_dev->i2c_dev.client,
+					      nfc_dev->read_kbuf, count);
+			nfc_i2c_pm_put(nfc_dev);
+		}
 		pr_debug("%s: NONBLOCK read ret = %d\n", __func__, ret);
 	} else {
 		ret = i2c_read(nfc_dev, nfc_dev->read_kbuf, count, 0);
@@ -430,6 +498,9 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	mutex_init(&nfc_dev->write_mutex);
 	mutex_init(&nfc_dev->dev_ref_mutex);
 	spin_lock_init(&i2c_dev->irq_enabled_lock);
+	init_rwsem(&i2c_dev->pm_rwsem);
+	init_waitqueue_head(&i2c_dev->pm_wq);
+	i2c_dev->suspended = false;
 	ret = nfc_misc_register(nfc_dev, &nfc_i2c_dev_fops, DEV_COUNT,
 				NFC_CHAR_DEV_NAME, CLASS_NAME);
 	if (ret) {
@@ -438,7 +509,7 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	}
 	/* interrupt initializations */
 	pr_info("%s: requesting IRQ %d\n", __func__, client->irq);
-	i2c_dev->irq_enabled = true;
+	WRITE_ONCE(i2c_dev->irq_enabled, true);
 	ret = request_irq(client->irq, i2c_irq_handler, IRQF_TRIGGER_HIGH,
 			  client->name, nfc_dev);
 	if (ret) {
@@ -548,19 +619,30 @@ int nfc_i2c_dev_suspend(struct device *device)
 	struct i2c_client *client = to_i2c_client(device);
 	struct nfc_dev *nfc_dev = i2c_get_clientdata(client);
 	struct i2c_dev *i2c_dev = NULL;
+	unsigned long flags;
+	bool irq_enabled;
+
 	if (!nfc_dev) {
 		pr_err("%s: device doesn't exist anymore\n", __func__);
 		return -ENODEV;
 	}
 	i2c_dev = &nfc_dev->i2c_dev;
 
-	NFCLOG_IPC(nfc_dev, false, "%s: irq_enabled = %d", __func__,
-							i2c_dev->irq_enabled);
+	down_write(&i2c_dev->pm_rwsem);
+	spin_lock_irqsave(&i2c_dev->irq_enabled_lock, flags);
+	irq_enabled = i2c_dev->irq_enabled;
+	spin_unlock_irqrestore(&i2c_dev->irq_enabled_lock, flags);
 
-	if (device_may_wakeup(&client->dev) && i2c_dev->irq_enabled) {
+	NFCLOG_IPC(nfc_dev, false, "%s: irq_enabled = %d", __func__,
+							irq_enabled);
+
+	if (device_may_wakeup(&client->dev) && irq_enabled) {
 		if (!enable_irq_wake(client->irq))
 			i2c_dev->irq_wake_up = true;
 	}
+	WRITE_ONCE(i2c_dev->suspended, true);
+	up_write(&i2c_dev->pm_rwsem);
+
 	pr_debug("%s: irq_wake_up = %d", __func__, i2c_dev->irq_wake_up);
 	return 0;
 }
@@ -579,10 +661,15 @@ int nfc_i2c_dev_resume(struct device *device)
 	NFCLOG_IPC(nfc_dev, false, "%s: irq_wake_up = %d", __func__,
 							i2c_dev->irq_wake_up);
 
+	down_write(&i2c_dev->pm_rwsem);
 	if (device_may_wakeup(&client->dev) && i2c_dev->irq_wake_up) {
 		if (!disable_irq_wake(client->irq))
 			i2c_dev->irq_wake_up = false;
 	}
+	WRITE_ONCE(i2c_dev->suspended, false);
+	up_write(&i2c_dev->pm_rwsem);
+	wake_up_all(&i2c_dev->pm_wq);
+
 	pr_debug("%s: irq_wake_up = %d", __func__, i2c_dev->irq_wake_up);
 	return 0;
 }

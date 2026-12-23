@@ -4,6 +4,7 @@ LINUXINCLUDE := -I$(src)/include -I$(src)/include/uapi $(LINUXINCLUDE)
 ccflags-y += -I$(src)/synx/include \
 	-DCONFIG_MSM_GLOBAL_SYNX_MODULE=1 \
 	-DCONFIG_MSM_CVP_V4L2=1 -DCONFIG_QCOM_MDT_LOADER=1 \
+	-DCONFIG_QCOM_SECURE_BUFFER_MODULE=1 \
 	-DSMEM_IMAGE_VERSION_TABLE=469 -DLLCC_CVPFW=32 \
 	-DOPLUS_FEATURE_CAMERA_COMMON=1 \
 	-Wno-unused-function -Wno-unused-variable -Wno-format

@@ -21,4 +21,3 @@ OPLUS_FEATURE_PXLW_IRIS5       ?= no
 
 OPLUS_CAMERA_UAPI_PROFILE      ?= auto
 OPLUS_VENDOR_INIT_RC           ?= init.sm8250-5.15.rc
-OPLUS_VENDOR_WLAN_SCRIPT       ?= sm8250-wlan-ready.sh

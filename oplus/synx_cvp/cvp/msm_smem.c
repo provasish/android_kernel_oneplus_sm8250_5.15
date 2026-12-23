@@ -262,6 +262,7 @@ int msm_cvp_smem_map_dma_buf(struct msm_cvp_inst *inst,
 	temp = (u32)iova;
 	if ((dma_addr_t)temp != iova) {
 		dprintk(CVP_ERR, "iova(%pa) truncated to %#x", &iova, temp);
+		msm_dma_put_device_address(smem->flags, &smem->mapping_info);
 		rc = -EINVAL;
 		goto exit;
 	}
@@ -416,7 +417,8 @@ static int alloc_dma_mem(size_t size, u32 align, u32 flags, int map_kernel,
 	if ((dma_addr_t)mem->device_addr != iova) {
 		dprintk(CVP_ERR, "iova(%pa) truncated to %#x",
 			&iova, mem->device_addr);
-		goto fail_device_address;
+		rc = -EINVAL;
+		goto fail_put_address;
 	}
 
 	if (map_kernel) {
@@ -441,8 +443,12 @@ static int alloc_dma_mem(size_t size, u32 align, u32 flags, int map_kernel,
 fail_map:
 	if (map_kernel)
 		dma_buf_end_cpu_access(dbuf, DMA_BIDIRECTIONAL);
+fail_put_address:
+	msm_dma_put_device_address(flags, &mem->mapping_info);
+	mem->device_addr = 0x0;
 fail_device_address:
 	dma_buf_put(dbuf);
+	mem->dma_buf = NULL;
 fail_shared_mem_alloc:
 	return rc;
 }

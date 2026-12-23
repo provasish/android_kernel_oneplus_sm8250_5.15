@@ -73,6 +73,15 @@ enum oplus_charger_subtype {
 #define OPLUS_DA9313_MODE_FIXED		0
 #define OPLUS_DA9313_MODE_AUTO		1
 
+/* OPLUS ColorOS 17 PLC (Bypass Charging) status codes (getChgConfig 0x18) */
+#define OPLUS_PLC_STATUS_NOT_SUPPORT	0
+#define OPLUS_PLC_STATUS_DISABLE	1
+#define OPLUS_PLC_STATUS_WAIT		2
+#define OPLUS_PLC_STATUS_ENABLE		3
+#define OPLUS_PLC_STATUS_TIMEOUT	5
+#define OPLUS_PLC_WATCHDOG_MS		240000
+#define OPLUS_CHG_UP_DELAY_COUNT	3
+
 struct oplus_chg_telemetry {
 	bool valid;
 	bool cells_valid;
@@ -90,6 +99,10 @@ struct oplus_chg_telemetry {
 	int fcc_uah;
 	int rm_uah;
 	int cycle_count;
+	int soh;		/* 0..100 %, or -1 if unavailable */
+	int design_cap_mah;	/* total pack design capacity (mAh) */
+	int vbatt_num;
+	bool smart_chg_soh_support;
 	int batt_status;	/* POWER_SUPPLY_STATUS_* */
 	int usb_online;
 	int usb_present;
@@ -106,7 +119,25 @@ struct oplus_fastchg_state {
 	bool mmi_charging_enable;
 	int cool_down;
 	int normal_cool_down;
-	int chg_up_limit;
+
+	/* Custom charging upper limit (4.19/ColorOS 17 5-tuple protocol) */
+	bool up_limit_enable;
+	int up_limit_soc;
+	bool up_limit_force;
+	int up_limit_recharge_soc;
+	int up_limit_callname;
+	int up_limit_over_cnt;
+	bool up_limit_cutoff;
+
+	/* Full-scene PLC bypass charging (ColorOS 17 /common/plc) */
+	bool plc_switch;
+	int plc_soc_thr;
+	int plc_callname;
+	bool plc_timeout;
+	bool plc_bypass_active;
+	int plc_status;
+	unsigned long plc_last_feed_jiffies;
+
 	int boot_completed;
 	int otg_switch;
 	bool otg_active;
@@ -147,6 +178,7 @@ extern int oplus_svooc_max_lvl;
 /* Core telemetry & uevent helpers */
 int oplus_chg_read_telemetry(struct oplus_chg_telemetry *t);
 int oplus_chg_read_telemetry_ex(struct oplus_chg_telemetry *t, bool force_sync);
+bool oplus_chg_is_charging_allowed(void);
 void oplus_chg_notify_hal_uevent(void);
 void oplus_chg_notify_psy_changed(void);
 void oplus_chg_kick_monitor_now(void);

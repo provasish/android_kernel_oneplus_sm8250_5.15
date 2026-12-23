@@ -52,6 +52,10 @@
 #include <soc/qcom/boot_stats.h>
 
 static bool con_enabled = IS_ENABLED(CONFIG_SERIAL_MSM_GENI_CONSOLE_DEFAULT_ENABLED);
+static bool bt_force_fifo;
+module_param(bt_force_fifo, bool, 0444);
+MODULE_PARM_DESC(bt_force_fifo,
+	"Force GENI_SE_FIFO mode on HS-UART instead of GENI_SE_DMA (default=0)");
 
 /* UART specific GENI registers */
 #define SE_UART_LOOPBACK_CFG		(0x22C)
@@ -342,10 +346,6 @@ struct msm_geni_serial_port {
 	unsigned int *rx_fifo;
 	unsigned int rx_fifo_cap;
 	atomic_t fifo_tx_pm_held;
-	bool diag_first_get_logged;
-	bool diag_first_tx_logged;
-	bool diag_first_rx_logged;
-	bool diag_first_isr_logged;
 	int (*handle_rx)(struct uart_port *uport,
 			unsigned int rx_fifo_wc,
 			unsigned int rx_last_byte_valid,
@@ -1099,17 +1099,7 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 	/* 4.19 userspace vendor BT HAL uses asm-generic TIOCPM* (0x544D..0x544F) */
 	case 0x544D:
 	case MSM_GENI_SERIAL_TIOCPMGET: {
-		bool log_first = !port->diag_first_get_logged;
-
-		if (log_first) {
-			port->diag_first_get_logged = true;
-			dev_info(uport->dev, "fx3-diag: first TIOCPMGET(0x%x) enter mode=%d\n",
-				 cmd, port->xfer_mode);
-		}
 		ret = vote_clock_on(uport);
-		if (log_first)
-			dev_info(uport->dev, "fx3-diag: first TIOCPMGET(0x%x) exit ret=%d\n",
-				 cmd, ret);
 		break;
 	}
 	case 0x544E:
@@ -2275,9 +2265,14 @@ static int msm_geni_serial_prep_dma_tx(struct uart_port *uport)
 	return ret;
 }
 
-static inline bool fx3_bt_fifo_port(struct uart_port *uport)
+static inline bool sm8250_bt_force_fifo(struct uart_port *uport)
 {
-	return !uart_console(uport) && uport->mapbase == 0x998000;
+	if (uart_console(uport))
+		return false;
+	if (bt_force_fifo)
+		return true;
+	return uport->dev &&
+	       of_property_read_bool(uport->dev->of_node, "qcom,force-fifo-mode");
 }
 
 static void msm_geni_fifo_tx_pm_put(struct uart_port *uport)
@@ -2334,17 +2329,11 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 
 			if (pm_ret <= 0) {
 				dev_warn_ratelimited(uport->dev,
-					"fx3-diag: FIFO start_tx without active PM ref (ret=%d)\n",
+					"FIFO start_tx without active PM ref (ret=%d)\n",
 					pm_ret);
 				return;
 			}
 			atomic_set(&msm_port->fifo_tx_pm_held, 1);
-		}
-
-		if (!msm_port->diag_first_tx_logged) {
-			msm_port->diag_first_tx_logged = true;
-			dev_info(uport->dev, "fx3-diag: first FIFO start_tx pending=%zu\n",
-				 uart_circ_chars_pending(xmit));
 		}
 
 		tx_fifo_status = geni_read_reg(uport->membase,
@@ -2384,7 +2373,7 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 				     "%s: recovered stale TX FIFO (0x%x) with 1-byte kickoff\n",
 				     __func__, tx_fifo_status);
 			dev_info_ratelimited(uport->dev,
-				"fx3-diag: recovered stale TX FIFO (0x%x) with 1-byte kickoff\n",
+				"recovered stale TX FIFO (0x%x) with 1-byte kickoff\n",
 				tx_fifo_status);
 			return;
 		}
@@ -2440,12 +2429,15 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 		/* Geni command setup should complete before returning.*/
 		mb();
 	} else if (msm_port->xfer_mode == GENI_SE_DMA) {
+		int prep_ret;
+
 		if (msm_port->tx_dma)
 			goto check_flow_ctrl;
 
-		if (msm_geni_serial_prep_dma_tx(uport) == -EPERM) {
-			UART_LOG_DBG(msm_port->ipc_log_tx, uport->dev, "%s: tx_en=0,\n",
-								__func__);
+		prep_ret = msm_geni_serial_prep_dma_tx(uport);
+		if (prep_ret) {
+			UART_LOG_DBG(msm_port->ipc_log_tx, uport->dev, "%s: prep_dma_tx=%d\n",
+								__func__, prep_ret);
 			goto exit_start_tx;
 		}
 	} else if (msm_port->xfer_mode == GENI_GPI_DMA) {
@@ -2497,6 +2489,13 @@ static void stop_tx_sequencer(struct uart_port *uport)
 		if (!uart_console(uport) && port->xfer_mode == GENI_SE_FIFO) {
 			port->cur_tx_remaining = 0;
 			msm_geni_fifo_tx_pm_put(uport);
+		} else if (!uart_console(uport) && port->xfer_mode == GENI_SE_DMA &&
+			   port->tx_dma) {
+			geni_se_tx_dma_unprep(&port->se,
+					port->tx_dma, port->xmit_size);
+			port->tx_dma = (dma_addr_t)NULL;
+			port->xmit_size = 0;
+			msm_geni_serial_power_off(uport);
 		}
 		return;
 	}
@@ -2615,7 +2614,8 @@ static void start_rx_sequencer(struct uart_port *uport)
 {
 	unsigned int geni_status;
 	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
-	u32 geni_se_param = UART_PARAM_RFR_OPEN;
+	u32 geni_se_param = (port->xfer_mode == GENI_SE_FIFO) ?
+			    0 : UART_PARAM_RFR_OPEN;
 
 	if (port->startup_in_progress)
 		return;
@@ -2995,14 +2995,14 @@ static int handle_rx_hs(struct uart_port *uport,
 	if (!word_bytes || !rx_fifo_wc || rx_fifo_wc > msm_port->rx_fifo_cap ||
 	    (msm_port->rx_fifo_depth && rx_fifo_wc > msm_port->rx_fifo_depth)) {
 		dev_err_ratelimited(uport->dev,
-			"fx3-diag: invalid FIFO rx_fifo_wc=%u cap=%u depth=%u wb=%u\n",
+			"invalid FIFO rx_fifo_wc=%u cap=%u depth=%u wb=%u\n",
 			rx_fifo_wc, msm_port->rx_fifo_cap,
 			msm_port->rx_fifo_depth, word_bytes);
 		return 0;
 	}
 	if (rx_last && rx_last_byte_valid > word_bytes) {
 		dev_err_ratelimited(uport->dev,
-			"fx3-diag: invalid rx_last_byte_valid=%u wb=%u\n",
+			"invalid rx_last_byte_valid=%u wb=%u\n",
 			rx_last_byte_valid, word_bytes);
 		rx_last_byte_valid = word_bytes;
 	}
@@ -3027,11 +3027,6 @@ static int handle_rx_hs(struct uart_port *uport,
 			return 0;
 		}
 	}
-	if (!msm_port->diag_first_rx_logged) {
-		msm_port->diag_first_rx_logged = true;
-		dev_info(uport->dev, "fx3-diag: first FIFO RX bytes=%d b0=0x%02x\n",
-			 rx_bytes, rx_bytes > 0 ? rx_char[0] : 0);
-	}
 	ret = tty_insert_flip_string(tport, rx_char, rx_bytes);
 	if (ret != rx_bytes) {
 		dev_err(uport->dev, "%s: ret %d rx_bytes %d\n", __func__,
@@ -3039,7 +3034,6 @@ static int handle_rx_hs(struct uart_port *uport,
 		WARN_ON(1);
 	}
 	uport->icount.rx += ret;
-	tty_flip_buffer_push(tport);
 	dump_ipc(uport, msm_port->ipc_log_rx, "Rx", (char *)msm_port->rx_fifo, 0,
 								rx_bytes);
 	return ret;
@@ -3088,6 +3082,8 @@ static int msm_geni_serial_handle_tx(struct uart_port *uport, bool done,
 					SE_GENI_TX_FIFO_STATUS);
 
 	/* Complete the current tx command before taking newly added data */
+	if (!active && !uart_console(uport) && msm_port->xfer_mode == GENI_SE_FIFO)
+		msm_port->cur_tx_remaining = 0;
 	pending = active ? msm_port->cur_tx_remaining :
 				uart_circ_chars_pending(xmit);
 
@@ -3617,13 +3613,6 @@ static void msm_geni_serial_handle_isr(struct uart_port *uport,
 	}
 
 	dma = geni_read_reg(uport->membase, SE_GENI_DMA_MODE_EN);
-	if (!uart_console(uport) && !msm_port->diag_first_isr_logged &&
-	    (m_irq_status || s_irq_status)) {
-		msm_port->diag_first_isr_logged = true;
-		dev_info(uport->dev,
-			 "fx3-diag: first ISR dma=%u mirq=0x%x sirq=0x%x\n",
-			 dma, m_irq_status, s_irq_status);
-	}
 	if (!dma) {
 		m_cmd_done = handle_tx_fifo_xfer(m_irq_status, uport);
 		s_cmd_done = handle_rx_fifo_xfer(s_irq_status, uport, flags,
@@ -3936,13 +3925,15 @@ static int msm_geni_serial_port_setup(struct uart_port *uport)
 	if (msm_port->gsi_mode) {
 		msm_port->xfer_mode = GENI_GPI_DMA;
 	} else if (!uart_console(uport)) {
-		msm_port->xfer_mode = fx3_bt_fifo_port(uport) ?
+		u32 cfg80_val;
+
+		msm_port->xfer_mode = sm8250_bt_force_fifo(uport) ?
 					GENI_SE_FIFO : GENI_SE_DMA;
 		/* TX packing */
 		geni_se_config_packing(&msm_port->se, 8, 4, false, true, false);
 		/* RX packing */
 		geni_se_config_packing(&msm_port->se, 8, 4, false, false, true);
-		geni_write_reg(0x431c, uport->membase, SE_GENI_CFG_REG80);
+		cfg80_val = geni_read_reg(uport->membase, SE_GENI_CFG_REG80);
 		if (!msm_port->rx_fifo) {
 			ret = -ENOMEM;
 			goto exit_portsetup;
@@ -3953,12 +3944,19 @@ static int msm_geni_serial_port_setup(struct uart_port *uport)
 				geni_se_common_iommu_alloc_buf(msm_port->wrapper_dev,
 							       &dma_address, DMA_RX_BUF_SIZE);
 			if (IS_ERR_OR_NULL(msm_port->rx_buf)) {
+				dev_err(uport->dev, "SE_DMA rx_buf alloc failed (%ld)\n",
+					PTR_ERR(msm_port->rx_buf));
 				msm_port->rx_buf = NULL;
 				ret = -ENOMEM;
 				goto exit_portsetup;
 			}
 			msm_port->rx_dma = dma_address;
 		}
+		dev_info(uport->dev,
+			 "port_setup mode=%s rx_dma=%pad tx_depth=%u rx_depth=%u width=%u cfg80=0x%x\n",
+			 msm_port->xfer_mode == GENI_SE_DMA ? "SE_DMA" : "FIFO",
+			 &msm_port->rx_dma, msm_port->tx_fifo_depth,
+			 msm_port->rx_fifo_depth, msm_port->tx_fifo_width, cfg80_val);
 	} else {
 		/*
 		 * Make an unconditional cancel on the main sequencer to reset
@@ -3981,10 +3979,6 @@ static int msm_geni_serial_port_setup(struct uart_port *uport)
 		geni_write_reg(~0U, uport->membase, SE_DMA_RX_IRQ_EN_CLR);
 		geni_write_reg(~0U, uport->membase, SE_DMA_TX_IRQ_CLR);
 		geni_write_reg(~0U, uport->membase, SE_DMA_RX_IRQ_CLR);
-		dev_info(uport->dev,
-			 "fx3-diag: port_setup FIFO mode tx_depth=%u rx_depth=%u width=%u cap=%u\n",
-			 msm_port->tx_fifo_depth, msm_port->rx_fifo_depth,
-			 msm_port->tx_fifo_width, msm_port->rx_fifo_cap);
 	}
 
 	msm_port->port_setup = true;
@@ -4425,7 +4419,7 @@ static ssize_t xfer_mode_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	if (xfer_mode == GENI_SE_DMA && fx3_bt_fifo_port(uport))
+	if (xfer_mode == GENI_SE_DMA && bt_force_fifo)
 		return -EOPNOTSUPP;
 
 	if (xfer_mode == port->xfer_mode)
@@ -5301,6 +5295,17 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 			pm_runtime_set_active(&pdev->dev);
 			pm_runtime_forbid(&pdev->dev);
 		} else {
+			/*
+			 * If a previous module instance left runtime PM enabled
+			 * or with leaked usage refs, reset cleanly so the first
+			 * open invokes runtime_resume() and enables the IRQ.
+			 */
+			if (pm_runtime_enabled(&pdev->dev)) {
+				pm_runtime_dont_use_autosuspend(&pdev->dev);
+				pm_runtime_disable(&pdev->dev);
+			}
+			while (atomic_read(&pdev->dev.power.usage_count) > 0)
+				pm_runtime_put_noidle(&pdev->dev);
 			pm_runtime_set_suspended(&pdev->dev);
 			pm_runtime_set_autosuspend_delay(&pdev->dev, 150);
 			pm_runtime_use_autosuspend(&pdev->dev);
@@ -5372,8 +5377,13 @@ static int msm_geni_serial_remove(struct platform_device *pdev)
 		wakeup_source_unregister(port->geni_wake);
 		port->geni_wake = NULL;
 	}
-	if (port->pm_auto_suspend_disable)
+	if (port->pm_auto_suspend_disable) {
 		pm_runtime_allow(&pdev->dev);
+	} else if (!port->is_console && pm_runtime_enabled(&pdev->dev)) {
+		pm_runtime_dont_use_autosuspend(&pdev->dev);
+		pm_runtime_disable(&pdev->dev);
+		pm_runtime_set_suspended(&pdev->dev);
+	}
 	uart_remove_one_port(drv, &port->uport);
 	if (port->gsi_mode) {
 		destroy_workqueue(port->tx_wq);

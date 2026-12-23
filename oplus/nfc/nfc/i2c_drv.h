@@ -25,6 +25,8 @@
 #define _I2C_DRV_H_
 
 #include <linux/i2c.h>
+#include <linux/rwsem.h>
+#include <linux/wait.h>
 
 #define NFC_I2C_DRV_STR   "qcom,sn-nci"	/*kept same as dts */
 #define NFC_I2C_DEV_ID	  "sn-i2c"
@@ -39,6 +41,10 @@ struct i2c_dev {
 	spinlock_t irq_enabled_lock;
 	/* NFC_IRQ wake-up state */
 	bool irq_wake_up;
+	/* System suspend/resume synchronization for I2C transfers */
+	bool suspended;
+	struct rw_semaphore pm_rwsem;
+	wait_queue_head_t pm_wq;
 };
 
 long nfc_i2c_dev_ioctl(struct file *pfile, unsigned int cmd, unsigned long arg);
@@ -55,6 +61,9 @@ int i2c_disable_irq(struct nfc_dev *dev);
 int i2c_write(struct nfc_dev *dev, const char *buf, size_t count,
 						int max_retry_cnt);
 int i2c_read(struct nfc_dev *dev, char *buf, size_t count, int timeout);
+int nfc_i2c_pm_get(struct nfc_dev *dev, int timeout_ms, bool nonblock,
+		   bool is_read);
+void nfc_i2c_pm_put(struct nfc_dev *dev);
 
 #endif
 

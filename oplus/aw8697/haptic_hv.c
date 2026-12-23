@@ -5323,10 +5323,6 @@ static enum led_brightness brightness_get(struct led_classdev *cdev)
 	return aw_haptic->amplitude;
 }
 
-/*
- * This takes a mutex and talks I2C, so it must be the blocking LED callback:
- * the transient trigger turns the vibrator off from a timer.
- */
 static int brightness_set(struct led_classdev *cdev, enum led_brightness level)
 {
 	struct aw_haptic *aw_haptic = container_of(cdev, struct aw_haptic,
@@ -5336,7 +5332,7 @@ static int brightness_set(struct led_classdev *cdev, enum led_brightness level)
 	if (!aw_haptic->ram_init) {
 		aw_dev_err("%s: ram init failed, not allow to play!\n",
 			   __func__);
-		return -ENODEV;
+		return 0;
 	}
 	aw_haptic->amplitude = level;
 	mutex_lock(&aw_haptic->lock);
