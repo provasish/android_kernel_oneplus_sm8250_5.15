@@ -11,7 +11,9 @@
  *    gpuss-max-step from the hottest GPU zone,
  *  - provides the "qcom,cpu-isolate" cooling devices on top of WALT's pause,
  *  - binds the GPU limits given as an offset from the highest state, which
- *    the mainline core rejects.
+ *    the mainline core rejects,
+ *  - lowers the CPU and GPU maximum frequencies in stages when the board
+ *    itself, and with it the phone's surface, stays warm.
  *
  * The sensor interrupts only follow the thresholds of the "-usr" zones, so the
  * "-step" zones are polled, faster as the die gets hotter.
@@ -22,10 +24,14 @@
 #define pr_fmt(fmt) "sm8250-thermal: " fmt
 
 #include <linux/cpu.h>
+#include <linux/cpufreq.h>
 #include <linux/cpumask.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
+#include <linux/of_platform.h>
+#include <linux/pm_opp.h>
+#include <linux/pm_qos.h>
 #include <linux/slab.h>
 #include <linux/thermal.h>
 #include <linux/workqueue.h>
@@ -51,6 +57,16 @@
 
 /* the GPU cooler can show up late: look once a second for two minutes */
 #define SETUP_TRIES		120
+
+/*
+ * Surface control. The camera thermistor is the board sensor that is least
+ * affected by short bursts of load: it takes minutes to follow the SoC.
+ */
+#define SURFACE_ZONE		"camera-therm-usr"
+#define SURFACE_STAGES		4
+#define SURFACE_POLL_MS		5000
+#define SURFACE_HYST		1500
+#define SURFACE_MAX_ERRORS	3
 
 struct step_zone {
 	struct device_node *np;
@@ -284,6 +300,161 @@ static bool bind_limits(struct step_zone *z, struct thermal_cooling_device *cdev
 	return true;
 }
 
+/* ---- surface temperature ---- */
+
+struct surface_cpu {
+	int cpu;
+	s32 khz[SURFACE_STAGES];
+	struct freq_qos_request req;
+	bool active;
+};
+
+static struct surface_cpu surface_cpus[] = {
+	{ .cpu = 0, .khz = { 1804800, 1804800, 1612800, 1420800 } },
+	{ .cpu = 4, .khz = { 2054400, 1766400, 1478400, 1171200 } },
+	{ .cpu = 7, .khz = { 2361600, 1977600, 1632000, 1305600 } },
+};
+
+static const s32 surface_gpu_khz[SURFACE_STAGES] = {
+	587000, 525000, 441600, 400000
+};
+
+static struct dev_pm_qos_request surface_gpu_req;
+static struct device *surface_gpu;
+static bool surface_gpu_active;
+static struct thermal_zone_device *surface_tz;
+static unsigned long next_surface;
+static int surface_errors;
+
+static bool surface_enable = true;
+module_param(surface_enable, bool, 0644);
+MODULE_PARM_DESC(surface_enable, "limit the clocks when the board stays warm");
+
+static int surface_trips[SURFACE_STAGES] = { 42000, 44000, 46000, 48000 };
+module_param_array(surface_trips, int, NULL, 0644);
+MODULE_PARM_DESC(surface_trips, "stage temperatures in millidegrees, rising");
+
+static int surface_stage;
+module_param(surface_stage, int, 0444);
+MODULE_PARM_DESC(surface_stage, "current stage, 0 is unlimited");
+
+/* called until everything is found or the setup time is over */
+static bool surface_setup(void)
+{
+	struct thermal_zone_device *tz;
+	struct cpufreq_policy *policy;
+	struct platform_device *pdev;
+	struct device_node *np;
+	bool done = true;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(surface_cpus); i++) {
+		struct surface_cpu *c = &surface_cpus[i];
+
+		if (c->active)
+			continue;
+		policy = cpufreq_cpu_get(c->cpu);
+		if (policy) {
+			c->active = freq_qos_add_request(&policy->constraints,
+							 &c->req, FREQ_QOS_MAX,
+							 FREQ_QOS_MAX_DEFAULT_VALUE) >= 0;
+			cpufreq_cpu_put(policy);
+		}
+		done &= c->active;
+	}
+
+	if (!surface_gpu_active) {
+		np = of_find_compatible_node(NULL, NULL, "qcom,kgsl-3d0");
+		pdev = np ? of_find_device_by_node(np) : NULL;
+		of_node_put(np);
+		/* the request stays, so does the device reference */
+		if (pdev) {
+			surface_gpu_active =
+				dev_pm_qos_add_request(&pdev->dev,
+					&surface_gpu_req,
+					DEV_PM_QOS_MAX_FREQUENCY,
+					PM_QOS_MAX_FREQUENCY_DEFAULT_VALUE) >= 0;
+			if (surface_gpu_active)
+				surface_gpu = &pdev->dev;
+			else
+				put_device(&pdev->dev);
+		}
+		done &= surface_gpu_active;
+	}
+
+	if (!surface_tz) {
+		tz = thermal_zone_get_zone_by_name(SURFACE_ZONE);
+		if (!IS_ERR(tz) && tz->ops->get_temp)
+			surface_tz = tz;
+		else
+			done = false;
+	}
+
+	return done;
+}
+
+/*
+ * KGSL only follows limits that match one of its power levels, so lifting the
+ * limit takes the highest real frequency, not the "no limit" value.
+ */
+static s32 surface_gpu_top(void)
+{
+	unsigned long freq = ULONG_MAX;
+	struct dev_pm_opp *opp;
+
+	opp = dev_pm_opp_find_freq_floor(surface_gpu, &freq);
+	if (IS_ERR(opp))
+		return surface_gpu_khz[0];
+	dev_pm_opp_put(opp);
+
+	return freq / 1000;
+}
+
+static void surface_apply(int stage, int temp)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(surface_cpus); i++)
+		if (surface_cpus[i].active)
+			freq_qos_update_request(&surface_cpus[i].req, stage ?
+						surface_cpus[i].khz[stage - 1] :
+						FREQ_QOS_MAX_DEFAULT_VALUE);
+	if (surface_gpu_active)
+		dev_pm_qos_update_request(&surface_gpu_req, stage ?
+					  surface_gpu_khz[stage - 1] :
+					  surface_gpu_top());
+
+	pr_info("surface stage %d -> %d at %d\n", surface_stage, stage, temp);
+	surface_stage = stage;
+}
+
+/* one stage at a time, and never stay limited without a valid reading */
+static void surface_update(void)
+{
+	int stage = surface_stage, temp = 0;
+
+	if (!surface_tz)
+		return;
+
+	if (!surface_enable) {
+		stage = 0;
+	} else if (thermal_zone_get_temp(surface_tz, &temp)) {
+		if (surface_errors < SURFACE_MAX_ERRORS)
+			surface_errors++;
+		if (surface_errors == SURFACE_MAX_ERRORS)
+			stage = 0;
+	} else {
+		surface_errors = 0;
+		if (stage < SURFACE_STAGES && temp >= surface_trips[stage])
+			stage++;
+		else if (stage && temp < surface_trips[stage - 1] - SURFACE_HYST)
+			stage--;
+	}
+
+	if (stage != surface_stage)
+		surface_apply(stage, temp);
+}
+
 /* ---- polling ---- */
 
 static void setup_zones(void)
@@ -291,6 +462,7 @@ static void setup_zones(void)
 	struct thermal_cooling_device *gpu = gpu_cooler();
 	struct device_node *zones;
 	int i, attached = 0, bound = 0;
+	bool surface = surface_setup();
 
 	zones = of_find_node_by_name(NULL, "thermal-zones");
 	if (!zones)
@@ -302,10 +474,12 @@ static void setup_zones(void)
 	}
 	of_node_put(zones);
 
-	setup_done = bound == nr_step_zones || ++setup_tries >= SETUP_TRIES;
+	setup_done = (bound == nr_step_zones && surface) ||
+		     ++setup_tries >= SETUP_TRIES;
 	if (setup_done)
-		pr_info("%d of %d step zones active, GPU cooler %s\n",
-			attached, nr_step_zones, gpu ? "found" : "missing");
+		pr_info("%d of %d step zones active, GPU cooler %s, surface control %s\n",
+			attached, nr_step_zones, gpu ? "found" : "missing",
+			surface ? "ready" : "incomplete");
 }
 
 static void poll_fn(struct work_struct *work)
@@ -317,6 +491,11 @@ static void poll_fn(struct work_struct *work)
 	if (!setup_done && time_after_eq(jiffies, next_setup)) {
 		next_setup = jiffies + HZ;
 		setup_zones();
+	}
+
+	if (time_after_eq(jiffies, next_surface)) {
+		next_surface = jiffies + msecs_to_jiffies(SURFACE_POLL_MS);
+		surface_update();
 	}
 
 	for (i = 0; i < nr_step_zones; i++) {
@@ -464,6 +643,7 @@ static int __init sm8250_thermal_init(void)
 	register_cpu_coolers();
 
 	next_setup = jiffies;
+	next_surface = jiffies;
 	INIT_DELAYED_WORK(&poll_work, poll_fn);
 	queue_delayed_work(system_freezable_power_efficient_wq, &poll_work, 0);
 
