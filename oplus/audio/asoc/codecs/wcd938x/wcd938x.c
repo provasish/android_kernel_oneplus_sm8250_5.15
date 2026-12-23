@@ -1331,6 +1331,62 @@ static int wcd938x_enable_rx3(struct snd_soc_dapm_widget *w,
 	return 0;
 }
 
+/*
+ * Start the TX SoundWire ports that have been connected so far.
+ *
+ * The ADC and DMIC widgets connect their port and the ADCx/DMICx mixers start
+ * it. That needs the ADC widgets to power up before the mixers, which 4.19
+ * did, but since then DAPM powers ADC widgets up after mixers. The mixer then
+ * finds nothing to start and the capture stream stays silent. So the ADC and
+ * DMIC widgets also call this once their port is connected. If there is no
+ * pending connect request the SoundWire master returns without doing anything.
+ */
+static int wcd938x_tx_swr_enable(struct snd_soc_component *component, bool adc)
+{
+	struct wcd938x_priv *wcd938x = snd_soc_component_get_drvdata(component);
+	int ret, bank, i = 0, rate = 0;
+	u8 mode = 0;
+
+	bank = (wcd938x_swr_slv_get_current_bank(wcd938x->tx_swr_dev,
+					wcd938x->tx_swr_dev->dev_num) ? 0 : 1);
+
+	if (adc) {
+		if (test_bit(WCD_ADC1, &wcd938x->status_mask) ||
+			test_bit(WCD_ADC1_MODE, &wcd938x->status_mask))
+			mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC1]];
+		if (test_bit(WCD_ADC2, &wcd938x->status_mask) ||
+			test_bit(WCD_ADC2_MODE, &wcd938x->status_mask))
+			mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC2]];
+		if (test_bit(WCD_ADC3, &wcd938x->status_mask) ||
+			test_bit(WCD_ADC3_MODE, &wcd938x->status_mask))
+			mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC3]];
+		if (test_bit(WCD_ADC4, &wcd938x->status_mask) ||
+			test_bit(WCD_ADC4_MODE, &wcd938x->status_mask))
+			mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC4]];
+
+		if (mode != 0) {
+			for (i = 0; i < ADC_MODE_ULP2; i++) {
+				if (mode & (1 << i)) {
+					i++;
+					break;
+				}
+			}
+		}
+		rate = wcd938x_get_clk_rate(i);
+		wcd938x_set_swr_clk_rate(component, rate, bank);
+	}
+	ret = swr_slvdev_datapath_control(wcd938x->tx_swr_dev,
+					  wcd938x->tx_swr_dev->dev_num, true);
+	if (ret)
+		dev_err(component->dev, "%s: tx port start failed: %d\n",
+			__func__, ret);
+	/* Copy clk settings to active bank */
+	if (adc)
+		wcd938x_set_swr_clk_rate(component, rate, !bank);
+
+	return ret;
+}
+
 static int wcd938x_codec_enable_dmic(struct snd_soc_dapm_widget *w,
 				     struct snd_kcontrol *kcontrol,
 				     int event)
@@ -1415,6 +1471,7 @@ static int wcd938x_codec_enable_dmic(struct snd_soc_dapm_widget *w,
 				WCD938X_DIGITAL_CDC_DMIC_CTL, 0x06, 0x06);
 
 		wcd938x_tx_connect_port(component, DMIC0 + (w->shift), 0, true);
+		wcd938x_tx_swr_enable(component, false);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		wcd938x_tx_connect_port(component, DMIC0 + (w->shift), 0,
@@ -1539,8 +1596,6 @@ static int wcd938x_tx_swr_ctrl(struct snd_soc_dapm_widget *w,
 	struct wcd938x_priv *wcd938x = snd_soc_component_get_drvdata(component);
 	int ret = 0;
 	int bank = 0;
-	u8 mode = 0;
-	int i = 0;
 	int rate = 0;
 
 	bank = (wcd938x_swr_slv_get_current_bank(wcd938x->tx_swr_dev,
@@ -1548,38 +1603,8 @@ static int wcd938x_tx_swr_ctrl(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
-		if (strnstr(w->name, "ADC", sizeof("ADC"))) {
-			if (test_bit(WCD_ADC1, &wcd938x->status_mask) ||
-				test_bit(WCD_ADC1_MODE, &wcd938x->status_mask))
-				mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC1]];
-			if (test_bit(WCD_ADC2, &wcd938x->status_mask) ||
-				test_bit(WCD_ADC2_MODE, &wcd938x->status_mask))
-				mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC2]];
-			if (test_bit(WCD_ADC3, &wcd938x->status_mask) ||
-				test_bit(WCD_ADC3_MODE, &wcd938x->status_mask))
-				mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC3]];
-			if (test_bit(WCD_ADC4, &wcd938x->status_mask) ||
-				test_bit(WCD_ADC4_MODE, &wcd938x->status_mask))
-				mode |= tx_mode_bit[wcd938x->tx_mode[WCD_ADC4]];
-
-			if (mode != 0) {
-				for (i = 0; i < ADC_MODE_ULP2; i++) {
-					if (mode & (1 << i)) {
-						i++;
-						break;
-					}
-				}
-			}
-			rate = wcd938x_get_clk_rate(i);
-			wcd938x_set_swr_clk_rate(component, rate, bank);
-		}
-		ret = swr_slvdev_datapath_control(wcd938x->tx_swr_dev,
-		    wcd938x->tx_swr_dev->dev_num,
-		    true);
-		if (strnstr(w->name, "ADC", sizeof("ADC"))) {
-			/* Copy clk settings to active bank */
-			wcd938x_set_swr_clk_rate(component, rate, !bank);
-		}
+		ret = wcd938x_tx_swr_enable(component,
+				strnstr(w->name, "ADC", sizeof("ADC")) != NULL);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		if (strnstr(w->name, "ADC", sizeof("ADC"))) {
@@ -1750,6 +1775,7 @@ static int wcd938x_codec_enable_adc(struct snd_soc_dapm_widget *w,
 			break;
 		}
 		ret |= wcd938x_tx_channel_config(component, w->shift, 0);
+		wcd938x_tx_swr_enable(component, true);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		switch (w->shift) {
