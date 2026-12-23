@@ -1695,10 +1695,11 @@ error:
 }
 
 static int dsi_panel_parse_dyn_clk_list(struct dsi_display_mode *mode,
-		struct dsi_parser_utils *utils)
+		struct dsi_parser_utils *utils, const void *panel_data)
 {
 	int i, count, rc = 0;
 	struct msm_dyn_clk_list *bit_clk_list;
+	const void *data = utils->data;
 
 	if (!mode || !mode->priv_info) {
 		DSI_ERR("invalid arguments\n");
@@ -1707,7 +1708,18 @@ static int dsi_panel_parse_dyn_clk_list(struct dsi_display_mode *mode,
 
 	bit_clk_list = &mode->priv_info->bit_clk_list;
 
-	count = utils->count_u32_elems(utils->data, "qcom,dsi-dyn-clk-list");
+	count = utils->count_u32_elems(data, "qcom,dsi-dyn-clk-list");
+	if (count < 1 && panel_data) {
+		/*
+		 * Device trees written for 4.19 keep one list for all timings
+		 * in the panel node. Its first entry is the rate the panel is
+		 * run at, use only that one.
+		 */
+		data = panel_data;
+		count = utils->count_u32_elems(data, "qcom,dsi-dyn-clk-list");
+		if (count > 1)
+			count = 1;
+	}
 	if (count < 1 || count > 100) {
 		DSI_ERR("invalid number of bit clock values, must be between 1 and 100\n");
 		bit_clk_list->count = 0;
@@ -1736,7 +1748,7 @@ static int dsi_panel_parse_dyn_clk_list(struct dsi_display_mode *mode,
 		goto error;
 	}
 
-	rc = utils->read_u32_array(utils->data, "qcom,dsi-dyn-clk-list",
+	rc = utils->read_u32_array(data, "qcom,dsi-dyn-clk-list",
 			bit_clk_list->rates, bit_clk_list->count);
 	if (rc) {
 		DSI_ERR("failed to parse supported bit clk list values, rc=%d\n", rc);
@@ -5164,7 +5176,7 @@ int dsi_panel_get_mode(struct dsi_panel *panel,
 		}
 
 		if (panel->dyn_clk_caps.dyn_clk_support) {
-			rc = dsi_panel_parse_dyn_clk_list(mode, utils);
+			rc = dsi_panel_parse_dyn_clk_list(mode, utils, utils_data);
 			if (rc)
 				DSI_ERR("failed to parse dynamic clk rates, rc=%d\n", rc);
 		}
