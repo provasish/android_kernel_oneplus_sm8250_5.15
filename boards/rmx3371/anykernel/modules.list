@@ -1,0 +1,16 @@
+# file [parameters], in load order; read by kernel/eld_modules.c
+# Bluetooth first, so its rfkill is rfkill0 as on the stock kernel
+msm_geni_serial.ko
+btpower.ko
+sm8250_bt_wakeup_fix.ko
+cfg80211.ko
+cnss2.ko
+wlan.ko qdf_log_dump_at_kernel_enable=1
+qcom-i2c-pmic.ko
+qcom_pm8008-regulator.ko
+pm8008-pinctrl-gpio.ko
+camcc-sm8250.ko
+leds-qpnp-flash-v2.ko
+synx-driver.ko
+camera.ko
+msm-cvp.ko
