@@ -72,6 +72,7 @@ dwc3-msm.ko
 
 # TEE / QSEECOM & SCSI generic (RPMB)
 qseecom.ko
+smcinvoke.ko
 sg.ko
 
 # Display / GPU / video clock providers, LLCC, DMA-buf heaps, perf & DRM / KGSL
@@ -92,6 +93,7 @@ qcom-pmu-lib.ko
 qcom-cpufreq-hw.ko
 sched-walt.ko
 msm_performance.ko
+rq_stats.ko
 qcom_va_minidump.ko
 boot_mode.ko
 panel_event_notifier.ko

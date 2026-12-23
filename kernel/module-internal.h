@@ -43,3 +43,8 @@ static inline bool gki_is_module_protected_symbol(const char *name)
 	return 0;
 }
 #endif /* CONFIG_MODULE_SIG_PROTECT */
+
+/* internal load_module() flag: uargs is a kernel string */
+#define ELD_KERNEL_ARGS		(1 << 30)
+
+extern int eld_load_module(void *buf, unsigned long len, const char *args);

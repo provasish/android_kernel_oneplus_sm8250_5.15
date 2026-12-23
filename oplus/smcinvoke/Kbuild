@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m += smcinvoke.o
+# the SCM module is built against the headers in qcom/include
+LINUXINCLUDE := -I$(src)/include -I$(srctree)/qcom/include -I$(src)/../qseecom/include $(LINUXINCLUDE)

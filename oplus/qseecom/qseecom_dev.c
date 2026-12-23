@@ -953,6 +953,42 @@ static int qseecom_process_incomplete(struct qseecom_dev_handle *data,
 	return ret;
 }
 
+/*
+ * An object call made through smcinvoke can also need a listener.  The three
+ * values are the secure return words; response_type is the first of them.
+ */
+int qseecom_process_listener_from_smcinvoke(int32_t *result, u64 *response_type,
+					    unsigned int *data);
+int qseecom_process_listener_from_smcinvoke(int32_t *result, u64 *response_type,
+					    unsigned int *data)
+{
+	struct qseecom_command_scm_resp resp = {0};
+	struct qseecom_dev_handle *dummy;
+	int ret;
+
+	if (!READ_ONCE(qseecom.smcinvoke))
+		return -EOPNOTSUPP;
+
+	dummy = kzalloc(sizeof(*dummy), GFP_KERNEL);
+	if (!dummy)
+		return -ENOMEM;
+
+	resp.result = *response_type;
+	resp.resp_type = *result;
+	resp.data = *data;
+
+	mutex_lock(&qseecom.app_lock);
+	ret = qseecom_process_incomplete(dummy, &resp);
+	mutex_unlock(&qseecom.app_lock);
+	kfree(dummy);
+
+	*response_type = resp.result;
+	*result = resp.resp_type;
+	*data = resp.data;
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qseecom_process_listener_from_smcinvoke);
+
 static int qseecom_set_client_mem_param(struct qseecom_dev_handle *data,
 					void __user *argp)
 {

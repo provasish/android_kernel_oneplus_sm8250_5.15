@@ -4154,7 +4154,11 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	cfi_init(mod);
 
 	/* Now copy in args */
-	mod->args = strndup_user(uargs, ~0UL >> 1);
+	if (flags & ELD_KERNEL_ARGS)
+		mod->args = kstrdup((const char __force *)uargs, GFP_KERNEL) ?:
+			    ERR_PTR(-ENOMEM);
+	else
+		mod->args = strndup_user(uargs, ~0UL >> 1);
 	if (IS_ERR(mod->args)) {
 		err = PTR_ERR(mod->args);
 		goto free_arch_cleanup;
@@ -4298,6 +4302,18 @@ SYSCALL_DEFINE3(finit_module, int, fd, const char __user *, uargs, int, flags)
 	info.len = err;
 
 	return load_module(&info, uargs, flags);
+}
+
+/*
+ * Load a module from a vmalloc()ed kernel buffer, with kernel parameters.
+ * The buffer is always freed.
+ */
+int eld_load_module(void *buf, unsigned long len, const char *args)
+{
+	struct load_info info = { .hdr = buf, .len = len };
+
+	return load_module(&info, (const char __force __user *)args,
+			   ELD_KERNEL_ARGS);
 }
 
 static inline int within(unsigned long addr, void *start, unsigned long size)
