@@ -43,6 +43,12 @@
 #include "sde_connector.h"
 #include "sde_vbif.h"
 #include "sde_power_handle.h"
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+#include "../oplus/oplus_onscreenfingerprint.h"
+#include "dsi_display.h"
+extern int oplus_underbrightness_alpha;
+extern int lcd_closebl_flag;
+#endif
 #include "sde_core_perf.h"
 #include "sde_trace.h"
 #include "msm_drv.h"
@@ -791,6 +797,10 @@ static void _sde_crtc_setup_blend_cfg(struct sde_crtc_mixer *mixer,
 
 	/* default to opaque blending */
 	fg_alpha = sde_plane_get_property(pstate, PLANE_PROP_ALPHA);
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+	if (pstate->is_skip)
+		fg_alpha = 0;
+#endif
 	bg_alpha = 0xFF - fg_alpha;
 	blend_op = SDE_BLEND_FG_ALPHA_FG_CONST | SDE_BLEND_BG_ALPHA_BG_CONST;
 	blend_type = sde_plane_get_property(pstate, PLANE_PROP_BLEND_OP);
@@ -2045,6 +2055,27 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 			for (i = 0; i < cstate->num_dim_layers; i++)
 				_sde_crtc_setup_dim_layer_cfg(crtc, sde_crtc,
 						mixer, &cstate->dim_layer[i]);
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+			if (cstate->fp_dim_layer_active) {
+				bool is_dim_valid = true;
+
+				drm_atomic_crtc_for_each_plane(plane, crtc) {
+					state = plane->state;
+					if (!state)
+						continue;
+					pstate = to_sde_plane_state(state);
+					if (pstate->stage == cstate->fp_dim_layer.stage) {
+						is_dim_valid = false;
+						SDE_ERROR("skip fingerprint_dim_layer sharing stage %d\n",
+							  pstate->stage);
+						break;
+					}
+				}
+				if (is_dim_valid)
+					_sde_crtc_setup_dim_layer_cfg(crtc, sde_crtc,
+							mixer, &cstate->fp_dim_layer);
+			}
+#endif
 		}
 	}
 
@@ -6020,6 +6051,132 @@ static int _sde_crtc_check_zpos(struct drm_crtc_state *state,
 	return rc;
 }
 
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+static int sde_crtc_onscreenfinger_atomic_check(struct drm_crtc *crtc,
+		struct sde_crtc_state *cstate,
+		struct plane_state *pstates, int cnt,
+		struct sde_kms *kms, struct drm_display_mode *mode)
+{
+	struct drm_crtc_state *old_crtc_state = NULL;
+	struct sde_crtc_state *old_cstate = NULL;
+	struct dsi_display *display;
+	int i, inc_sde_stage = 0, max_stage = -1;
+	int fp_index = -1, fppressed_index = -1;
+	int zpos = INT_MAX, dim_stage, alpha;
+	bool fp_pressed, has_dsi = false, want_dim;
+	unsigned int dimlayer_hbm;
+
+	if (!oplus_ofp_legacy_is_enabled())
+		return 0;
+
+	if (cstate->base.state) {
+		old_crtc_state = drm_atomic_get_old_crtc_state(cstate->base.state, crtc);
+		if (old_crtc_state)
+			old_cstate = to_sde_crtc_state(old_crtc_state);
+	}
+
+	cstate->fp_dim_layer_active = false;
+	cstate->fingerprint_mode = false;
+	cstate->fingerprint_pressed = false;
+
+	for (i = 0; i < cnt; i++) {
+		if (pstates[i].sde_pstate)
+			pstates[i].sde_pstate->is_skip = false;
+	}
+
+	for (i = 0; i < cstate->num_connectors; i++) {
+		if (cstate->connectors[i] &&
+		    cstate->connectors[i]->connector_type == DRM_MODE_CONNECTOR_DSI) {
+			has_dsi = true;
+			break;
+		}
+	}
+	if (!has_dsi)
+		return 0;
+
+	display = oplus_display_get_current_display();
+	if (!display || !display->panel)
+		return 0;
+
+	fp_pressed = oplus_ofp_legacy_get_fp_press();
+	dimlayer_hbm = oplus_ofp_legacy_get_dimlayer_hbm();
+
+	for (i = 0; i < cnt; i++) {
+		u64 cust = sde_plane_get_property(pstates[i].sde_pstate, PLANE_PROP_CUSTOM);
+
+		if (cust == 1)
+			fp_index = i;
+		else if (cust == 2)
+			fppressed_index = i;
+	}
+
+	/* Hide OnScreenFingerprintPressedIcon (PLANE_CUST=2) when finger is not pressed */
+	if (fppressed_index >= 0 && !fp_pressed) {
+		if (pstates[fppressed_index].sde_pstate)
+			pstates[fppressed_index].sde_pstate->is_skip = true;
+		fppressed_index = -1;
+	}
+
+	want_dim = !lcd_closebl_flag &&
+		   (dimlayer_hbm || fp_pressed) &&
+		   (display->panel->bl_config.bl_level > 0 || fp_pressed);
+
+	if (!want_dim) {
+		if (old_cstate && old_cstate->fp_dim_layer_active)
+			set_bit(SDE_CRTC_DIRTY_DIM_LAYERS, cstate->dirty);
+		oplus_underbrightness_alpha = 0;
+		return 0;
+	}
+
+	if (!test_bit(SDE_FEATURE_BASE_LAYER, kms->catalog->features))
+		inc_sde_stage = SDE_STAGE_0;
+
+	for (i = 0; i < cnt; i++) {
+		if (pstates[i].stage > max_stage)
+			max_stage = pstates[i].stage;
+	}
+	if (fp_index >= 0 && zpos > pstates[fp_index].stage)
+		zpos = pstates[fp_index].stage;
+	if (fppressed_index >= 0 && zpos > pstates[fppressed_index].stage)
+		zpos = pstates[fppressed_index].stage;
+	if (zpos == INT_MAX)
+		zpos = max_stage + 1;
+
+	dim_stage = zpos + inc_sde_stage;
+	if (dim_stage <= SDE_STAGE_BASE ||
+	    (max_stage + 1 + inc_sde_stage) >= SDE_STAGE_MAX ||
+	    dim_stage >= kms->catalog->mixer[0].sblk->maxblendstages) {
+		SDE_DEBUG("legacy FOD dim layer stage unavailable (dim=%d max=%d)\n",
+			  dim_stage, max_stage);
+		return 0;
+	}
+
+	for (i = 0; i < cnt; i++) {
+		if (pstates[i].stage >= zpos) {
+			pstates[i].stage++;
+			pstates[i].sde_pstate->stage++;
+		}
+	}
+
+	alpha = oplus_ofp_legacy_get_fod_alpha();
+	memset(&cstate->fp_dim_layer, 0, sizeof(cstate->fp_dim_layer));
+	cstate->fp_dim_layer.flags = SDE_DRM_DIM_LAYER_INCLUSIVE;
+	cstate->fp_dim_layer.stage = dim_stage;
+	cstate->fp_dim_layer.rect.x = 0;
+	cstate->fp_dim_layer.rect.y = 0;
+	cstate->fp_dim_layer.rect.w = mode->hdisplay;
+	cstate->fp_dim_layer.rect.h = mode->vdisplay;
+	cstate->fp_dim_layer.color_fill = (struct sde_mdss_color){0, 0, 0, alpha};
+
+	cstate->fp_dim_layer_active = true;
+	cstate->fingerprint_mode = true;
+	cstate->fingerprint_pressed = (fppressed_index >= 0);
+	oplus_underbrightness_alpha = alpha;
+	set_bit(SDE_CRTC_DIRTY_DIM_LAYERS, cstate->dirty);
+	return 0;
+}
+#endif
+
 static int _sde_crtc_atomic_check_pstates(struct drm_crtc *crtc,
 		struct drm_crtc_state *state,
 		struct plane_state *pstates,
@@ -6053,6 +6210,13 @@ static int _sde_crtc_atomic_check_pstates(struct drm_crtc *crtc,
 	rc = _sde_crtc_check_zpos(state, sde_crtc, pstates, cstate, mode, cnt);
 	if (rc)
 		return rc;
+
+#ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
+	rc = sde_crtc_onscreenfinger_atomic_check(crtc, cstate, pstates, cnt,
+						  kms, mode);
+	if (rc)
+		return rc;
+#endif
 
 	rc = _sde_crtc_check_secure_state(crtc, state, pstates, cnt);
 	if (rc)
