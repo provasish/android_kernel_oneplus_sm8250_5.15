@@ -22,11 +22,15 @@ struct oplus_bms_snapshot {
 	int cell_diff_mv;	/* abs(cell1 - cell2), 0 if !cells_valid */
 	int ibatt_ma;		/* mA (positive = charging) */
 	int temp_deci;		/* 0.1 degC */
-	int fcc_uah;
-	int rm_uah;
+	int fcc_uah;		/* total pack FCC (uAh, raw_mah * vbatt_num * 1000) */
+	int rm_uah;		/* total pack RM (uAh, raw_mah * vbatt_num * 1000) */
 	int cycle_count;
 	u16 flags;
 	u16 device_type;
+	int soh;		/* 0..100 %, or -1 if unavailable */
+	int design_cap_mah;	/* total pack design capacity (mAh) */
+	int vbatt_num;		/* series cell count (1 or 2) */
+	bool smart_chg_soh_support;
 };
 
 /*
@@ -58,5 +62,13 @@ int oplus_bms_get_cached_snapshot(struct oplus_bms_snapshot *out);
  */
 void oplus_bms_set_fastchg_state(bool sv_active, int chg_vbus_mv);
 void oplus_bms_get_fastchg_state(bool *sv_active, int *chg_vbus_mv);
+
+/*
+ * Lockless charging-inhibit flag (mmi_charging_enable=0, chg_up_limit cutoff,
+ * or PLC bypass active) so qpnp-smb5-main reports POWER_SUPPLY_STATUS_NOT_CHARGING
+ * when external MP2650 stops battery charging while VBUS remains connected.
+ */
+void oplus_bms_set_chg_inhibit(bool inhibited);
+bool oplus_bms_get_chg_inhibit(void);
 
 #endif /* _OPLUS_BMS_API_H_ */

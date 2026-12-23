@@ -1078,6 +1078,8 @@ static int smblib_bms_psy_prop(int channel)
 		return POWER_SUPPLY_PROP_VOLTAGE_NOW;
 	case SMB5_QG_CHARGE_FULL:
 		return POWER_SUPPLY_PROP_CHARGE_FULL;
+	case SMB5_QG_CHARGE_FULL_DESIGN:
+		return POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN;
 	case SMB5_QG_TEMP:
 		return POWER_SUPPLY_PROP_TEMP;
 	case SMB5_QG_CHARGE_COUNTER:
@@ -2247,6 +2249,10 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 
 		oplus_bms_get_fastchg_state(&sv_active, NULL);
 		if (sv_active) {
+			if (oplus_bms_get_chg_inhibit()) {
+				val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+				return 0;
+			}
 			rc = smblib_get_prop_from_bms(chg, SMB5_QG_CAPACITY, &pval.intval);
 			if (!rc && pval.intval >= 100)
 				val->intval = POWER_SUPPLY_STATUS_FULL;
@@ -2338,6 +2344,8 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 	if (smb5_has_external_mp2650()) {
 		if (!usb_online && !dc_online) {
 			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+		} else if (oplus_bms_get_chg_inhibit()) {
+			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
 		} else {
 			rc = smblib_get_prop_from_bms(chg, SMB5_QG_CAPACITY,
 						      &pval.intval);

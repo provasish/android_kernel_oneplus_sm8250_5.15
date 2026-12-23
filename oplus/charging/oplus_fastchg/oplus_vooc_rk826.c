@@ -559,6 +559,7 @@ static int rk826_encode_soc_temp(const struct oplus_chg_telemetry *t)
 static void rk826_hw_disengage_locked(struct oplus_rk826_dev *rk)
 {
 	del_timer(&rk->wdt_timer);
+	rk826_eint_unregister(rk);
 	if (rk->switch_mode != OPLUS_SWITCH_NORMAL_MODE)
 		rk826_set_switch_mode(rk, OPLUS_SWITCH_NORMAL_MODE);
 	if (rk->mcu_awake)
@@ -594,8 +595,10 @@ static void rk826_reset_after_usbout_locked(struct oplus_rk826_dev *rk)
 	g_oplus_chg.ui_power_mw = 0;
 
 	oplus_mp2650_suspend_charger(false);
-	if (g_oplus_chg.mmi_charging_enable)
+	if (oplus_chg_is_charging_allowed())
 		oplus_mp2650_enable_charging(true);
+	else
+		oplus_mp2650_enable_charging(false);
 
 	if (rk->ws)
 		__pm_relax(rk->ws);
@@ -646,10 +649,24 @@ static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *re
 	 */
 	g_oplus_chg.sv_transition_keep = true;
 
+	/*
+	 * When exiting due to charging inhibit (mmi_disable / chg_up_limit /
+	 * plc_bypass), immediately clear fast-charge HAL telemetry so UI drops
+	 * the SuperVOOC badge while sv_transition_keep still holds usb/online=1.
+	 */
+	if (!oplus_chg_is_charging_allowed()) {
+		g_oplus_chg.fast_chg_type = OPLUS_CHG_SUBTYPE_DEFAULT;
+		g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_DEFAULT;
+		g_oplus_chg.adapter_power_mw = 0;
+		g_oplus_chg.ui_power_mw = 0;
+	}
+
 	/* Restore normal 2S charger path on MP2650 after 350ms settle */
 	oplus_mp2650_suspend_charger(false);
-	if (g_oplus_chg.mmi_charging_enable)
+	if (oplus_chg_is_charging_allowed())
 		oplus_mp2650_enable_charging(true);
+	else
+		oplus_mp2650_enable_charging(false);
 
 	if (rk->ws)
 		__pm_relax(rk->ws);
@@ -659,6 +676,7 @@ static void rk826_exit_fastchg_locked(struct oplus_rk826_dev *rk, const char *re
 
 	oplus_chg_sync_bms_state();
 	oplus_chg_notify_hal_uevent();
+	oplus_chg_notify_psy_changed();
 	oplus_chg_kick_monitor_now();
 }
 
@@ -708,12 +726,15 @@ static void rk826_wdt_work_fn(struct work_struct *work)
 	int mp_vbus = 0;
 
 	mutex_lock(&rk->proto_lock);
+	if (!g_oplus_chg.sv_active && rk->switch_mode != OPLUS_SWITCH_VOOC_MODE) {
+		mutex_unlock(&rk->proto_lock);
+		return;
+	}
 	rk->wdt_expire_count++;
 	if (g_oplus_chg.mp2650_ready)
 		mp_vbus = oplus_mp2650_get_vbus_mv();
 	rk826_exit_fastchg_locked(rk, "watchdog_timeout", false, false,
 				  mp_vbus >= 2000, mp_vbus >= 2000);
-	rk826_eint_register(rk);
 	mutex_unlock(&rk->proto_lock);
 }
 
@@ -740,6 +761,13 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 	const char *exit_reason = NULL;
 
 	mutex_lock(&rk->proto_lock);
+
+	/* Drop stale EINT work queued before a normal-mode exit or abort */
+	if (rk->switch_mode != OPLUS_SWITCH_VOOC_MODE) {
+		rk826_eint_unregister(rk);
+		mutex_unlock(&rk->proto_lock);
+		return;
+	}
 
 	usleep_range(2000, 2200);
 	if (gpio_get_value(rk->data_gpio) != 1) {
@@ -873,7 +901,7 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 
 		mod_timer(&rk->wdt_timer, jiffies + msecs_to_jiffies(RK826_WATCHDOG_MS));
 
-		safety_trip = !t.valid || !g_oplus_chg.mmi_charging_enable ||
+		safety_trip = !t.valid || !oplus_chg_is_charging_allowed() ||
 			      t.temp_deci < rk->low_temp || t.temp_deci >= rk->high_temp ||
 			      t.vpack_mv >= OPLUS_VPACK_HARD_OVP_MV ||
 			      (t.cells_valid &&
@@ -883,8 +911,8 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		/* Hard safety guardrails during active SuperVOOC */
 		if (safety_trip) {
 			dev_warn(rk->dev,
-				 "rk826: safety_limit valid=%d mmi=%d temp=%d vpack=%d c1=%d c2=%d diff=%d\n",
-				 t.valid ? 1 : 0, g_oplus_chg.mmi_charging_enable ? 1 : 0,
+				 "rk826: safety_limit valid=%d allow=%d temp=%d vpack=%d c1=%d c2=%d diff=%d\n",
+				 t.valid ? 1 : 0, oplus_chg_is_charging_allowed() ? 1 : 0,
 				 t.temp_deci, t.vpack_mv, t.cell1_mv, t.cell2_mv, t.cell_diff_mv);
 			rk826_hw_disengage_locked(rk);
 			pending_exit = true;
@@ -893,7 +921,7 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 			exit_to_normal = !exit_to_warm &&
 					 (t.vpack_mv >= OPLUS_VPACK_HARD_OVP_MV ||
 					  (t.cells_valid && t.vcell_max_mv >= OPLUS_VCELL_HARD_OVP_MV));
-			exit_keep = g_oplus_chg.mmi_charging_enable;
+			exit_keep = true;
 			exit_delay_350ms = true;
 			ret_info = 0x03;
 		} else {
@@ -1019,7 +1047,8 @@ out:
 		rk826_exit_fastchg_locked(rk, exit_reason, exit_to_normal,
 					  exit_to_warm, exit_dummy, exit_keep);
 
-	rk826_eint_register(rk);
+	if (rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
+		rk826_eint_register(rk);
 
 	mutex_unlock(&rk->proto_lock);
 }
@@ -1102,7 +1131,7 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 	}
 
 	eligible = t->valid &&
-		   g_oplus_chg.mmi_charging_enable &&
+		   oplus_chg_is_charging_allowed() &&
 		   !g_oplus_chg.sv_to_normal &&
 		   !g_oplus_chg.sv_to_warm &&
 		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
@@ -1129,13 +1158,24 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 void oplus_rk826_abort_fastchg(const char *reason)
 {
 	struct oplus_rk826_dev *rk = g_rk826;
+	bool keep_transition = false;
 
 	if (!rk)
 		return;
+	if (reason && (!strcmp(reason, "chg_up_limit") ||
+		       !strcmp(reason, "plc_bypass") ||
+		       !strcmp(reason, "mmi_disable")))
+		keep_transition = true;
+
 	mutex_lock(&rk->proto_lock);
-	if (g_oplus_chg.sv_active || g_oplus_chg.sv_transition_keep ||
-	    rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
+	if (keep_transition) {
+		if (g_oplus_chg.sv_active ||
+		    rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
+			rk826_exit_fastchg_locked(rk, reason, false, false, false, true);
+	} else if (g_oplus_chg.sv_active || g_oplus_chg.sv_transition_keep ||
+		   rk->switch_mode == OPLUS_SWITCH_VOOC_MODE) {
 		rk826_exit_fastchg_locked(rk, reason, false, false, false, false);
+	}
 	mutex_unlock(&rk->proto_lock);
 }
 
