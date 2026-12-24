@@ -44,6 +44,8 @@ struct dcvs_hw {
 };
 
 
+int qcom_dcvs_set_max_boost(enum dcvs_hw_type type, bool boost);
+void dcvs_cpufreq_init(void);
 int populate_l3_table(struct device *dev, u32 **freq_table);
 int setup_epss_l3_sp_device(struct device *dev, struct dcvs_hw *hw,
 					struct dcvs_path *path);

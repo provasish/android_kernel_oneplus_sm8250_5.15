@@ -570,6 +570,32 @@ int qcom_dcvs_hw_minmax_get(enum dcvs_hw_type hw_type, u32 *min, u32 *max)
 }
 EXPORT_SYMBOL(qcom_dcvs_hw_minmax_get);
 
+/* Hold a slow path at its highest frequency, or leave it to the voters */
+int qcom_dcvs_set_max_boost(enum dcvs_hw_type type, bool boost)
+{
+	struct dcvs_path *path = get_dcvs_path(type, DCVS_SLOW_PATH);
+	struct dcvs_freq new_freq = { .hw_type = type };
+	struct dcvs_voter *voter;
+	int ret = 0;
+
+	if (!path)
+		return -ENODEV;
+
+	mutex_lock(&path->voter_lock);
+	path->hw->boost_freq = boost ? path->hw->hw_max_freq : 0;
+	list_for_each_entry(voter, &path->voter_list, node) {
+		new_freq.ib = max(voter->freq.ib, new_freq.ib);
+		new_freq.ab += voter->freq.ab;
+	}
+	new_freq.ib = get_target_freq(path, new_freq.ib);
+	if (new_freq.ib != path->cur_freq.ib ||
+	    new_freq.ab != path->cur_freq.ab)
+		ret = path->commit_dcvs_freqs(path, &new_freq, 1);
+	mutex_unlock(&path->voter_lock);
+
+	return ret;
+}
+
 struct device_node *qcom_dcvs_get_ddr_child_node(
 				struct device_node *of_parent)
 {
@@ -897,7 +923,11 @@ static struct platform_driver qcom_dcvs_driver = {
 
 static int __init qcom_dcvs_init(void)
 {
-	return platform_driver_register(&qcom_dcvs_driver);
+	int ret = platform_driver_register(&qcom_dcvs_driver);
+
+	if (!ret)
+		dcvs_cpufreq_init();
+	return ret;
 }
 
 #if IS_MODULE(CONFIG_QCOM_DCVS)

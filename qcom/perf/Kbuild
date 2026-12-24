@@ -45,7 +45,7 @@ obj-m += qcom-pmu-lib.o
 qcom-pmu-lib-y := pmu_lib.o
 
 obj-m += qcom-dcvs.o
-qcom-dcvs-y := dcvs.o dcvs_icc.o dcvs_epss.o trace-dcvs.o
+qcom-dcvs-y := dcvs.o dcvs_icc.o dcvs_epss.o dcvs_cpufreq.o trace-dcvs.o
 
 obj-m += sched-walt.o
 sched-walt-y := \
