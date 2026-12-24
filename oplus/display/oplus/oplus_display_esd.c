@@ -57,6 +57,9 @@ bool oplus_panel_validate_reg_read(struct dsi_panel *panel)
 	u32 match_modes = 0, mode = 0;
 	bool matched, group_mode0_matched, group_mode1_matched, group_matched;
 	struct drm_panel_esd_config *config;
+	static bool good_read_logged;
+	u8 expected[16];
+	int n;
 	char payload[1024] = "";
 	u32 cnt = 0;
 
@@ -122,6 +125,18 @@ bool oplus_panel_validate_reg_read(struct dsi_panel *panel)
 				group_matched);
 
 		group_offset += len;
+	}
+
+	/* Log the first good read too, to compare a later mismatch with it */
+	if (!group_matched || !good_read_logged) {
+		n = min_t(u32, len, ARRAY_SIZE(expected));
+		for (i = 0; i < n; ++i)
+			expected[i] = config->status_value[i];
+		pr_info("[LCD] ESD check %s, read:[%*ph] expected:[%*ph]\n",
+				group_matched ? "passed" : "failed",
+				n, config->return_buf, n, expected);
+		if (group_matched)
+			good_read_logged = true;
 	}
 
 	if (group_matched)
