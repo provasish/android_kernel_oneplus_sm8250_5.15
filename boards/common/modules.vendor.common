@@ -31,24 +31,24 @@ oplus_procs_load.ko
 oplus_freqqos_monitor.ko
 oplus_bsp_task_cpustats.ko
 
-# OPLUS scheduler base (Phase 3)
+# OPLUS scheduler base
 oplus_bsp_sched_assist.ko
 oplus_schedinfo.ko
 oplus_bsp_task_load.ko
 
-# OPLUS frame boost & game optimization (Phase 4)
+# OPLUS frame boost & game optimization
 oplus_bsp_frame_boost.ko
 ua_cpu_ioctl.ko
 task_overload.ko
 game_opt.ko
 
-# OPLUS binder, locking, task_sched & QoS scheduling (Phase 5A)
+# OPLUS binder, locking, task_sched & QoS scheduling
 oplus_binder_strategy.ko
 oplus_locking_strategy.ko
 oplus_bsp_task_sched.ko
 oplus_bsp_qos_sched.ko
 
-# OPLUS memory telemetry, dynamic readahead & ZRAM optimization (Phase 6A/6B)
+# OPLUS memory telemetry, reclaim, dynamic readahead & ZRAM optimization
 oplus_bsp_kswapd_opt.ko
 oplus_bsp_dynamic_readahead.ko
 crypto_zstdn.ko
@@ -65,7 +65,7 @@ oplus_bsp_memleak_detect.ko
 oplus_bsp_sigkill_diagnosis.ko
 init_watchdog.ko
 
-# OPLUS CPUFreq/EAS chain & non-panicking DFR diagnostics (Batch 6B)
+# OPLUS CPUFreq/EAS chain & non-panicking DFR diagnostics
 oplus_bsp_eas_opt.ko
 oplus_omrg.ko
 cpufreq_bouncing.ko
@@ -77,7 +77,7 @@ oplus_fdleak_check.ko
 oplus_freeze_debug.ko
 oplus_stability_helper.ko
 
-# OPLUS network DPI, LinkPower & Wi-Fi/network enhancements (Batch 3 & 5)
+# OPLUS network DPI, LinkPower & Wi-Fi/network enhancements
 oplus_data_module.ko
 oplus_network_linkpower_module.ko
 oplus_connectivity_sla.ko
