@@ -121,6 +121,9 @@ struct mtp_dev {
 	wait_queue_head_t intr_wq;
 	struct usb_request *rx_req[RX_REQ_MAX];
 	int rx_done;
+	/* buffer sizes the current bind managed to allocate */
+	unsigned int tx_len;
+	unsigned int rx_len;
 
 	/* for processing MTP_SEND_FILE, MTP_RECEIVE_FILE and
 	 * MTP_SEND_FILE_WITH_HEADER ioctls on a work queue
@@ -386,14 +389,22 @@ static struct usb_request *mtp_request_new(struct usb_ep *ep, int buffer_size)
 	if (!req)
 		return NULL;
 
-	/* now allocate buffers for the requests */
-	req->buf = kmalloc(buffer_size, GFP_KERNEL);
+	/* now allocate buffers for the requests; callers retry a large one smaller */
+	req->buf = kmalloc(buffer_size, buffer_size > MTP_BULK_BUFFER_SIZE ?
+			   GFP_KERNEL | __GFP_NOWARN : GFP_KERNEL);
 	if (!req->buf) {
 		usb_ep_free_request(ep, req);
 		return NULL;
 	}
 
 	return req;
+}
+
+/* next size to try after an allocation failure, a multiple of the max packet */
+static unsigned int mtp_smaller_len(unsigned int len)
+{
+	return max_t(unsigned int, round_down(len / 2, 1024),
+		     MTP_BULK_BUFFER_SIZE);
 }
 
 static void mtp_request_free(struct usb_request *req, struct usb_ep *ep)
@@ -522,17 +533,23 @@ static int mtp_create_bulk_endpoints(struct mtp_dev *dev,
 	ep->driver_data = dev;		/* claim the endpoint */
 	dev->ep_intr = ep;
 
+	/*
+	 * Start from the full size on every bind, so that a bind done while
+	 * memory was fragmented does not leave MTP slow until the next reboot.
+	 */
+	dev->tx_len = mtp_tx_req_len;
+	dev->rx_len = mtp_rx_req_len;
+
 retry_tx_alloc:
 	/* now allocate requests for our endpoints */
 	for (i = 0; i < mtp_tx_reqs; i++) {
-		req = mtp_request_new(dev->ep_in, mtp_tx_req_len);
+		req = mtp_request_new(dev->ep_in, dev->tx_len);
 		if (!req) {
-			if (mtp_tx_req_len <= MTP_BULK_BUFFER_SIZE)
+			if (dev->tx_len <= MTP_BULK_BUFFER_SIZE)
 				goto fail;
 			while ((req = mtp_req_get(dev, &dev->tx_idle)))
 				mtp_request_free(req, dev->ep_in);
-			mtp_tx_req_len = MTP_BULK_BUFFER_SIZE;
-			mtp_tx_reqs = MTP_TX_REQ_MAX;
+			dev->tx_len = mtp_smaller_len(dev->tx_len);
 			goto retry_tx_alloc;
 		}
 		req->complete = mtp_complete_in;
@@ -545,18 +562,18 @@ retry_tx_alloc:
 	 * operational speed.  Hence assuming super speed max
 	 * packet size.
 	 */
-	if (mtp_rx_req_len % 1024)
-		mtp_rx_req_len = MTP_BULK_BUFFER_SIZE;
+	if (dev->rx_len % 1024)
+		dev->rx_len = MTP_BULK_BUFFER_SIZE;
 
 retry_rx_alloc:
 	for (i = 0; i < RX_REQ_MAX; i++) {
-		req = mtp_request_new(dev->ep_out, mtp_rx_req_len);
+		req = mtp_request_new(dev->ep_out, dev->rx_len);
 		if (!req) {
-			if (mtp_rx_req_len <= MTP_BULK_BUFFER_SIZE)
+			if (dev->rx_len <= MTP_BULK_BUFFER_SIZE)
 				goto fail;
 			for (--i; i >= 0; i--)
 				mtp_request_free(dev->rx_req[i], dev->ep_out);
-			mtp_rx_req_len = MTP_BULK_BUFFER_SIZE;
+			dev->rx_len = mtp_smaller_len(dev->rx_len);
 			goto retry_rx_alloc;
 		}
 		req->complete = mtp_complete_out;
@@ -569,6 +586,10 @@ retry_rx_alloc:
 		req->complete = mtp_complete_intr;
 		mtp_req_put(dev, &dev->intr_idle, req);
 	}
+
+	if (dev->tx_len < mtp_tx_req_len || dev->rx_len < mtp_rx_req_len)
+		pr_info("mtp: memory is fragmented, using %u/%u byte tx/rx buffers\n",
+			dev->tx_len, dev->rx_len);
 
 	return 0;
 
@@ -597,7 +618,7 @@ static ssize_t mtp_read(struct file *fp, char __user *buf,
 	}
 
 	len = ALIGN(count, dev->ep_out->maxpacket);
-	if (len > mtp_rx_req_len)
+	if (len > dev->rx_len)
 		return -EINVAL;
 
 	spin_lock_irq(&dev->lock);
@@ -745,8 +766,8 @@ static ssize_t mtp_write(struct file *fp, const char __user *buf,
 			break;
 		}
 
-		if (count > mtp_tx_req_len)
-			xfer = mtp_tx_req_len;
+		if (count > dev->tx_len)
+			xfer = dev->tx_len;
 		else
 			xfer = count;
 		if (xfer && copy_from_user(req->buf, buf, xfer)) {
@@ -881,8 +902,8 @@ static void send_file_work(struct work_struct *data)
 			break;
 		}
 
-		if (count > mtp_tx_req_len)
-			xfer = mtp_tx_req_len;
+		if (count > dev->tx_len)
+			xfer = dev->tx_len;
 		else
 			xfer = count;
 
@@ -980,7 +1001,7 @@ static void receive_file_work(struct work_struct *data)
 			cur_buf = (cur_buf + 1) % RX_REQ_MAX;
 
 			/* some h/w expects size to be aligned to ep's MTU */
-			read_req->length = mtp_rx_req_len;
+			read_req->length = dev->rx_len;
 
 			dev->rx_done = 0;
 			ret = usb_ep_queue(dev->ep_out, read_req, GFP_KERNEL);
@@ -1592,7 +1613,7 @@ static int debug_mtp_read_stats(struct seq_file *s, void *unused)
 		seq_printf(s, "vfs write: bytes:%ld\t\t time:%d\n",
 				dev->perf[i].vfs_wbytes,
 				dev->perf[i].vfs_wtime);
-		if (dev->perf[i].vfs_wbytes == mtp_rx_req_len) {
+		if (dev->perf[i].vfs_wbytes == dev->rx_len) {
 			sum += dev->perf[i].vfs_wtime;
 			if (min > dev->perf[i].vfs_wtime)
 				min = dev->perf[i].vfs_wtime;
@@ -1614,7 +1635,7 @@ static int debug_mtp_read_stats(struct seq_file *s, void *unused)
 		seq_printf(s, "vfs read: bytes:%ld\t\t time:%d\n",
 				dev->perf[i].vfs_rbytes,
 				dev->perf[i].vfs_rtime);
-		if (dev->perf[i].vfs_rbytes == mtp_tx_req_len) {
+		if (dev->perf[i].vfs_rbytes == dev->tx_len) {
 			sum += dev->perf[i].vfs_rtime;
 			if (min > dev->perf[i].vfs_rtime)
 				min = dev->perf[i].vfs_rtime;
