@@ -1473,9 +1473,13 @@ int cnss_wlfw_wlan_mac_req_send_sync(struct cnss_plat_data *plat_priv,
 
 	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
 		cnss_pr_err("WLAN mac req failed, result: %d, err: %d\n",
-			    resp.resp.result);
+			    resp.resp.result, resp.resp.error);
 		ret = -resp.resp.result;
+		goto out;
 	}
+
+	/* qmi_txn_wait() returns the length of the response */
+	ret = 0;
 out:
 	return ret;
 }
