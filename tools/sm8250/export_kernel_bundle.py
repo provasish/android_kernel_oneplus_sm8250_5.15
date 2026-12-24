@@ -12,6 +12,9 @@ compatible with ~/coloros_port/portkit/lib/vendor_kernel_gate.py:
   ├── dtbo.img            (only when --dtbo is supplied; default dtbo.mode=stock)
   ├── vmlinux.symvers
   └── vendor/
+      ├── bin/init.{qcom.post_boot,sm8250-post-boot,kernel.post_boot-kona*}.sh
+      ├── etc/{cgroups.json,task_profiles.json,init/init.sm8250-sched.rc}
+      ├── etc/perf/targetresourceconfigs.xml
       ├── bin/{vendor_modprobe.sh,init.class_main.sh}
       ├── etc/init/init.sm8250-5.15.rc
       ├── etc/data/netmgr_config.xml
@@ -35,6 +38,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -42,6 +46,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from merge_perf_target_configs import merge_target_resource_configs  # noqa: E402
+from patch_qcom_post_boot import GUARD_BLOCK, patch_post_boot_text  # noqa: E402
 from boot_v2 import parse_boot_v2  # noqa: E402
 from elf_abi import (  # noqa: E402
     evaluate_abi_closure,
@@ -72,6 +78,23 @@ FORBIDDEN_SHA256_MAP = {
     f"{MODULE_SUBDIR}/mhi_pci_generic.ko": [
         "5fb69df35d3e204913e460dad76f08059c54e65c215348636455660b91bfec34",
     ],
+}
+
+# Shared across kernel series. Use the same labels as the native vendor
+# installation, including on older images which lack the dispatcher.
+_SHELL = (0, 2000, "0755", "vendor_qti_init_shell_exec")
+_CONFIG = (0, 0, "0644", "vendor_configs_file")
+QCOM_POST_BOOT = "bin/init.qcom.post_boot.sh"
+PERF_TARGET = "etc/perf/targetresourceconfigs.xml"
+SCHEDULER_PATHS = {
+    QCOM_POST_BOOT: _SHELL,
+    "bin/init.sm8250-post-boot.sh": _SHELL,
+    "bin/init.kernel.post_boot-kona.sh": _SHELL,
+    "bin/init.kernel.post_boot-kona-6.18.sh": _SHELL,
+    "etc/init/init.sm8250-sched.rc": _CONFIG,
+    PERF_TARGET: _CONFIG,
+    "etc/cgroups.json": (0, 0, "0644", "vendor_cgroup_desc_file"),
+    "etc/task_profiles.json": (0, 0, "0644", "vendor_task_profiles_file"),
 }
 
 REQUIRED_VENDOR_PATHS = (
@@ -111,6 +134,41 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def scheduler_payload(vroot: Path) -> dict[str, bytes]:
+    """Preserve the board's stock 4.19 inputs, even on a re-export."""
+    common = REPO_ROOT / "boards/common/vendor"
+
+    def regular(base: Path, rel: str) -> Path:
+        path = base
+        for part in PurePosixPath(rel).parts:
+            path = path / part
+            if path.is_symlink():
+                raise BundleError(f"symlink in scheduler input: {path}")
+        if not path.is_file():
+            raise BundleError(f"missing scheduler input: {path}")
+        return path
+
+    try:
+        files = {rel: regular(common, rel).read_bytes() for rel in SCHEDULER_PATHS
+                 if rel not in (QCOM_POST_BOOT, PERF_TARGET)}
+        script, _ = patch_post_boot_text(regular(vroot, QCOM_POST_BOOT).read_text(encoding="utf-8"))
+        if GUARD_BLOCK not in script:
+            raise BundleError("incomplete stock post-boot guard")
+        files[QCOM_POST_BOOT] = script.encode()
+        perf = merge_target_resource_configs(
+            regular(vroot, PERF_TARGET).read_text(encoding="utf-8"),
+            [regular(common, f"etc/perf/{series}/targetresourceconfigs.xml")
+             for series in ("5.15", "6.18")],
+        )
+        kernels = {entry.get("Kernel") for entry in ET.fromstring(perf).findall("PerfResources/Config")}
+        if not {"4.19", "5.15", "6.18"} <= kernels:
+            raise BundleError("missing kernel-specific Perf HAL resources")
+        files[PERF_TARGET] = perf.encode()
+        return files
+    except (OSError, ValueError, ET.ParseError) as exc:
+        raise BundleError(f"invalid scheduler input: {exc}") from exc
 
 
 def _safe_rel(raw: str, label: str) -> str:
@@ -425,6 +483,14 @@ def verify_bundle(
                 raise BundleError(f"vendor module contains debug sections: {rel}")
             vendor_elfs[PurePosixPath(rel).name] = info
 
+    compat = doc.get("kernel_compat", {})
+    if not isinstance(compat, dict):
+        raise BundleError("invalid kernel_compat")
+    if compat.get("sm8250_scheduler"):
+        missing = SCHEDULER_PATHS.keys() - declared_rels
+        if missing:
+            raise BundleError(f"incomplete scheduler payload: {sorted(missing)}")
+
     on_disk: set[str] = set()
     for p in vendor_root.rglob("*"):
         if p.is_symlink():
@@ -585,7 +651,10 @@ def build_bundle(args: argparse.Namespace) -> int:
         fs_map, fc_map = _parse_erofs_metadata(extract_dir / "config", "vendor_in")
 
         include_list = list(REQUIRED_VENDOR_PATHS) + list(OPTIONAL_VENDOR_PATHS) + list(args.include_path or ())
-        exclude_set = set(args.exclude_path or ())
+        exclude_set = {_safe_rel(rel, "exclude_path") for rel in args.exclude_path or ()}
+        if exclude_set.intersection(SCHEDULER_PATHS):
+            raise BundleError("cannot exclude individual scheduler files")
+        scheduler = scheduler_payload(vroot)
         required_set = set(REQUIRED_VENDOR_PATHS)
 
         vendor_entries: list[dict[str, Any]] = []
@@ -595,14 +664,19 @@ def build_bundle(args: argparse.Namespace) -> int:
             rel = _safe_rel(rel, "vendor path")
             if rel in exclude_set or rel in seen_rels:
                 return
-            src = vroot / rel
-            if src.is_symlink() or not src.is_file():
-                raise BundleError(f"refusing non-regular file or symlink in vendor image: {rel}")
-            if rel not in fs_map or rel not in fc_map:
-                raise BundleError(f"missing EROFS fs_config/file_contexts metadata for vendor/{rel}")
-            uid, gid, mode = fs_map[rel]
-            selinux_ctx = fc_map[rel]
-            data = src.read_bytes()
+            if rel in scheduler:
+                uid, gid, mode, label = SCHEDULER_PATHS[rel]
+                selinux_ctx = f"u:object_r:{label}:s0"
+                data = scheduler[rel]
+            else:
+                src = vroot / rel
+                if src.is_symlink() or not src.is_file():
+                    raise BundleError(f"refusing non-regular file or symlink in vendor image: {rel}")
+                if rel not in fs_map or rel not in fc_map:
+                    raise BundleError(f"missing EROFS fs_config/file_contexts metadata for vendor/{rel}")
+                uid, gid, mode = fs_map[rel]
+                selinux_ctx = fc_map[rel]
+                data = src.read_bytes()
             if rel.startswith(f"{MODULE_SUBDIR}/") and rel.endswith(".ko"):
                 ko_info = parse_elf64_ko(data)
                 if ko_info["debug_sections"] and args.strip_debug:
@@ -624,6 +698,9 @@ def build_bundle(args: argparse.Namespace) -> int:
                 "runtime_file_context": rt_fc,
             })
             seen_rels.add(rel)
+
+        for rel in scheduler:
+            stage_rel(rel)
 
         for item in include_list:
             norm = _safe_rel(item, "include_path")
@@ -698,6 +775,7 @@ def build_bundle(args: argparse.Namespace) -> int:
                 "forbidden_sha256": FORBIDDEN_SHA256_MAP,
             },
             "kernel_compat": {
+                "sm8250_scheduler": True,
                 "keep_uclamp": True,
                 "allow_mglru": True,
             },
