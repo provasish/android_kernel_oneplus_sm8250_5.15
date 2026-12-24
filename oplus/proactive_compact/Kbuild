@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS proactive_compact (SM8550 5.15 donor) for SM8250 5.15.
+# Reuses oplus_mem_proc_root() from oplus_bsp_mm_osvelte.
+
+ccflags-y += -I$(srctree) -I$(src)/../mm_osvelte \
+	-DCONFIG_OPLUS_FEATURE_MM_OSVELTE_MODULE=1
+
+obj-m += oplus_bsp_proactive_compact.o
+oplus_bsp_proactive_compact-y := proactive_compact.o

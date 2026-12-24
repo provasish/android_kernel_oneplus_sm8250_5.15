@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS abort_mm_opt (SM8550 5.15 donor) for SM8250 5.15.
+
+ccflags-y += -I$(srctree)
+
+obj-m += oplus_bsp_abort_mm_opt.o
+oplus_bsp_abort_mm_opt-y := abort_mm_opt.o

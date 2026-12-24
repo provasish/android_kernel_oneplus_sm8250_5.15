@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS pcppages_opt (SM8550 5.15 donor) for SM8250 5.15.
+
+ccflags-y += -I$(srctree)
+
+obj-m += oplus_bsp_pcppages_opt.o
+oplus_bsp_pcppages_opt-y := pcppages_opt.o

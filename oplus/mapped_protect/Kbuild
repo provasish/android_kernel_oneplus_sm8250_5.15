@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS mapped_protect (SM8550 5.15 donor) for SM8250 5.15.
+# Optional FG protection symbols from oplus_bsp_hybridswap_zram.ko and
+# oplus_schedinfo.ko are resolved dynamically via symbol_get() + __nocfi
+# so this module loads cleanly whether OPLUS_FEATURE_HYBRIDSWAP is yes or no.
+
+ccflags-y += -I$(srctree) -I$(src)/../mm_osvelte \
+	-DCONFIG_OPLUS_FEATURE_MM_OSVELTE_MODULE=1 \
+	-DCONFIG_MAPPED_PROTECT_ALL=1 \
+	-DCONFIG_OPLUS_FG_PROTECT=1
+
+obj-m += oplus_bsp_mapped_protect.o
+oplus_bsp_mapped_protect-y := mapped_protect.o
