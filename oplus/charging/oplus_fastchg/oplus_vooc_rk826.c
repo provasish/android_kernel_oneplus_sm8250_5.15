@@ -18,6 +18,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
+#include <linux/qti_power_supply.h>
 #include <linux/slab.h>
 #include <linux/timer.h>
 #include <linux/workqueue.h>
@@ -152,6 +153,7 @@ struct oplus_rk826_dev {
 	u8 vlow_streak;
 	u8 unplug_debounce;
 	unsigned long unplug_since_jiffies;
+	unsigned long float_seen_jiffies;
 	u8 last_rx_data;
 	u8 last_adapter_id;
 	int last_ret_info;
@@ -1101,16 +1103,22 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 			g_oplus_chg.sv_to_warm = false;
 			g_oplus_chg.sv_dummy_started = false;
 		}
+		rk->float_seen_jiffies = 0;
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
 	rk->unplug_debounce = 0;
 	rk->unplug_since_jiffies = 0;
 
-	/* Never disrupt PC USB (SDP) data connection */
-	if (t->pc_port_online || t->usb_type == POWER_SUPPLY_TYPE_USB) {
+	/* Never disrupt PC USB (SDP / CDP / Type-C PD-SDP) data connection */
+	if (t->pc_port_online || t->pd_sdp ||
+	    t->usb_type == POWER_SUPPLY_TYPE_USB ||
+	    t->usb_type == POWER_SUPPLY_TYPE_USB_CDP ||
+	    t->usb_real_type == POWER_SUPPLY_TYPE_USB ||
+	    t->usb_real_type == POWER_SUPPLY_TYPE_USB_CDP) {
 		if (rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
 			rk826_exit_fastchg_locked(rk, "pc_usb_sdp", false, false, false, false);
+		rk->float_seen_jiffies = 0;
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
@@ -1130,12 +1138,30 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		return;
 	}
 
+	/*
+	 * Give non-PD FLOAT ports a short grace period so PC USB enumeration
+	 * can upgrade FLOAT -> SDP before RK826 takes over D+/D-.
+	 */
+	if (t->usb_real_type == QTI_POWER_SUPPLY_TYPE_USB_FLOAT && !t->pd_active) {
+		if (!rk->float_seen_jiffies)
+			rk->float_seen_jiffies = jiffies;
+		if (time_before(jiffies, rk->float_seen_jiffies + msecs_to_jiffies(1500))) {
+			mutex_unlock(&rk->proto_lock);
+			return;
+		}
+	} else {
+		rk->float_seen_jiffies = 0;
+	}
+
 	eligible = t->valid &&
 		   oplus_chg_is_charging_allowed() &&
+		   !t->pd_sdp &&
 		   !g_oplus_chg.sv_to_normal &&
 		   !g_oplus_chg.sv_to_warm &&
+		   t->usb_vbus_mv < 7500 &&
 		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
-		    t->usb_type == POWER_SUPPLY_TYPE_USB_PD) &&
+		    t->usb_type == POWER_SUPPLY_TYPE_USB_PD ||
+		    t->usb_real_type == QTI_POWER_SUPPLY_TYPE_USB_FLOAT) &&
 		   t->temp_deci >= rk->low_temp &&
 		   t->temp_deci < rk->high_temp &&
 		   t->soc >= rk->low_soc &&
@@ -1144,8 +1170,9 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 
 	if (eligible) {
 		dev_info(rk->dev,
-			 "rk826: switching D+/D- to VOOC mode (type=%d soc=%d temp=%d vpack=%dmV dummy=%d)\n",
-			 t->usb_type, t->soc, t->temp_deci, t->vpack_mv,
+			 "rk826: switching D+/D- to VOOC mode (type=%d real=%d pd=%d pd_sdp=%d soc=%d temp=%d vpack=%dmV dummy=%d)\n",
+			 t->usb_type, t->usb_real_type, t->pd_active, t->pd_sdp ? 1 : 0,
+			 t->soc, t->temp_deci, t->vpack_mv,
 			 g_oplus_chg.sv_dummy_started ? 1 : 0);
 		rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
 		rk826_reset_mcu(rk);

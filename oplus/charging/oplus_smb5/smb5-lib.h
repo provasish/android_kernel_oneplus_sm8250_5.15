@@ -793,6 +793,10 @@ int smblib_set_prop_typec_select_rp(struct smb_charger *chg,
 				int val);
 int smblib_set_prop_pd_active(struct smb_charger *chg,
 				int val);
+bool smblib_is_pd_sdp(struct smb_charger *chg);
+bool smblib_is_pc_port_source(struct smb_charger *chg);
+int smblib_get_effective_usb_type(struct smb_charger *chg);
+void smblib_sync_usb_source(struct smb_charger *chg);
 int smblib_set_prop_pd_in_hard_reset(struct smb_charger *chg,
 				int val);
 int smblib_set_prop_ship_mode(struct smb_charger *chg,

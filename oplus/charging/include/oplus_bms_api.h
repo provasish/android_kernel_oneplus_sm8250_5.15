@@ -71,4 +71,13 @@ void oplus_bms_get_fastchg_state(bool *sv_active, int *chg_vbus_mv);
 void oplus_bms_set_chg_inhibit(bool inhibited);
 bool oplus_bms_get_chg_inhibit(void);
 
+/*
+ * Lockless USB charger source bridge from qpnp-smb5-main.ko to
+ * oplus_fastchg.ko: passes APSD real_charger_type, pd_active, and
+ * pd_sdp (Type-C PD peer advertising USB_COMM / data device role)
+ * so RK826 never hijacks D+/D- on PC C-to-C connections.
+ */
+void oplus_bms_set_usb_source(int real_type, int pd_active, bool pd_sdp);
+void oplus_bms_get_usb_source(int *real_type, int *pd_active, bool *pd_sdp);
+
 #endif /* _OPLUS_BMS_API_H_ */

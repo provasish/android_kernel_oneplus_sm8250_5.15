@@ -879,7 +879,8 @@ static int smb5_usb_get_prop(struct power_supply *psy,
 		rc = smblib_get_prop_input_current_max(chg, val);
 		break;
 	case POWER_SUPPLY_PROP_TYPE:
-		val->intval = POWER_SUPPLY_TYPE_USB_PD;
+		smblib_sync_usb_source(chg);
+		val->intval = smblib_get_effective_usb_type(chg);
 		break;
 	case POWER_SUPPLY_PROP_SCOPE:
 		rc = smblib_get_prop_scope(chg, val);
@@ -1108,14 +1109,11 @@ static int smb5_usb_port_get_prop(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_ONLINE:
 		rc = smblib_get_prop_usb_online(chg, val);
+		smblib_sync_usb_source(chg);
 		if (!val->intval)
 			break;
 
-		if (((chg->typec_mode ==
-			QTI_POWER_SUPPLY_TYPEC_SOURCE_DEFAULT) ||
-			(chg->connector_type ==
-			QTI_POWER_SUPPLY_CONNECTOR_MICRO_USB))
-			&& (chg->real_charger_type == POWER_SUPPLY_TYPE_USB))
+		if (smblib_is_pc_port_source(chg))
 			val->intval = 1;
 		else
 			val->intval = 0;

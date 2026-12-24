@@ -15,6 +15,7 @@
 #include <linux/pmic-voter.h>
 #include <linux/ktime.h>
 #include <linux/usb/typec.h>
+#include <linux/extcon.h>
 #include <linux/alarmtimer.h>
 #include "smb5-lib.h"
 #include "smb5-reg.h"
@@ -1272,6 +1273,84 @@ void smblib_rerun_apsd(struct smb_charger *chg)
 		smblib_err(chg, "Couldn't re-run APSD rc=%d\n", rc);
 }
 
+bool smblib_is_pd_sdp(struct smb_charger *chg)
+{
+	static struct extcon_dev *pd_edev;
+
+	if (!chg || !chg->pd_active)
+		return false;
+
+	if (!pd_edev)
+		pd_edev = extcon_get_extcon_dev(
+			"c440000.qcom,spmi:qcom,pm8150b@2:qcom,usb-pdphy@1700");
+	if (IS_ERR_OR_NULL(pd_edev)) {
+		pd_edev = NULL;
+		return false;
+	}
+
+	return extcon_get_state(pd_edev, EXTCON_USB) > 0;
+}
+
+bool smblib_is_pc_port_source(struct smb_charger *chg)
+{
+	if (!chg)
+		return false;
+
+	if (smblib_is_pd_sdp(chg))
+		return true;
+
+	if (chg->real_charger_type == POWER_SUPPLY_TYPE_USB ||
+	    chg->real_charger_type == POWER_SUPPLY_TYPE_USB_CDP)
+		return true;
+
+	return false;
+}
+
+int smblib_get_effective_usb_type(struct smb_charger *chg)
+{
+	if (!chg)
+		return POWER_SUPPLY_TYPE_UNKNOWN;
+
+	if (smblib_is_pd_sdp(chg))
+		return POWER_SUPPLY_TYPE_USB;
+
+	if (chg->pd_active)
+		return POWER_SUPPLY_TYPE_USB_PD;
+
+	switch (chg->real_charger_type) {
+	case POWER_SUPPLY_TYPE_USB:
+	case POWER_SUPPLY_TYPE_USB_CDP:
+	case POWER_SUPPLY_TYPE_USB_DCP:
+	case POWER_SUPPLY_TYPE_USB_PD:
+	case POWER_SUPPLY_TYPE_UNKNOWN:
+		return chg->real_charger_type;
+	case QTI_POWER_SUPPLY_TYPE_USB_HVDCP:
+	case QTI_POWER_SUPPLY_TYPE_USB_HVDCP_3:
+	case QTI_POWER_SUPPLY_TYPE_USB_HVDCP_3P5:
+	case QTI_POWER_SUPPLY_TYPE_USB_FLOAT:
+		return POWER_SUPPLY_TYPE_USB_DCP;
+	default:
+		return POWER_SUPPLY_TYPE_UNKNOWN;
+	}
+}
+
+void smblib_sync_usb_source(struct smb_charger *chg)
+{
+	union power_supply_propval pval = {0, };
+
+	if (!chg)
+		return;
+
+	if (smblib_get_prop_usb_present(chg, &pval) < 0 || !pval.intval) {
+		oplus_bms_set_usb_source(POWER_SUPPLY_TYPE_UNKNOWN, 0, false);
+		return;
+	}
+
+	oplus_bms_set_usb_source(chg->real_charger_type,
+				 chg->pd_active,
+				 smblib_is_pd_sdp(chg));
+}
+
 static const struct apsd_result *smblib_update_usb_type(struct smb_charger *chg)
 {
 	const struct apsd_result *apsd_result = smblib_get_apsd_result(chg);
@@ -1290,6 +1369,8 @@ static const struct apsd_result *smblib_update_usb_type(struct smb_charger *chg)
 			chg->real_charger_type == POWER_SUPPLY_TYPE_USB))
 			chg->real_charger_type = apsd_result->val;
 	}
+
+	smblib_sync_usb_source(chg);
 
 	smblib_dbg(chg, PR_MISC, "APSD=%s PD=%d QC3P5=%d\n",
 			apsd_result->name, chg->pd_active, chg->qc3p5_detected);
@@ -3645,12 +3726,11 @@ int smblib_get_usb_online(struct smb_charger *chg,
 	}
 
 	rc = smblib_get_prop_usb_online(chg, val);
+	smblib_sync_usb_source(chg);
 	if (!val->intval)
 		goto exit;
 
-	if (((chg->typec_mode == QTI_POWER_SUPPLY_TYPEC_SOURCE_DEFAULT) ||
-		(chg->connector_type == QTI_POWER_SUPPLY_CONNECTOR_MICRO_USB))
-		&& (chg->real_charger_type == POWER_SUPPLY_TYPE_USB))
+	if (smblib_is_pc_port_source(chg))
 		val->intval = 0;
 	else
 		val->intval = 1;
@@ -4669,13 +4749,16 @@ static int smblib_handle_usb_current(struct smb_charger *chg,
 				if (rc < 0)
 					return rc;
 			}
-		} else {
+		} else if (usb_current >= SDP_CURRENT_UA) {
 			/*
-			 * FLOAT charger detected as SDP by USB driver,
-			 * charge with the requested current and update the
-			 * real_charger_type
+			 * Only promote FLOAT -> SDP after the USB host actually
+			 * completes enumeration (500mA/900mA). Unconfigured
+			 * 100mA attach/reset pulses caused by RK826 D+/D-
+			 * toggling on FLOAT SuperVOOC adapters must not
+			 * misclassify a 65W wall charger as PC SDP.
 			 */
 			chg->real_charger_type = POWER_SUPPLY_TYPE_USB;
+			smblib_sync_usb_source(chg);
 			rc = vote(chg->usb_icl_votable, USB_PSY_VOTER,
 						true, usb_current);
 			if (rc < 0)
@@ -4684,6 +4767,11 @@ static int smblib_handle_usb_current(struct smb_charger *chg,
 							false, 0);
 			if (rc < 0)
 				return rc;
+		} else {
+			smblib_dbg(chg, PR_MISC,
+				   "Ignore unconfigured FLOAT usb_current=%d uA\n",
+				   usb_current);
+			return 0;
 		}
 	} else {
 		rc = smblib_get_prop_usb_present(chg, &val);
