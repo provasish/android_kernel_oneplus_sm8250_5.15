@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Realme GT Neo 3T (21623, 21733): let each idle core power down on its own (C4).
+ * Realme GT Neo 3T (21623, 21733): CPU sleep states.
  *
- * Only the per-core state. The cluster states of optional/psci-cpuidle.dtsi stay
- * opt-in, and that file has its own copy of these nodes.
+ * Normal idle uses only the per-core state (C4). The cluster state powers down
+ * the whole CPU subsystem, which the SoC needs before it can drop CX and DDR.
+ * It is meant for s2idle only: the 5.15 arch timer cannot wake the SoC from it.
+ * s2idle always takes the deepest state, while normal idle honours
+ * min-residency-us, so the hour-long value keeps normal idle, reboot and
+ * shutdown out of it. sm8250_pdc_wakeup.ko programs the wakeup timer it needs.
+ *
+ * optional/psci-cpuidle.dtsi has its own copy of these nodes.
  */
 
 #ifndef SM8250_ENABLE_PSCI_CPUIDLE
@@ -30,38 +36,110 @@
 			arm,psci-suspend-param = <0x40000004>;
 			local-timer-stop;
 		};
+
+		realme_cluster_e3: cluster-e3 {
+			compatible = "domain-idle-state";
+			idle-state-name = "llcc-off";
+			entry-latency-us = <3263>;
+			exit-latency-us = <6562>;
+			min-residency-us = <3600000000>;
+			arm,psci-suspend-param = <0x4100c244>;
+		};
+	};
+
+	psci {
+		realme_cpu_pd0: cpu-pd0 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cpu_pd1: cpu-pd1 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cpu_pd2: cpu-pd2 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cpu_pd3: cpu-pd3 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cpu_pd4: cpu-pd4 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cpu_pd5: cpu-pd5 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cpu_pd6: cpu-pd6 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cpu_pd7: cpu-pd7 {
+			#power-domain-cells = <0>;
+			power-domains = <&realme_cluster_pd>;
+		};
+
+		realme_cluster_pd: cluster-pd {
+			#power-domain-cells = <0>;
+			domain-idle-states = <&realme_cluster_e3>;
+		};
 	};
 };
 
 &CPU0 {
 	cpu-idle-states = <&realme_silver_c4>;
+	power-domains = <&realme_cpu_pd0>;
+	power-domain-names = "psci";
 };
 
 &CPU1 {
 	cpu-idle-states = <&realme_silver_c4>;
+	power-domains = <&realme_cpu_pd1>;
+	power-domain-names = "psci";
 };
 
 &CPU2 {
 	cpu-idle-states = <&realme_silver_c4>;
+	power-domains = <&realme_cpu_pd2>;
+	power-domain-names = "psci";
 };
 
 &CPU3 {
 	cpu-idle-states = <&realme_silver_c4>;
+	power-domains = <&realme_cpu_pd3>;
+	power-domain-names = "psci";
 };
 
 &CPU4 {
 	cpu-idle-states = <&realme_gold_c4>;
+	power-domains = <&realme_cpu_pd4>;
+	power-domain-names = "psci";
 };
 
 &CPU5 {
 	cpu-idle-states = <&realme_gold_c4>;
+	power-domains = <&realme_cpu_pd5>;
+	power-domain-names = "psci";
 };
 
 &CPU6 {
 	cpu-idle-states = <&realme_gold_c4>;
+	power-domains = <&realme_cpu_pd6>;
+	power-domain-names = "psci";
 };
 
 &CPU7 {
 	cpu-idle-states = <&realme_gold_c4>;
+	power-domains = <&realme_cpu_pd7>;
+	power-domain-names = "psci";
 };
 #endif
