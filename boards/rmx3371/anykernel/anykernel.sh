@@ -39,6 +39,11 @@ patch_vbmeta_flag=auto;
 # boot install
 dump_boot; # use split_boot to skip ramdisk unpack, e.g. for devices with init_boot ramdisk
 
+# magiskboot can mistake data inside the installed kernel (seen with 6.18) for
+# an appended device tree and would append it to the new kernel as well. The
+# device trees of this zip are in the dtb section, so nothing is appended here.
+rm -f $split_img/kernel_dtb;
+
 # 5.15 needs these on the command line (same set as tools/sm8250/pack_boot.py)
 # drop the 4.19 serial console options first; they can fault in 5.15
 patch_cmdline "androidboot.console=ttyMSM0" "";
