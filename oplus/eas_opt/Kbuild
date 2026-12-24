@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS EAS Opt (SM8550 5.15 donor) for SM8250 5.15.
+# Provides /proc/eas_opt/* controls and exported symbols for cpufreq_uag.
+# Default disabled (eas_opt_enable=0, sa_adjust_group_enable=0, iowait_boost_enabled=0).
+
+ccflags-y += \
+	-I$(srctree) \
+	-I$(srctree)/kernel/sched \
+	-I$(src) \
+	-DCONFIG_OPLUS_FEATURE_EAS_OPT_MODULE=1 \
+	-DCONFIG_OPLUS_FEATURE_FAKE_CAP_MODULE=1 \
+	-DCONFIG_OPLUS_CPUFREQ_IOWAIT_PROTECT_MODULE=1
+
+obj-m += oplus_bsp_eas_opt.o
+oplus_bsp_eas_opt-y := \
+	eas_opt.o \
+	fake_cap.o \
+	oplus_iowait.o

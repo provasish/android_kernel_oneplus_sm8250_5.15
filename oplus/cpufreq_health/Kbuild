@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS CPUFreq Health (SM8550 5.15 donor) for SM8250 5.15.
+# Passive statistics/voltage helper exports consumed by cpufreq_uag.
+
+ccflags-y += \
+	-I$(src) \
+	-DCONFIG_OPLUS_FEATURE_OCH_MODULE=1 \
+	-DCONFIG_SCHED_WALT_MODULE=1
+
+obj-m += cpufreq_health.o

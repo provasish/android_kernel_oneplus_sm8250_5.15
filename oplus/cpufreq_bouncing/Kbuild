@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS CPUFreq Bouncing (QCOM SM8550 5.15 donor) for SM8250 5.15.
+# Library/helper exports consumed by cpufreq_uag; inactive until cb_stuff_init().
+
+ccflags-y += \
+	-I$(src) \
+	-I$(srctree)/qcom/include \
+	-DCONFIG_OPLUS_SYSTEM_KERNEL_QCOM=1 \
+	-DCONFIG_OPLUS_FEATURE_GKI_CPUFREQ_BOUNCING_MODULE=1
+
+obj-m += cpufreq_bouncing.o

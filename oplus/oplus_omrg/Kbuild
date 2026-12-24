@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Multiple Rail Group (SM8550 5.15 donor) for SM8250 5.15.
+# Platform driver matching "oplus,oplus-omrg". Inert when DT node is absent.
+
+ccflags-y += \
+	-I$(src) \
+	-DCONFIG_OPLUS_OMRG_MODULE=1
+
+obj-m += oplus_omrg.o
