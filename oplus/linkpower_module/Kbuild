@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS LinkPower Module (SM8550 5.15 donor + PHB110 501->502 data_wakeup_hook
+# contract) for SM8250 5.15 QCOM platforms.
+# Out-of-tree standalone Kbuild; no relative vendor/oplus paths.
+
+ccflags-y += \
+	-I$(src)/linkpower_netlink \
+	-I$(src)/sk_pid_hook \
+	-I$(src)/../qrtr \
+	-DQCOM_PLATFORM \
+	-Wall -Werror
+
+obj-m += oplus_network_linkpower_module.o
+
+oplus_network_linkpower_module-y := \
+	linkpower_main.o \
+	linkpower_netlink/linkpower_netlink.o \
+	sk_pid_hook/sk_pid_hook.o \
+	data_wakeup_hook/data_wakeup_hook.o \
+	heartbeat_proxy/qualcomm/heartbeat_proxy_qcom.o \
+	qrtr_hook/qrtr_hook.o

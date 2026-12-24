@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Data Module (SM8550 5.15 donor) for SM8250 5.15.
+# Out-of-tree standalone Kbuild; no relative vendor/oplus paths.
+# Note: tmgp_sgame/wzry_stats.c is excluded because it is disabled in
+# data_main.c and references skb->android_kabi_reserved1, which is already
+# consumed on SM8250 5.15.197 GKI.
+
+ccflags-y += \
+	-I$(src)/include \
+	-I$(src)/comm_netlink \
+	-I$(src)/proto-src \
+	-I$(src)/dpi \
+	-I$(src)/cls_dpi \
+	-Wall -Werror
+
+obj-m += oplus_data_module.o
+
+oplus_data_module-y := \
+	data_main.o \
+	comm_netlink/comm_netlink.o \
+	comm_netlink/protobuf-c.o \
+	proto-src/netlink_msg.pb-c.o \
+	dpi/dpi_core.o \
+	dpi/log_stream.o \
+	dpi/tmgp_sgame.o \
+	dpi/heytap_market.o \
+	cls_dpi/cls_dpi.o
