@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "SM8250 (Kona) Built-in Boot Drivers"
+
+config SM8250_BUILTIN_PHASE1
+	bool "Build SM8250 Phase 1 mount-closure SoC drivers into vmlinux"
+	depends on ARM64
+	help
+	  Link core Qualcomm SM8250 SoC drivers (base, SPMI, GCC/RPMh clocks,
+	  NoC interconnect, TLMM/PDC pinctrl, SCM/minidump/IOMMU/SMMU, UFS/ICE,
+	  device_info, and kmsg_wb) directly into vmlinux so first-stage mount
+	  does not require those ramdisk .ko modules.
+
+config SM8250_BUILTIN_PHASE2
+	bool "Build SM8250 Phase 2 display/GPU/TEE/USB/IPC drivers into vmlinux"
+	depends on SM8250_BUILTIN_PHASE1
+	help
+	  Link remaining first-stage boot drivers (dispcc/gpucc/mdss-pll,
+	  DMA-buf heaps, DRM, KGSL, QSEECom, USB/PD/charging, perf/WALT, and
+	  IPC/remoteproc) directly into vmlinux for zero boot-essential .ko.
+
+endmenu

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# In-tree Kbuild traversal for SM8250 built-in OPLUS boot drivers (does not
+# affect standalone out-of-tree builds invoked via `make -C oplus`).
+obj-$(CONFIG_SM8250_BUILTIN_PHASE1) += arm_smmu/ device_info/ kmsg_wb/
