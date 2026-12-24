@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm MSM Bluetooth power control driver (btpower.ko) for SM8250 5.15.
+# Upstream baseline: CLO vendor/qcom-opensource/bt-kernel @ 1933207c57ff
+# (LA.VENDOR.13.2.9.r2-24000-KAILUA.QSSI16.0).
+
+ccflags-y += \
+	-I$(src)/include \
+	-I$(src)/../wlan_platform/include
+
+obj-m += btpower.o
