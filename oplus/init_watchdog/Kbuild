@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS init_watchdog (SM8550 5.15 donor) for SM8250 5.15.
+# Provides /proc/oplus_init_watchdog/{kick,debug} (non-panicking, deferrable timer).
+
+ccflags-y += -DDYNAMIC_DEBUG_MODULE
+
+obj-m += init_watchdog.o
