@@ -41,8 +41,9 @@ struct fanotify_info {
 	/* size of dir_fh/file_fh including fanotify_fh hdr size */
 	u8 dir_fh_totlen;
 	u8 file_fh_totlen;
-	u8 name_len;
 	u8 pad;
+	/* up to PATH_MAX - 1, some filesystems go over NAME_MAX */
+	u16 name_len;
 	unsigned char buf[];
 	/*
 	 * (struct fanotify_fh) dir_fh starts at buf[0]
@@ -111,6 +112,9 @@ static inline const char *fanotify_info_name(struct fanotify_info *info)
 
 static inline void fanotify_info_init(struct fanotify_info *info)
 {
+	BUILD_BUG_ON(FANOTIFY_FH_HDR_LEN + MAX_HANDLE_SZ > U8_MAX);
+	BUILD_BUG_ON(PATH_MAX > U16_MAX);
+
 	info->dir_fh_totlen = 0;
 	info->file_fh_totlen = 0;
 	info->name_len = 0;
