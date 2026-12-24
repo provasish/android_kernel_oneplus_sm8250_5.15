@@ -1046,205 +1046,12 @@ static void tp_palm_to_sleep_inScreenLock(struct touchpanel_data *ts)
 	}
 }
 
-/*
- * Double tap while the always-on display is showing.
- *
- * The display is then plainly on, so the touch IC is in normal mode and
- * reports a double tap as two ordinary touches, which Android ignores while it
- * dozes. Detect the double tap here and report it like the IC gesture.
- *
- * The panel events of the always-on display and of a real wake are the same.
- * What differs is that Android writes double_tap_enable after a real wake, and
- * not while it dozes. So arm on unblank and disarm on that write.
- */
-#define AOD_TAP_WRITE_GUARD_MS	120	/* a write this early belongs to the lock before */
-#define AOD_TAP_MAX_PRESS_MS	300
-#define AOD_TAP_MAX_GAP_MS	400	/* first tap up to second tap down */
-#define AOD_TAP_MAX_MOVE	100	/* LCD pixels, within one tap */
-#define AOD_TAP_MAX_DIST	200	/* LCD pixels, between the two taps */
-
-struct aod_tap_state {
-	bool armed;
-	bool unblanked;
-	ktime_t unblank_time;
-	/* the rest is protected by report_mutex */
-	bool down;
-	bool bad;
-	int count;
-	ktime_t down_time;
-	ktime_t up_time;
-	int x;
-	int y;
-	int first_x;
-	int first_y;
-};
-
-static struct aod_tap_state aod_tap[TP_SUPPORT_MAX];
-
-static void tp_aod_tap_arm(struct touchpanel_data *ts, bool arm)
-{
-	struct aod_tap_state *tap;
-
-	if (ts->tp_index >= TP_SUPPORT_MAX)
-		return;
-
-	tap = &aod_tap[ts->tp_index];
-	/* the panel sends each unblank twice, about 150 ms apart: use the first */
-	if (arm && tap->unblanked)
-		return;
-
-	tap->unblanked = arm;
-	if (arm) {
-		/* touch is suspended here, so no touch is being handled */
-		tap->unblank_time = ktime_get();
-		tap->down = false;
-		tap->count = 0;
-	}
-	WRITE_ONCE(tap->armed, arm);
-}
-
-/* Android wrote double_tap_enable */
-void tp_aod_tap_gesture_written(struct touchpanel_data *ts)
-{
-	struct aod_tap_state *tap;
-
-	if (ts->tp_index >= TP_SUPPORT_MAX)
-		return;
-
-	tap = &aod_tap[ts->tp_index];
-	if (!READ_ONCE(tap->armed)
-	    || ktime_ms_delta(ktime_get(), tap->unblank_time) < AOD_TAP_WRITE_GUARD_MS)
-		return;
-
-	WRITE_ONCE(tap->armed, false);
-	TP_INFO(ts->tp_index, "aod double tap: off, screen is awake\n");
-}
-
-static bool tp_aod_tap_active(struct touchpanel_data *ts)
-{
-	return ts->tp_index < TP_SUPPORT_MAX
-	       && READ_ONCE(aod_tap[ts->tp_index].armed)
-	       && ts->black_gesture_support && !ts->is_suspended
-	       && (ts->gesture_enable & 0x01)
-	       && (!ts->black_gesture_indep_support
-		   || (ts->gesture_enable_indep & (1 << DOU_TAP)));
-}
-
-static bool tp_aod_tap_near(int x1, int y1, int x2, int y2, int limit)
-{
-	return abs(x1 - x2) <= limit && abs(y1 - y2) <= limit;
-}
-
-/* at least one finger is down; called with report_mutex held */
-static void tp_aod_tap_down(struct touchpanel_data *ts, int finger_num)
-{
-	struct resolution_info *res = &ts->resolution_info;
-	struct aod_tap_state *tap;
-	ktime_t now;
-	int x, y;
-
-	if (!finger_num || ts->tp_index >= TP_SUPPORT_MAX || !res->max_x || !res->max_y)
-		return;
-
-	tap = &aod_tap[ts->tp_index];
-	if (!tp_aod_tap_active(ts)) {
-		/* a touch that began while disarmed must not count later */
-		tap->down = true;
-		tap->bad = true;
-		tap->count = 0;
-		return;
-	}
-
-	x = ts->last_point.x * res->LCD_WIDTH / res->max_x;
-	y = ts->last_point.y * res->LCD_HEIGHT / res->max_y;
-
-	if (!tap->down) {
-		now = ktime_get();
-		if (tap->count
-		    && (ktime_ms_delta(now, tap->up_time) > AOD_TAP_MAX_GAP_MS
-			|| !tp_aod_tap_near(x, y, tap->first_x, tap->first_y,
-					    AOD_TAP_MAX_DIST)))
-			tap->count = 0;
-
-		tap->down = true;
-		tap->bad = false;
-		tap->down_time = now;
-		tap->x = x;
-		tap->y = y;
-	}
-
-	if (finger_num > 1 || !tp_aod_tap_near(x, y, tap->x, tap->y, AOD_TAP_MAX_MOVE))
-		tap->bad = true;
-}
-
-/* all fingers are up; called with report_mutex held. True on a double tap */
-static bool tp_aod_tap_up(struct touchpanel_data *ts)
-{
-	struct aod_tap_state *tap;
-	ktime_t now = ktime_get();
-
-	if (ts->tp_index >= TP_SUPPORT_MAX)
-		return false;
-
-	tap = &aod_tap[ts->tp_index];
-	if (!tap->down)
-		return false;
-
-	tap->down = false;
-	if (tap->bad || !tp_aod_tap_active(ts)
-	    || ktime_ms_delta(now, tap->down_time) > AOD_TAP_MAX_PRESS_MS) {
-		tap->count = 0;
-		return false;
-	}
-
-	if (!tap->count) {
-		tap->count = 1;
-		tap->up_time = now;
-		tap->first_x = tap->x;
-		tap->first_y = tap->y;
-		return false;
-	}
-
-	tap->count = 0;
-	return true;
-}
-
-static void tp_aod_tap_report(struct touchpanel_data *ts)
-{
-	struct aod_tap_state *tap = &aod_tap[ts->tp_index];
-	struct gesture_info gesture;
-	struct touchpanel_data *g_ts = NULL;
-	int index = 0;
-
-	memset(&gesture, 0, sizeof(gesture));
-	gesture.gesture_type = DOU_TAP;
-	gesture.Point_start.x = tap->first_x;
-	gesture.Point_start.y = tap->first_y;
-	gesture.Point_end.x = tap->x;
-	gesture.Point_end.y = tap->y;
-	ts->gesture = gesture;
-
-	for (index = 0; index < TP_SUPPORT_MAX; index++) {
-		g_ts = get_ts_data(index);
-		if (g_ts)
-			g_ts->gesture.gesture_panel_id = ts->tp_index;
-	}
-
-	TP_INFO(ts->tp_index, "aod double tap: detected\n");
-
-	input_report_key(ts->input_dev, KEY_F4, 1);
-	input_sync(ts->input_dev);
-	input_report_key(ts->input_dev, KEY_F4, 0);
-	input_sync(ts->input_dev);
-}
-
 static inline void tp_touch_handle(struct touchpanel_data *ts)
 {
 	int i = 0;
 	uint8_t finger_num = 0, touch_near_edge = 0, finger_num_center = 0;
 	int obj_attention = 0;
 	int retval = 0;
-	bool aod_double_tap = false;
 	struct point_info points[MAX_FINGER_NUM];
 
 	if (((!ts->ts_ops->get_touch_points) && (!ts->enable_point_auto_change))
@@ -1360,8 +1167,6 @@ static inline void tp_touch_handle(struct touchpanel_data *ts)
 			}
 		}
 
-		tp_aod_tap_down(ts, finger_num);
-
 		ts->last_tp_ic_touch_num = ts->tp_ic_touch_num;
 		if (touch_near_edge ==
 		    finger_num) {        /*means all the touchpoint is near the edge*/
@@ -1403,7 +1208,6 @@ static inline void tp_touch_handle(struct touchpanel_data *ts)
 		ts->irq_slot = 0;
 		ts->up_status = true;
 		first_down_handle(ts);
-		aod_double_tap = tp_aod_tap_up(ts);
 		TP_DETAIL(ts->tp_index, "all touch up,view_area_touched=%d finger_num=%d\n",
 			  ts->view_area_touched, finger_num);
 		TP_DETAIL(ts->tp_index, "last point x:%d y:%d\n", ts->last_point.x,
@@ -1413,9 +1217,6 @@ static inline void tp_touch_handle(struct touchpanel_data *ts)
 	input_sync(ts->input_dev);
 	ts->touch_count = (finger_num << 4) | (finger_num_center & 0x0F);
 	mutex_unlock(&ts->report_mutex);
-
-	if (aod_double_tap)
-		tp_aod_tap_report(ts);
 
 	if (ts->health_monitor_support) {
 		ts->monitor_data.touch_points = points;
@@ -5571,7 +5372,6 @@ static void ts_panel_notifier_callback(enum panel_event_notifier_tag tag,
 			if ((ts->suspend_work_support) && (ts->suspend_wq)) {
 				flush_workqueue(ts->suspend_wq);        /*wait suspend_wq done*/
 			}
-			tp_aod_tap_arm(ts, true);
 			lcd_on_early_event(ts);
 		} else {
 			lcd_on_event(ts);
@@ -5579,7 +5379,6 @@ static void ts_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		break;
 	case DRM_PANEL_EVENT_BLANK:
 		if (notification->notif_data.early_trigger) {
-			tp_aod_tap_arm(ts, false);
 			if (ts->speedup_resume_wq) {
 				flush_workqueue(ts->speedup_resume_wq);        /*wait speedup_resume_wq done*/
 			}

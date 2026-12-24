@@ -630,7 +630,6 @@ static ssize_t proc_gesture_control_write(struct file *file,
 	}
 
 	mutex_lock(&ts->mutex);
-	tp_aod_tap_gesture_written(ts);
 
 	if (ts->gesture_enable != value) {
 		ts->gesture_enable = value;
