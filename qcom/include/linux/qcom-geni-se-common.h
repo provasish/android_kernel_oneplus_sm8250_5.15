@@ -77,6 +77,13 @@ if (print) { \
 #define SE_HW_PARAM_2                   (0xE2C)
 
 #define TX_GENI_CANCEL_IRQ		(BIT(14))
+/*
+ * GKI include/linux/qcom-geni-se.h defines RX_GENI_CANCEL_IRQ as BIT(11),
+ * whereas QUPv3 SE DMA hardware (including SM8250 HW v2.5.0) reports RX
+ * cancel completion on BIT(14), matching TX_GENI_CANCEL_IRQ.
+ */
+#undef RX_GENI_CANCEL_IRQ
+#define RX_GENI_CANCEL_IRQ		(BIT(14))
 
 /* DMA DEBUG Register fields */
 #define DMA_TX_ACTIVE			(BIT(0))
