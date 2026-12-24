@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-OPLUS_OBJ := $(if $(KBUILD_EXTMOD),m,$(if $(CONFIG_SM8250_BUILTIN_PHASE2),y,))
+OPLUS_OBJ := $(if $(KBUILD_EXTMOD),$(if $(CONFIG_SM8250_BUILTIN_PHASE2),,m),$(if $(CONFIG_SM8250_BUILTIN_PHASE2),y,))
 OPLUS_SRC := $(if $(KBUILD_EXTMOD),$(src),$(srctree)/$(src))
 
 obj-$(OPLUS_OBJ) += qrtr.o

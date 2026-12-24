@@ -3,7 +3,7 @@ ifeq ($(KBUILD_EXTMOD),)
 CAMAUX_P2_OBJ := $(if $(CONFIG_SM8250_BUILTIN_PHASE2),y,)
 CAMAUX_SRC := $(srctree)/$(src)
 else
-CAMAUX_P2_OBJ := m
+CAMAUX_P2_OBJ := $(if $(CONFIG_SM8250_BUILTIN_PHASE2),,m)
 CAMAUX_SRC := $(src)
 endif
 

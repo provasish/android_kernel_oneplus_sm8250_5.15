@@ -5,7 +5,7 @@ QCOM_INC := $(srctree)/qcom/include
 QCOM_SRC := $(srctree)/$(src)
 QCOM_SFX :=
 else
-QCOM_OBJ := m
+QCOM_OBJ := $(if $(CONFIG_SM8250_BUILTIN_PHASE2),,m)
 QCOM_INC := $(src)/../include
 QCOM_SRC := $(src)
 QCOM_SFX := _MODULE
