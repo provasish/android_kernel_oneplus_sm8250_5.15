@@ -12,6 +12,44 @@
 
 #define DRV_NAME "msm-pcm-hostless"
 
+/*
+ * No data passes through these streams, but the PCM core still wants limits to
+ * check the parameters against. The 4.19 core had them for every no-host link.
+ */
+static const struct snd_pcm_hardware msm_pcm_hostless_hardware = {
+	.info			= SNDRV_PCM_INFO_MMAP |
+				  SNDRV_PCM_INFO_MMAP_VALID |
+				  SNDRV_PCM_INFO_INTERLEAVED |
+				  SNDRV_PCM_INFO_PAUSE |
+				  SNDRV_PCM_INFO_RESUME,
+	.formats		= SNDRV_PCM_FMTBIT_S16_LE |
+				  SNDRV_PCM_FMTBIT_S32_LE,
+	.period_bytes_min	= PAGE_SIZE >> 2,
+	.period_bytes_max	= PAGE_SIZE >> 1,
+	.periods_min		= 2,
+	.periods_max		= 4,
+	.buffer_bytes_max	= PAGE_SIZE * 4,
+};
+
+static int msm_pcm_hostless_open(struct snd_soc_component *component,
+				 struct snd_pcm_substream *substream)
+{
+	struct snd_soc_pcm_runtime *rtd = asoc_substream_to_rtd(substream);
+
+	if (!rtd->dai_link->no_pcm)
+		snd_soc_set_runtime_hwparams(substream,
+					     &msm_pcm_hostless_hardware);
+	return 0;
+}
+
+static int msm_pcm_hostless_new(struct snd_soc_component *component,
+				struct snd_soc_pcm_runtime *rtd)
+{
+	return snd_pcm_set_managed_buffer_all(rtd->pcm,
+					      SNDRV_DMA_TYPE_CONTINUOUS, NULL,
+					      0, PAGE_SIZE * 4);
+}
+
 static int msm_pcm_hostless_prepare(struct snd_soc_component *component,
 				      struct snd_pcm_substream *substream)
 {
@@ -19,12 +57,20 @@ static int msm_pcm_hostless_prepare(struct snd_soc_component *component,
 		pr_err("%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
-	cpu_latency_qos_remove_request(&substream->latency_pm_qos_req);
+	if (cpu_latency_qos_request_active(&substream->latency_pm_qos_req))
+		cpu_latency_qos_remove_request(&substream->latency_pm_qos_req);
+
+	/* Nobody writes to a playback stream, so let it start while empty */
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+		substream->runtime->stop_threshold =
+			substream->runtime->boundary;
 	return 0;
 }
 
 static struct snd_soc_component_driver msm_soc_hostless_component = {
 	.name		= DRV_NAME,
+	.open		= msm_pcm_hostless_open,
+	.pcm_construct	= msm_pcm_hostless_new,
 	.prepare	= msm_pcm_hostless_prepare,
 };
 
