@@ -313,7 +313,7 @@ static struct icc_path *cvp_pas_crypto_bw_enable(struct device *dev)
 		return NULL;
 	}
 	rc = icc_set_bw(path, UINT_MAX, UINT_MAX);
-	pr_info("msm_cvp: crypto_ddr icc_set_bw(MAX) rc=%d\n", rc);
+	pr_debug("msm_cvp: crypto_ddr icc_set_bw(MAX) rc=%d\n", rc);
 	return path;
 }
 

@@ -3710,7 +3710,7 @@ static int wcd938x_bind(struct device *dev)
 	struct wcd938x_pdata *pdata = dev_get_platdata(dev);
 	struct wcd938x_priv *wcd938x = dev_get_drvdata(dev);
 
-	dev_info(dev, "sm8250_audio: phase_wcd938x_bind_enter dev=%s\n",
+	dev_dbg(dev, "sm8250_audio: phase_wcd938x_bind_enter dev=%s\n",
 		 dev_name(dev));
 	msleep(50);
 
@@ -3725,7 +3725,7 @@ static int wcd938x_bind(struct device *dev)
 	if (ret) {
 		dev_err(dev, "%s: Slave bind failed, ret = %d\n",
 			__func__, ret);
-		dev_info(dev, "sm8250_audio: phase_wcd938x_bind_exit dev=%s rc=%d\n",
+		dev_dbg(dev, "sm8250_audio: phase_wcd938x_bind_exit dev=%s rc=%d\n",
 			 dev_name(dev), ret);
 		msleep(50);
 		return ret;
@@ -3800,7 +3800,7 @@ static int wcd938x_bind(struct device *dev)
 		goto err_irq;
 	}
 
-	dev_info(dev, "sm8250_audio: phase_wcd938x_bind_exit dev=%s rc=%d\n",
+	dev_dbg(dev, "sm8250_audio: phase_wcd938x_bind_exit dev=%s rc=%d\n",
 		 dev_name(dev), ret);
 	msleep(50);
 	return ret;
@@ -3808,7 +3808,7 @@ err_irq:
 	wcd_irq_exit(&wcd938x->irq_info, wcd938x->virq);
 err:
 	component_unbind_all(dev, wcd938x);
-	dev_info(dev, "sm8250_audio: phase_wcd938x_bind_exit dev=%s rc=%d\n",
+	dev_dbg(dev, "sm8250_audio: phase_wcd938x_bind_exit dev=%s rc=%d\n",
 		 dev_name(dev), ret);
 	msleep(50);
 	return ret;
@@ -3905,7 +3905,7 @@ static int wcd938x_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	int ret;
 
-	dev_info(dev, "sm8250_audio: phase_wcd938x_probe_enter dev=%s\n",
+	dev_dbg(dev, "sm8250_audio: phase_wcd938x_probe_enter dev=%s\n",
 		 dev_name(dev));
 	msleep(50);
 
@@ -3995,7 +3995,7 @@ static int wcd938x_probe(struct platform_device *pdev)
 
 	ret = component_master_add_with_match(dev,
 					&wcd938x_comp_ops, match);
-	dev_info(dev, "sm8250_audio: phase_wcd938x_probe_exit dev=%s rc=%d\n",
+	dev_dbg(dev, "sm8250_audio: phase_wcd938x_probe_exit dev=%s rc=%d\n",
 		 dev_name(dev), ret);
 	msleep(50);
 	return ret;
@@ -4003,7 +4003,7 @@ static int wcd938x_probe(struct platform_device *pdev)
 err_lock_init:
 	mutex_destroy(&wcd938x->micb_lock);
 err:
-	dev_info(dev, "sm8250_audio: phase_wcd938x_probe_exit dev=%s rc=%d\n",
+	dev_dbg(dev, "sm8250_audio: phase_wcd938x_probe_exit dev=%s rc=%d\n",
 		 dev_name(dev), ret);
 	msleep(50);
 	return ret;

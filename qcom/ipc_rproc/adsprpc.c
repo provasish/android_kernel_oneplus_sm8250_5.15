@@ -3022,7 +3022,7 @@ static int fastrpc_invoke_send(struct smq_invoke_ctx *ctx,
 	}
 	err = fastrpc_transport_send(cid, (void *)msg, sizeof(*msg), fl->trusted_vm);
 	if (cid == ADSP_DOMAIN_ID && handle == FASTRPC_STATIC_HANDLE_PROCESS_GROUP)
-		pr_info("FX3E5BV pg_tx tgid=%d cid=%d pd=%d ctx=%#llx handle=%#x sc=%#x rc=%d\n",
+		pr_debug("FX3E5BV pg_tx tgid=%d cid=%d pd=%d ctx=%#llx handle=%#x sc=%#x rc=%d\n",
 			fl->tgid, cid, fl->pd, (u64)msg->invoke.header.ctx, handle, sc, err);
 	trace_fastrpc_transport_send(cid, (uint64_t)ctx, msg->invoke.header.ctx,
 		handle, sc, msg->invoke.page.addr, msg->invoke.page.size);
@@ -3412,14 +3412,14 @@ int fastrpc_internal_invoke(struct fastrpc_file *fl, uint32_t mode,
 		ctx->rsp_flags = POLL_MODE;
 
 	if (invoke->handle == FASTRPC_STATIC_HANDLE_PROCESS_GROUP)
-		pr_info("FX3E5BV pg_wait_enter comm=%s pid=%d tgid=%d cid=%d session=%d pd=%d pd_type=%d ctx=%#llx handle=%#x sc=%#x kernel=%u\n",
+		pr_debug("FX3E5BV pg_wait_enter comm=%s pid=%d tgid=%d cid=%d session=%d pd=%d pd_type=%d ctx=%#llx handle=%#x sc=%#x kernel=%u\n",
 			current->comm, current->pid, current->tgid, fl->cid,
 			fastrpc_fx3_session_index(fl), fl->pd, fl->pd_type,
 			(u64)ctx->msg.invoke.header.ctx, invoke->handle, invoke->sc, kernel);
 	fastrpc_wait_for_completion(ctx, &interrupted, kernel, 0, &isworkdone);
 	trace_fastrpc_msg("wait_for_completion: end");
 	if (invoke->handle == FASTRPC_STATIC_HANDLE_PROCESS_GROUP)
-		pr_info("FX3E5BV pg_wait_done comm=%s pid=%d tgid=%d cid=%d session=%d pd=%d pd_type=%d ctx=%#llx handle=%#x sc=%#x interrupted=%d ctx_is_work_done=%u retval=%d rsp_flags=%#x\n",
+		pr_debug("FX3E5BV pg_wait_done comm=%s pid=%d tgid=%d cid=%d session=%d pd=%d pd_type=%d ctx=%#llx handle=%#x sc=%#x interrupted=%d ctx_is_work_done=%u retval=%d rsp_flags=%#x\n",
 			current->comm, current->pid, current->tgid, fl->cid,
 			fastrpc_fx3_session_index(fl), fl->pd, fl->pd_type,
 			(u64)ctx->msg.invoke.header.ctx, invoke->handle, invoke->sc, interrupted,
@@ -5835,7 +5835,7 @@ int fastrpc_handle_rpc_response(void *data, int len, int cid)
 		goto bail_unlock;
 	}
 	if (cid == ADSP_DOMAIN_ID && ctx->handle == FASTRPC_STATIC_HANDLE_PROCESS_GROUP)
-		pr_info("FX3E5BV pg_rx tgid=%d cid=%d ctx=%#llx handle=%#x sc=%#x retval=%d rsp_flags=%#x len=%d\n",
+		pr_debug("FX3E5BV pg_rx tgid=%d cid=%d ctx=%#llx handle=%#x sc=%#x retval=%d rsp_flags=%#x len=%d\n",
 			ctx->tgid, cid, (u64)rsp->ctx, ctx->handle, ctx->sc,
 			rsp->retval, rsp_flags, len);
 	context_notify_user(ctx, rsp->retval, rsp_flags, early_wake_time);

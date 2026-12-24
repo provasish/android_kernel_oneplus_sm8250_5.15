@@ -3104,7 +3104,7 @@ static void wsa_macro_add_child_devices(struct work_struct *work)
 		return;
 	}
 
-	dev_info(wsa_priv->dev, "sm8250_audio: phase_child_work_entry id=wsa\n");
+	dev_dbg(wsa_priv->dev, "sm8250_audio: phase_child_work_entry id=wsa\n");
 	msleep(50);
 	platdata = &wsa_priv->swr_plat_data;
 	wsa_priv->child_count = 0;
@@ -3113,7 +3113,7 @@ static void wsa_macro_add_child_devices(struct work_struct *work)
 		if (strnstr(node->name, "wsa_swr_master",
 				strlen("wsa_swr_master")) != NULL) {
 			if (sm8250_should_skip_wsa_swr(&skip_reason)) {
-				dev_info(wsa_priv->dev,
+				dev_dbg(wsa_priv->dev,
 					 "sm8250_audio: phase_child_create_skipped name=wsa_swr_ctrl id=wsa reason=%s\n",
 					 skip_reason);
 				msleep(50);
@@ -3150,7 +3150,7 @@ static void wsa_macro_add_child_devices(struct work_struct *work)
 			}
 		}
 
-		dev_info(wsa_priv->dev,
+		dev_dbg(wsa_priv->dev,
 			 "sm8250_audio: phase_child_create name=%s id=wsa\n",
 			 plat_dev_name);
 		msleep(50);
@@ -3163,7 +3163,7 @@ static void wsa_macro_add_child_devices(struct work_struct *work)
 		ret = platform_device_add(pdev);
 		cancel_delayed_work_sync(&stall_ctx.dwork);
 		destroy_delayed_work_on_stack(&stall_ctx.dwork);
-		dev_info(wsa_priv->dev,
+		dev_dbg(wsa_priv->dev,
 			 "sm8250_audio: phase_child_created name=%s id=wsa rc=%d\n",
 			 plat_dev_name, ret);
 		msleep(50);
@@ -3201,7 +3201,7 @@ static void wsa_macro_add_child_devices(struct work_struct *work)
 		}
 	}
 
-	dev_info(wsa_priv->dev,
+	dev_dbg(wsa_priv->dev,
 		 "sm8250_audio: phase_child_work_return id=wsa rc=0 children=%u\n",
 		 wsa_priv->child_count);
 	msleep(50);
@@ -3210,7 +3210,7 @@ fail_pdev_add:
 	for (count = 0; count < wsa_priv->child_count; count++)
 		platform_device_put(wsa_priv->pdev_child_devices[count]);
 err:
-	dev_info(wsa_priv->dev,
+	dev_dbg(wsa_priv->dev,
 		 "sm8250_audio: phase_child_work_return id=wsa rc=%d children=%u\n",
 		 ret, wsa_priv->child_count);
 	msleep(50);

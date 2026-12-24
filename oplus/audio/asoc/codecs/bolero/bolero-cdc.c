@@ -702,7 +702,7 @@ int bolero_register_macro(struct device *dev, u16 macro_id,
 	priv->macros_supported[macro_id] = true;
 
 	dev_info(dev, "%s: register macro successful:%d\n", __func__, macro_id);
-	dev_info(dev, "sm8250_audio: phase_macro_registered id=%u count=%u need=%u\n",
+	dev_dbg(dev, "sm8250_audio: phase_macro_registered id=%u count=%u need=%u\n",
 		 macro_id, priv->num_macros_registered, priv->num_macros);
 
 	if (priv->num_macros_registered == priv->num_macros) {
@@ -717,7 +717,7 @@ int bolero_register_macro(struct device *dev, u16 macro_id,
 			bolero_mclk_mux_tbl[VA_MACRO][MCLK_MUX0] = VA_MACRO;
 			priv->current_mclk_mux_macro[VA_MACRO] = VA_MACRO;
 		}
-		dev_info(dev, "sm8250_audio: phase_bolero_codec_reg_enter count=%u need=%u\n",
+		dev_dbg(dev, "sm8250_audio: phase_bolero_codec_reg_enter count=%u need=%u\n",
 			 priv->num_macros_registered, priv->num_macros);
 		msleep(50);
 		{
@@ -731,16 +731,16 @@ int bolero_register_macro(struct device *dev, u16 macro_id,
 					priv->macro_params[macro_id].default_clk_id,
 					priv->macro_params[macro_id].clk_id_req,
 					true);
-			dev_info(dev,
+			dev_dbg(dev,
 				 "sm8250_audio: phase_clock_first_request rc=%d pm_rc=%d macro=%u\n",
 				 clk_rc, pm_rc, macro_id);
 			msleep(50);
-			dev_info(dev, "sm8250_audio: phase_component_reg_pre macro=%u\n",
+			dev_dbg(dev, "sm8250_audio: phase_component_reg_pre macro=%u\n",
 				 macro_id);
 			msleep(50);
 			ret = snd_soc_register_component(dev->parent, &bolero,
 					priv->bolero_dais, priv->num_dais);
-			dev_info(dev, "sm8250_audio: phase_component_reg_post rc=%d\n",
+			dev_dbg(dev, "sm8250_audio: phase_component_reg_post rc=%d\n",
 				 ret);
 			msleep(50);
 			if (clk_rc == 0)
@@ -1197,11 +1197,11 @@ static int bolero_soc_codec_probe(struct snd_soc_component *component)
 	struct bolero_priv *priv;
 	int macro_idx, ret = 0;
 
-	dev_info(component->dev, "sm8250_audio: phase_soc_codec_probe_entry\n");
+	dev_dbg(component->dev, "sm8250_audio: phase_soc_codec_probe_entry\n");
 	msleep(50);
 	priv = dev_get_drvdata(component->dev);
 	snd_soc_component_init_regmap(component, priv->regmap);
-	dev_info(component->dev, "sm8250_audio: phase_regmap_init_done\n");
+	dev_dbg(component->dev, "sm8250_audio: phase_regmap_init_done\n");
 	msleep(50);
 
 	if (!priv->version) {
@@ -1221,7 +1221,7 @@ static int bolero_soc_codec_probe(struct snd_soc_component *component)
 	}
 
 	/* Assign bolero version 2.1 for bolero 2.1 */
-	dev_info(component->dev, "sm8250_audio: phase_bolero_ver_read_enter version=%u\n",
+	dev_dbg(component->dev, "sm8250_audio: phase_bolero_ver_read_enter version=%u\n",
 		 priv->version);
 	msleep(50);
 	if ((snd_soc_component_read(component,
@@ -1233,7 +1233,7 @@ static int bolero_soc_codec_probe(struct snd_soc_component *component)
 	/* call init for supported macros */
 	for (macro_idx = START_MACRO; macro_idx < MAX_MACRO; macro_idx++) {
 		if (priv->macro_params[macro_idx].init) {
-			dev_info(component->dev,
+			dev_dbg(component->dev,
 				 "sm8250_audio: phase_macro_init_enter id=%d\n",
 				 macro_idx);
 			msleep(50);
@@ -1307,7 +1307,7 @@ static void bolero_add_child_devices(struct work_struct *work)
 		return;
 	}
 
-	dev_info(priv->dev, "sm8250_audio: phase_bolero_entry\n");
+	dev_dbg(priv->dev, "sm8250_audio: phase_bolero_entry\n");
 	platdata = &priv->plat_data;
 	priv->child_count = 0;
 
@@ -1350,16 +1350,16 @@ static void bolero_add_child_devices(struct work_struct *work)
 		else
 			goto err;
 	}
-	dev_info(priv->dev, "sm8250_audio: phase_bolero_return rc=0 children=%d\n",
+	dev_dbg(priv->dev, "sm8250_audio: phase_bolero_return rc=0 children=%d\n",
 		 priv->child_count);
-	dev_info(priv->dev, "sm8250_audio: phase_populate_done children=%d\n",
+	dev_dbg(priv->dev, "sm8250_audio: phase_populate_done children=%d\n",
 		 priv->child_count);
 	return;
 fail_pdev_add:
 	for (count = 0; count < priv->child_count; count++)
 		platform_device_put(priv->pdev_child_devices[count]);
 err:
-	dev_info(priv->dev, "sm8250_audio: phase_bolero_return rc=%d children=%d\n",
+	dev_dbg(priv->dev, "sm8250_audio: phase_bolero_return rc=%d children=%d\n",
 		 ret ? ret : -EOVERFLOW, priv->child_count);
 	return;
 }
@@ -1508,7 +1508,7 @@ audio_vote:
 	}
 
 	if (priv->core_audio_vote_count == 0) {
-		dev_info(dev, "sm8250_audio: phase_bolero_audio_vote_enter\n");
+		dev_dbg(dev, "sm8250_audio: phase_bolero_audio_vote_enter\n");
 		msleep(50);
 		ret = digital_cdc_rsc_mgr_hw_vote_enable(priv->lpass_audio_hw_vote);
 		if (ret < 0) {

@@ -3125,7 +3125,7 @@ static void tx_macro_add_child_devices(struct work_struct *work)
 		return;
 	}
 
-	dev_info(tx_priv->dev, "sm8250_audio: phase_child_work_entry id=tx\n");
+	dev_dbg(tx_priv->dev, "sm8250_audio: phase_child_work_entry id=tx\n");
 	msleep(50);
 	platdata = &tx_priv->swr_plat_data;
 	tx_priv->child_count = 0;
@@ -3164,7 +3164,7 @@ static void tx_macro_add_child_devices(struct work_struct *work)
 			}
 		}
 
-		dev_info(tx_priv->dev,
+		dev_dbg(tx_priv->dev,
 			 "sm8250_audio: phase_child_create name=%s id=tx\n",
 			 plat_dev_name);
 		msleep(50);
@@ -3177,7 +3177,7 @@ static void tx_macro_add_child_devices(struct work_struct *work)
 		ret = platform_device_add(pdev);
 		cancel_delayed_work_sync(&stall_ctx.dwork);
 		destroy_delayed_work_on_stack(&stall_ctx.dwork);
-		dev_info(tx_priv->dev,
+		dev_dbg(tx_priv->dev,
 			 "sm8250_audio: phase_child_created name=%s id=tx rc=%d\n",
 			 plat_dev_name, ret);
 		msleep(50);
@@ -3213,7 +3213,7 @@ static void tx_macro_add_child_devices(struct work_struct *work)
 			goto err;
 		}
 	}
-	dev_info(tx_priv->dev,
+	dev_dbg(tx_priv->dev,
 		 "sm8250_audio: phase_child_work_return id=tx rc=0 children=%u\n",
 		 tx_priv->child_count);
 	msleep(50);
@@ -3222,7 +3222,7 @@ fail_pdev_add:
 	for (count = 0; count < tx_priv->child_count; count++)
 		platform_device_put(tx_priv->pdev_child_devices[count]);
 err:
-	dev_info(tx_priv->dev,
+	dev_dbg(tx_priv->dev,
 		 "sm8250_audio: phase_child_work_return id=tx rc=%d children=%u\n",
 		 ret, tx_priv->child_count);
 	msleep(50);

@@ -2624,7 +2624,7 @@ static int swrm_probe(struct platform_device *pdev)
 	u32 swrm_hw_ver = 0;
 
 	/* Allocate soundwire master driver structure */
-	dev_info(&pdev->dev, "sm8250_audio: phase_swrm_probe_enter dev=%s\n",
+	dev_dbg(&pdev->dev, "sm8250_audio: phase_swrm_probe_enter dev=%s\n",
 		 dev_name(&pdev->dev));
 	msleep(50);
 	swrm = devm_kzalloc(&pdev->dev, sizeof(struct swr_mstr_ctrl),
@@ -2906,11 +2906,11 @@ static int swrm_probe(struct platform_device *pdev)
 	 */
 	swr_master_add_boarddevices(&swrm->master);
 	mutex_lock(&swrm->mlock);
-	dev_info(&pdev->dev,
+	dev_dbg(&pdev->dev,
 		 "sm8250_audio: phase_swr_clock_req stage=enter dev=%s rc=pending\n",
 		 dev_name(&pdev->dev));
 	ret = swrm_clk_request(swrm, true);
-	dev_info(&pdev->dev,
+	dev_dbg(&pdev->dev,
 		 "sm8250_audio: phase_swr_clock_req stage=return dev=%s rc=%d\n",
 		 dev_name(&pdev->dev), ret);
 	if (ret < 0) {
@@ -2922,12 +2922,12 @@ static int swrm_probe(struct platform_device *pdev)
 		ret = -EPROBE_DEFER;
 		goto err_mstr_init_fail;
 	}
-	dev_info(&pdev->dev,
+	dev_dbg(&pdev->dev,
 		 "sm8250_audio: phase_swr_first_reg_access stage=enter dev=%s addr=0x0 route=%s rc=pending\n",
 		 dev_name(&pdev->dev), swrm->read ? "callback" : "ahb");
 	msleep(50);
 	swrm_hw_ver = swr_master_read(swrm, SWRM_COMP_HW_VERSION);
-	dev_info(&pdev->dev,
+	dev_dbg(&pdev->dev,
 		 "sm8250_audio: phase_swr_first_reg_access stage=return dev=%s addr=0x0 route=%s rc=0 value=0x%x\n",
 		 dev_name(&pdev->dev), swrm->read ? "callback" : "ahb",
 		 swrm_hw_ver);
@@ -2989,7 +2989,7 @@ static int swrm_probe(struct platform_device *pdev)
 	swrm->event_notifier.notifier_call  = swrm_event_notify;
 	msm_aud_evt_register_client(&swrm->event_notifier);
 
-	dev_info(&pdev->dev, "sm8250_audio: phase_swrm_probe_exit dev=%s rc=0\n",
+	dev_dbg(&pdev->dev, "sm8250_audio: phase_swrm_probe_exit dev=%s rc=0\n",
 		 dev_name(&pdev->dev));
 	msleep(50);
 	return 0;
@@ -3022,7 +3022,7 @@ err_irq_fail:
 
 err_pdata_fail:
 err_memory_fail:
-	dev_info(&pdev->dev, "sm8250_audio: phase_swrm_probe_exit dev=%s rc=%d\n",
+	dev_dbg(&pdev->dev, "sm8250_audio: phase_swrm_probe_exit dev=%s rc=%d\n",
 		 dev_name(&pdev->dev), ret);
 	msleep(50);
 	return ret;
