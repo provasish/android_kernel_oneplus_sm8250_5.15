@@ -210,6 +210,8 @@ unsigned int oplus_ofp_legacy_get_dimlayer_hbm(void);
 int oplus_ofp_legacy_get_fod_alpha(void);
 bool oplus_ofp_legacy_backlight_filter(struct dsi_panel *panel, u32 bl_lvl);
 int oplus_ofp_legacy_update_hbm(struct drm_connector *connector);
+bool oplus_ofp_legacy_get_doze_active(void);
+int oplus_ofp_legacy_power_mode_handle(void *dsi_display, int power_mode);
 bool oplus_ofp_oled_capacitive_is_enabled(void);
 bool oplus_ofp_optical_new_solution_is_enabled(void);
 bool oplus_ofp_local_hbm_is_enabled(void);

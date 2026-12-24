@@ -2867,6 +2867,8 @@ int oplus_display_set_power(struct drm_connector *connector,
 #ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
 		if (oplus_ofp_is_supported()) {
 			oplus_ofp_power_mode_handle(display, power_mode);
+		} else {
+			oplus_ofp_legacy_power_mode_handle(display, power_mode);
 		}
 #endif /* OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT */
 
@@ -2884,6 +2886,8 @@ int oplus_display_set_power(struct drm_connector *connector,
 #ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
 		if (oplus_ofp_is_supported()) {
 			oplus_ofp_power_mode_handle(display, SDE_MODE_DPMS_ON);
+		} else {
+			oplus_ofp_legacy_power_mode_handle(display, SDE_MODE_DPMS_ON);
 		}
 #endif /* OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT */
 
@@ -2896,6 +2900,8 @@ int oplus_display_set_power(struct drm_connector *connector,
 #ifdef OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT
 		if (oplus_ofp_is_supported()) {
 			oplus_ofp_power_mode_handle(display, SDE_MODE_DPMS_OFF);
+		} else {
+			oplus_ofp_legacy_power_mode_handle(display, SDE_MODE_DPMS_OFF);
 		}
 #endif /* OPLUS_FEATURE_DISPLAY_ONSCREENFINGERPRINT */
 

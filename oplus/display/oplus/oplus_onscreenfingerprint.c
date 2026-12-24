@@ -292,6 +292,10 @@ bool oplus_ofp_legacy_backlight_filter(struct dsi_panel *panel, u32 bl_lvl)
 	if (!oplus_ofp_legacy_fod_panel || !panel)
 		return false;
 
+	/* Match stock: level 1 is only a placeholder while the panel is in AOD */
+	if (bl_lvl == 1 && oplus_ofp_get_aod_state())
+		return true;
+
 	if (!oplus_ofp_get_hbm_state())
 		return false;
 
@@ -4270,6 +4274,103 @@ static void oplus_ofp_legacy_queue_uiready_locked(struct oplus_ofp_params *p, bo
 	}
 }
 
+bool oplus_ofp_legacy_get_doze_active(void)
+{
+	struct oplus_ofp_params *p = oplus_ofp_get_params(oplus_ofp_display_id);
+
+	return p ? READ_ONCE(p->doze_active) : false;
+}
+
+/* The helpers below are called with oplus_ofp_lock held. */
+static int oplus_ofp_legacy_send_aod_light_locked(struct dsi_display *display,
+		struct oplus_ofp_params *p)
+{
+	return oplus_ofp_display_cmd_set(display, p->aod_light_mode == 1 ?
+			DSI_CMD_AOD_LOW_LIGHT_MODE : DSI_CMD_AOD_HIGH_LIGHT_MODE);
+}
+
+static int oplus_ofp_legacy_aod_on_locked(struct dsi_display *display,
+		struct oplus_ofp_params *p)
+{
+	int rc;
+
+	if (!dsi_panel_initialized(display->panel))
+		return 0;
+
+	/* hbm mode -> normal mode -> aod mode */
+	if (oplus_ofp_get_hbm_state()) {
+		rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_OFF);
+		if (rc)
+			OFP_ERR("legacy aod on: DSI_CMD_HBM_OFF failed, rc=%d\n", rc);
+	}
+	oplus_underbrightness_alpha = 0;
+
+	rc = dsi_panel_set_lp1(display->panel);
+	if (rc) {
+		OFP_ERR("legacy aod on: DSI_CMD_SET_LP1 failed, rc=%d\n", rc);
+		return rc;
+	}
+	rc = dsi_panel_set_lp2(display->panel);
+	if (rc)
+		OFP_ERR("legacy aod on: DSI_CMD_SET_LP2 failed, rc=%d\n", rc);
+
+	oplus_ofp_set_aod_state(true);
+
+	return oplus_ofp_legacy_send_aod_light_locked(display, p);
+}
+
+static int oplus_ofp_legacy_aod_off_locked(struct dsi_display *display)
+{
+	int rc = dsi_panel_set_nolp(display->panel);
+
+	if (rc)
+		OFP_ERR("legacy aod off: DSI_CMD_SET_NOLP failed, rc=%d\n", rc);
+	oplus_ofp_set_aod_state(false);
+
+	return rc;
+}
+
+/*
+ * Panels without oplus,ofp-fp-type skip oplus_ofp_power_mode_handle(), so
+ * send their AOD enter and exit commands here.
+ */
+int oplus_ofp_legacy_power_mode_handle(void *dsi_display, int power_mode)
+{
+	struct dsi_display *display = dsi_display;
+	struct oplus_ofp_params *p = oplus_ofp_get_params(oplus_ofp_display_id);
+	int rc = 0;
+
+	if (!oplus_ofp_legacy_fod_panel || !display || !display->panel || !p)
+		return 0;
+
+	mutex_lock(&oplus_ofp_lock);
+	switch (power_mode) {
+	case SDE_MODE_DPMS_LP1:
+	case SDE_MODE_DPMS_LP2:
+		/* a finger pressed during AOD keeps hbm until it is released */
+		if (!oplus_ofp_get_aod_state() &&
+		    !(p->doze_active && p->fp_press))
+			rc = oplus_ofp_legacy_aod_on_locked(display, p);
+		p->doze_active = true;
+		break;
+	case SDE_MODE_DPMS_ON:
+		p->doze_active = false;
+		if (oplus_ofp_get_aod_state())
+			rc = oplus_ofp_legacy_aod_off_locked(display);
+		break;
+	case SDE_MODE_DPMS_OFF:
+		p->doze_active = false;
+		if (oplus_ofp_get_aod_state())
+			oplus_ofp_set_aod_state(false);
+		break;
+	default:
+		break;
+	}
+	mutex_unlock(&oplus_ofp_lock);
+
+	return rc;
+}
+
 int oplus_ofp_legacy_update_hbm(struct drm_connector *connector)
 {
 	struct sde_connector *c_conn;
@@ -4309,6 +4410,17 @@ int oplus_ofp_legacy_update_hbm(struct drm_connector *connector)
 	want_hbm = to_sde_crtc_state(crtc->state)->fingerprint_mode;
 
 	mutex_lock(&oplus_ofp_lock);
+	if (p->doze_active) {
+		if (!p->fp_press) {
+			/* Match stock: only a pressed finger may leave AOD for hbm */
+			if (!oplus_ofp_get_aod_state())
+				rc = oplus_ofp_legacy_aod_on_locked(display, p);
+			mutex_unlock(&oplus_ofp_lock);
+			return rc;
+		}
+		if (want_hbm && oplus_ofp_get_aod_state())
+			oplus_ofp_legacy_aod_off_locked(display);
+	}
 	cur_hbm = oplus_ofp_get_hbm_state();
 	if (want_hbm == cur_hbm) {
 		mutex_unlock(&oplus_ofp_lock);
@@ -4367,13 +4479,17 @@ static void oplus_ofp_legacy_fp_press_sync(struct oplus_ofp_params *p_oplus_ofp_
 		 * synchronized HBM_ON + HW dim_layer commit so the screen never
 		 * flashes at peak HBM brightness. Fall back to direct HBM_ON only
 		 * for screen-off/AOD unlocks where dimlayer_hbm wasn't preheated.
+		 * In doze dimlayer_hbm is set but hbm is held off, and no frame may
+		 * follow the press, so switch directly there too.
 		 */
-		if (p_oplus_ofp_params->dimlayer_hbm) {
+		if (p_oplus_ofp_params->dimlayer_hbm && !p_oplus_ofp_params->doze_active) {
 			if (oplus_ofp_get_hbm_state())
 				oplus_ofp_legacy_queue_uiready_locked(p_oplus_ofp_params, true);
 		} else {
 			oplus_underbrightness_alpha = oplus_ofp_legacy_get_fod_alpha();
 			if (display && display->panel && dsi_panel_initialized(display->panel)) {
+				if (oplus_ofp_get_aod_state())
+					oplus_ofp_legacy_aod_off_locked(display);
 				if (!oplus_ofp_get_hbm_state()) {
 					rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_ON);
 					if (rc)
@@ -4385,7 +4501,11 @@ static void oplus_ofp_legacy_fp_press_sync(struct oplus_ofp_params *p_oplus_ofp_
 		}
 	} else {
 		oplus_ofp_legacy_queue_uiready_locked(p_oplus_ofp_params, false);
-		if (!p_oplus_ofp_params->dimlayer_hbm && oplus_ofp_get_hbm_state()) {
+		if (p_oplus_ofp_params->doze_active) {
+			/* no unlock: go back to AOD */
+			if (display && display->panel && !oplus_ofp_get_aod_state())
+				oplus_ofp_legacy_aod_on_locked(display, p_oplus_ofp_params);
+		} else if (!p_oplus_ofp_params->dimlayer_hbm && oplus_ofp_get_hbm_state()) {
 			if (display && display->panel && dsi_panel_initialized(display->panel)) {
 				rc = oplus_ofp_display_cmd_set(display, DSI_CMD_HBM_OFF);
 				if (rc)
@@ -4501,6 +4621,28 @@ ssize_t oplus_ofp_notify_fp_press_attr(struct kobject *obj,
 }
 
 /* ----- aod part ----- */
+/* returns true when the legacy panel is in doze, where the mode was applied or will be */
+static bool oplus_ofp_legacy_update_aod_light(struct dsi_display *display,
+		struct oplus_ofp_params *p)
+{
+	bool doze;
+	int rc;
+
+	if (!oplus_ofp_legacy_fod_panel || !display->panel)
+		return false;
+
+	mutex_lock(&oplus_ofp_lock);
+	doze = p->doze_active;
+	if (doze && oplus_ofp_get_aod_state()) {
+		rc = oplus_ofp_legacy_send_aod_light_locked(display, p);
+		if (rc)
+			OFP_ERR("failed to send legacy aod light mode, rc=%d\n", rc);
+	}
+	mutex_unlock(&oplus_ofp_lock);
+
+	return doze;
+}
+
 /* aod_light_mode_set */
 int oplus_ofp_set_aod_light_mode(void *buf)
 {
@@ -4524,7 +4666,8 @@ int oplus_ofp_set_aod_light_mode(void *buf)
 
 	if (!oplus_ofp_is_supported()) {
 		/* SET_AOD selects brightness. Both 0 and 1 mean AOD. */
-		if (*aod_light_mode <= 1)
+		if (!oplus_ofp_legacy_update_aod_light(display, p_oplus_ofp_params) &&
+		    *aod_light_mode <= 1)
 			dsi_panel_legacy_aod_guard(display->panel, true);
 		return 0;
 	} else if (!oplus_ofp_get_aod_state()) {
@@ -4606,7 +4749,7 @@ ssize_t oplus_ofp_set_aod_light_mode_attr(struct kobject *obj,
 	OPLUS_OFP_TRACE_INT("oplus_ofp_aod_light_mode", p_oplus_ofp_params->aod_light_mode);
 
 	if (!oplus_ofp_is_supported()) {
-		OFP_DEBUG("aod is not supported\n");
+		oplus_ofp_legacy_update_aod_light(display, p_oplus_ofp_params);
 		return count;
 	} else if (!oplus_ofp_get_aod_state()) {
 		OFP_ERR("not in aod mode, should not set aod_light_mode\n");

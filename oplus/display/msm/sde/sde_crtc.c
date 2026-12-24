@@ -6063,7 +6063,9 @@ static int sde_crtc_onscreenfinger_atomic_check(struct drm_crtc *crtc,
 	int i, inc_sde_stage = 0, max_stage = -1;
 	int fp_index = -1, fppressed_index = -1;
 	int zpos = INT_MAX, dim_stage, alpha;
-	bool fp_pressed, has_dsi = false, want_dim;
+	bool fp_pressed, has_dsi = false, want_dim, in_doze = false;
+	struct drm_connector_state *conn_state = NULL;
+	u64 lp;
 	unsigned int dimlayer_hbm;
 
 	if (!oplus_ofp_legacy_is_enabled())
@@ -6088,6 +6090,16 @@ static int sde_crtc_onscreenfinger_atomic_check(struct drm_crtc *crtc,
 		if (cstate->connectors[i] &&
 		    cstate->connectors[i]->connector_type == DRM_MODE_CONNECTOR_DSI) {
 			has_dsi = true;
+			/* the power mode this commit asks for, else the current one */
+			if (cstate->base.state)
+				conn_state = drm_atomic_get_new_connector_state(
+						cstate->base.state, cstate->connectors[i]);
+			if (conn_state) {
+				lp = sde_connector_get_property(conn_state, CONNECTOR_PROP_LP);
+				in_doze = lp == SDE_MODE_DPMS_LP1 || lp == SDE_MODE_DPMS_LP2;
+			} else {
+				in_doze = oplus_ofp_legacy_get_doze_active();
+			}
 			break;
 		}
 	}
@@ -6118,7 +6130,7 @@ static int sde_crtc_onscreenfinger_atomic_check(struct drm_crtc *crtc,
 	}
 
 	want_dim = !lcd_closebl_flag &&
-		   (dimlayer_hbm || fp_pressed) &&
+		   ((dimlayer_hbm && !in_doze) || fp_pressed) &&
 		   (display->panel->bl_config.bl_level > 0 || fp_pressed);
 
 	if (!want_dim) {
