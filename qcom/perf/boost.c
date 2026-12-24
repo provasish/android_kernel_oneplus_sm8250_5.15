@@ -306,8 +306,23 @@ done:
 	return ret;
 }
 
+/*
+ * User space is expected to end the boot boost, but the ROM only knows the
+ * old location of the sysctl. Do it here, so that a missed write does not keep
+ * every task on the big cores for good.
+ */
+#define BOOT_BOOST_MS	60000
+
+static void boot_boost_end(struct work_struct *work)
+{
+	sched_set_boost(NO_BOOST);
+}
+static DECLARE_DELAYED_WORK(boot_boost_work, boot_boost_end);
+
 void walt_boost_init(void)
 {
 	/* force call the callbacks for default boost */
 	sched_set_boost(FULL_THROTTLE_BOOST);
+	schedule_delayed_work(&boot_boost_work,
+			      msecs_to_jiffies(BOOT_BOOST_MS));
 }

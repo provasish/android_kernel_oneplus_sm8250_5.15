@@ -261,6 +261,86 @@ static struct input_handler inputboost_input_handler = {
 };
 
 struct kobject *input_boost_kobj;
+
+/* The 4.19 cpu_boost nodes, which the ROM writes its touch boost to */
+static ssize_t show_input_boost_freq(struct kobject *kobj,
+				     struct kobj_attribute *attr, char *buf)
+{
+	int cpu, len = 0;
+
+	for_each_possible_cpu(cpu)
+		len += scnprintf(buf + len, PAGE_SIZE - len, "%d:%u ", cpu,
+				 sysctl_input_boost_freq[cpu]);
+	len += scnprintf(buf + len, PAGE_SIZE - len, "\n");
+	return len;
+}
+
+static ssize_t store_input_boost_freq(struct kobject *kobj,
+				      struct kobj_attribute *attr,
+				      const char *buf, size_t count)
+{
+	unsigned int cpu, val;
+	const char *cp = buf;
+
+	/* A single value without a CPU applies to all of them */
+	if (!strchr(buf, ':')) {
+		if (kstrtouint(buf, 0, &val))
+			return -EINVAL;
+		for_each_possible_cpu(cpu)
+			sysctl_input_boost_freq[cpu] = val;
+		return count;
+	}
+
+	while (*(cp = skip_spaces(cp))) {
+		if (sscanf(cp, "%u:%u", &cpu, &val) != 2 ||
+		    cpu >= num_possible_cpus())
+			return -EINVAL;
+		sysctl_input_boost_freq[cpu] = val;
+		cp += strcspn(cp, " \t\n");
+	}
+	return count;
+}
+
+static ssize_t show_input_boost_ms(struct kobject *kobj,
+				   struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%u\n", sysctl_input_boost_ms);
+}
+
+static ssize_t store_input_boost_ms(struct kobject *kobj,
+				    struct kobj_attribute *attr,
+				    const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val) || val > 1000)
+		return -EINVAL;
+	sysctl_input_boost_ms = val;
+	return count;
+}
+
+input_boost_attr_rw(input_boost_freq);
+input_boost_attr_rw(input_boost_ms);
+
+static struct attribute *cpu_boost_attrs[] = {
+	&input_boost_freq_attr.attr,
+	&input_boost_ms_attr.attr,
+	NULL,
+};
+
+static const struct attribute_group cpu_boost_group = {
+	.attrs = cpu_boost_attrs,
+};
+
+static void cpu_boost_sysfs_init(void)
+{
+	input_boost_kobj = kobject_create_and_add("cpu_boost",
+						  &cpu_subsys.dev_root->kobj);
+	if (!input_boost_kobj ||
+	    sysfs_create_group(input_boost_kobj, &cpu_boost_group))
+		pr_err("cannot create the cpu_boost nodes\n");
+}
+
 int input_boost_init(void)
 {
 	int cpu, ret;
@@ -298,6 +378,8 @@ int input_boost_init(void)
 			return ret;
 		}
 	}
+
+	cpu_boost_sysfs_init();
 
 	ret = input_register_handler(&inputboost_input_handler);
 	return 0;
