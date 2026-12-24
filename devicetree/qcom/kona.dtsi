@@ -2594,6 +2594,7 @@
 		reg = <0xaf00000 0x20000>;
 		reg-names = "cc_base";
 		vdd_mm-supply = <&VDD_MMCX_LEVEL>;
+		vdd_mm_ao-supply = <&VDD_MMCX_LEVEL_AO>;
 		mmcx-supply = <&VDD_MMCX_LEVEL>;
 		clock-names = "cfg_ahb_clk", "bi_tcxo", "bi_tcxo_ao";
 		clocks = <&clock_gcc GCC_DISP_AHB_CLK>,

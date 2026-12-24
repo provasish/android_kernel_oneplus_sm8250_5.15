@@ -12,6 +12,7 @@
 #include <linux/regmap.h>
 #include <linux/reset-controller.h>
 #include <linux/pm_runtime.h>
+#include <linux/regulator/consumer.h>
 
 #include <dt-bindings/clock/qcom,dispcc-sm8250.h>
 
@@ -26,6 +27,9 @@
 #include "vdd-level.h"
 
 static DEFINE_VDD_REGULATORS(vdd_mm, VDD_HIGH + 1, 1, vdd_corner);
+
+/* Active-only vote on the same rail, see disp_cc_sm8250_hold_mmcx_awake() */
+static struct regulator *vdd_mm_ao;
 
 static struct clk_vdd_class *disp_cc_sm8250_regulators[] = {
 	&vdd_mm,
@@ -1805,13 +1809,25 @@ static int disp_cc_sm8250_fixup(struct platform_device *pdev,
 	return 0;
 }
 
+static struct qcom_cc_desc *disp_cc_sm8250_get_desc(struct device *dev)
+{
+	return of_device_is_compatible(dev->of_node, "qcom,kona-dispcc") ?
+		&disp_cc_kona_desc : &disp_cc_sm8250_desc;
+}
+
 static int disp_cc_sm8250_probe(struct platform_device *pdev)
 {
-	struct qcom_cc_desc *desc =
-		of_device_is_compatible(pdev->dev.of_node, "qcom,kona-dispcc") ?
-		&disp_cc_kona_desc : &disp_cc_sm8250_desc;
+	struct qcom_cc_desc *desc = disp_cc_sm8250_get_desc(&pdev->dev);
 	struct regmap *regmap;
 	int ret;
+
+	vdd_mm_ao = devm_regulator_get_optional(&pdev->dev, "vdd_mm_ao");
+	if (IS_ERR(vdd_mm_ao)) {
+		ret = PTR_ERR(vdd_mm_ao);
+		vdd_mm_ao = NULL;
+		if (ret == -EPROBE_DEFER)
+			return ret;
+	}
 
 	regmap = qcom_cc_map(pdev, desc);
 	if (IS_ERR(regmap))
@@ -1850,18 +1866,50 @@ static int disp_cc_sm8250_probe(struct platform_device *pdev)
 	return ret;
 }
 
+/*
+ * Keep the MMCX rail up, but only while the CPUs are awake.
+ *
+ * Register reads in the MMCX domain (the display, camera and video clock
+ * controllers) raise an SError once the rail is off, so something has to hold
+ * it after the probe vote on VDD_MM is dropped. A vote on vdd_mm itself also
+ * counts in the sleep set and stops MMCX, MX and CX from collapsing in
+ * suspend. The active-only supply is dropped and restored by the RSC around
+ * CPU sleep, where no register can be read.
+ */
+static int disp_cc_sm8250_hold_mmcx_awake(void)
+{
+	int ret;
+
+	if (!vdd_mm_ao)
+		return -ENODEV;
+
+	ret = regulator_set_voltage(vdd_mm_ao, RPMH_REGULATOR_LEVEL_LOW_SVS,
+				    INT_MAX);
+	if (ret)
+		return ret;
+
+	return regulator_enable(vdd_mm_ao);
+}
+
 static void disp_cc_sm8250_sync_state(struct device *dev)
 {
+	struct qcom_cc_desc *desc = disp_cc_sm8250_get_desc(dev);
+	int ret;
+
+	ret = disp_cc_sm8250_hold_mmcx_awake();
+	if (ret) {
+		/* Safe, but the rail then stays up in suspend. */
+		dev_warn(dev, "sync-state, keeping the VDD_MM vote: %d\n", ret);
+		clk_sync_state(dev);
+		return;
+	}
+
 	/*
 	 * Release the clocks held since boot, or the DSI PLL never reaches a
-	 * zero enable count and is not restarted when the panel wakes up.
-	 *
-	 * Don't use qcom_cc_sync_state(): it would also drop the probe vote on
-	 * VDD_MM. Register reads in the MMCX domain have been seen to raise an
-	 * SError once that vote is gone, so keep the rail up.
+	 * zero enable count and is not restarted when the panel wakes up, and
+	 * the probe vote on VDD_MM. Running clocks vote for what they need.
 	 */
-	dev_info(dev, "sync-state, keeping the VDD_MM vote\n");
-	clk_sync_state(dev);
+	qcom_cc_sync_state(dev, desc);
 }
 
 static struct platform_driver disp_cc_sm8250_driver = {
