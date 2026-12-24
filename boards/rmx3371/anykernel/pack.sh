@@ -5,12 +5,12 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: ${0##*/} --ak3 DIR --image FILE --dtb FILE --modules DIR --out FILE.zip [--strip LLVM_STRIP]" >&2
+	echo "usage: ${0##*/} --ak3 DIR --image FILE --dtb FILE --modules DIR --out FILE.zip [--strip LLVM_STRIP] [--variant ksu|noksu]" >&2
 	exit 2
 }
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ak3='' image='' dtb='' modules='' out='' strip=''
+ak3='' image='' dtb='' modules='' out='' strip='' variant=ksu
 while [ $# -gt 0 ]; do
 	[ $# -ge 2 ] || usage
 	case "$1" in
@@ -20,11 +20,13 @@ while [ $# -gt 0 ]; do
 	--modules) modules=$2 ;;
 	--out) out=$2 ;;
 	--strip) strip=$2 ;;
+	--variant) variant=$2 ;;
 	*) usage ;;
 	esac
 	shift 2
 done
 [ -n "$ak3" ] && [ -n "$image" ] && [ -n "$dtb" ] && [ -n "$modules" ] && [ -n "$out" ] || usage
+case "$variant" in ksu|noksu) ;; *) usage ;; esac
 for f in "$ak3/tools/ak3-core.sh" "$ak3/META-INF/com/google/android/update-binary" "$image" "$dtb"; do
 	[ -s "$f" ] || { echo "error: missing $f" >&2; exit 1; }
 done
@@ -46,6 +48,10 @@ mkdir -p "$early" "$late" "$z/patch" "$(dirname "$out")"
 cp -r "$ak3/META-INF" "$ak3/tools" "$ak3/LICENSE" "$z/"
 cp "$here/anykernel.sh" "$here/banner" "$z/"
 cp -r "$here/eld" "$z/"
+if [ "$variant" = noksu ]; then
+	: > "$z/eld/noksu"
+	sed -i 's/^kernel\.string=.*/& (no KernelSU)/' "$z/anykernel.sh"
+fi
 cp "$image" "$z/Image"
 cp "$dtb" "$z/dtb"
 cp "$here/modules.load" "$early/"

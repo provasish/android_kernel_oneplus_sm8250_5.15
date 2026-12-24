@@ -39,6 +39,8 @@ Commands:
                     Kebab opt-in: --disable-gpu-coresight --kernel-config PATH
   pack-boot         Pack with a raw kernel Image or a pinned 5.15 donor boot
                     Use --native-modules with --kernel-image and --vmlinux-symvers
+  rmx3371-zip       Build everything for the RMX3371 and pack its recovery zip,
+                    with or without KernelSU (see rmx3371-zip --help)
   help              Show this message
 
 Environment overrides:
@@ -1087,6 +1089,7 @@ dtb)           cmd_dtb "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;
 dt-migrate)    cmd_dt_migrate "$@" ;;
 pack-boot)     cmd_pack_boot "$@" ;;
+rmx3371-zip)   exec "$ROOT_DIR/boards/rmx3371/build.sh" "$@" ;;
 help|-h|--help) usage ;;
 *)
 	echo "Unknown command: $cmd" >&2

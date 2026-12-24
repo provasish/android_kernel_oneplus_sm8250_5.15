@@ -17,6 +17,9 @@ the modules and AnyKernel3 itself.
 
 ## Packing
 
+`./build.sh rmx3371-zip` builds everything and does this step too, see
+[../README.md](../README.md). By hand:
+
 ```sh
 git clone https://github.com/provasish/AnyKernel3
 boards/rmx3371/anykernel/pack.sh \
@@ -32,5 +35,7 @@ boards/rmx3371/anykernel/pack.sh \
 - `--modules` is one directory with every `.ko` named in the two lists. A
   missing module stops the packing.
 - `--strip` is optional and removes debug data, which keeps the boot image small.
+- `--variant noksu` marks a zip whose Image has no KernelSU. Its installer runs
+  `fix_media.sh` while flashing and leaves `ksud.sh` out.
 - `depmod` and `zip` have to be installed.
 - The kernel release must contain `El-Diablo`; the helper scripts check for it.
