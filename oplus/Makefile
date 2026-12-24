@@ -88,6 +88,66 @@ DEFAULT_OPLUS_SUBDIRS += data_module
 
 DEFAULT_OPLUS_SUBDIRS += linkpower_module
 
+DEFAULT_OPLUS_SUBDIRS += connectivity_sla
+
+DEFAULT_OPLUS_SUBDIRS += connectivity_routerboost
+
+DEFAULT_OPLUS_SUBDIRS += wificapcenter
+
+DEFAULT_OPLUS_SUBDIRS += dns_hook
+
+DEFAULT_OPLUS_SUBDIRS += score
+
+DEFAULT_OPLUS_SUBDIRS += game_first
+
+DEFAULT_OPLUS_SUBDIRS += vnet
+
+DEFAULT_OPLUS_SUBDIRS += network_tuning
+
+DEFAULT_OPLUS_SUBDIRS += apps_monitor
+
+DEFAULT_OPLUS_SUBDIRS += qr_scan
+
+DEFAULT_OPLUS_SUBDIRS += stats_calc
+
+DEFAULT_OPLUS_SUBDIRS += crypto_zstdn
+
+DEFAULT_OPLUS_SUBDIRS += kshrink_slabd
+
+DEFAULT_OPLUS_SUBDIRS += mapped_protect
+
+DEFAULT_OPLUS_SUBDIRS += kshrink_lruvecd
+
+DEFAULT_OPLUS_SUBDIRS += pcppages_opt
+
+DEFAULT_OPLUS_SUBDIRS += abort_mm_opt
+
+DEFAULT_OPLUS_SUBDIRS += proactive_compact
+
+DEFAULT_OPLUS_SUBDIRS += uxmem_opt
+
+DEFAULT_OPLUS_SUBDIRS += look_around
+
+DEFAULT_OPLUS_SUBDIRS += eas_opt
+
+DEFAULT_OPLUS_SUBDIRS += oplus_omrg
+
+DEFAULT_OPLUS_SUBDIRS += cpufreq_bouncing
+
+DEFAULT_OPLUS_SUBDIRS += cpufreq_effiency
+
+DEFAULT_OPLUS_SUBDIRS += cpufreq_health
+
+DEFAULT_OPLUS_SUBDIRS += cpufreq_uag
+
+DEFAULT_OPLUS_SUBDIRS += waker_identify
+
+DEFAULT_OPLUS_SUBDIRS += fdleak_check
+
+DEFAULT_OPLUS_SUBDIRS += freeze_debug
+
+DEFAULT_OPLUS_SUBDIRS += stability_helper
+
 ifeq ($(OPLUS_FEATURE_HYBRIDSWAP),yes)
 DEFAULT_OPLUS_SUBDIRS += hybridswap_zram
 endif
