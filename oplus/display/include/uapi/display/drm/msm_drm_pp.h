@@ -128,6 +128,7 @@ struct drm_msm_pa_hsic {
  * @hue_region: Hue qualifier.
  * @sat_region: Saturation qualifier.
  * @val_region: Value qualifier.
+ * @flags: Reserved by the SM8250 colour HAL, not used by the driver.
  */
 #define DRM_MSM_MEMCOL
 struct drm_msm_memcol {
@@ -141,6 +142,7 @@ struct drm_msm_memcol {
 	__u32 hue_region;
 	__u32 sat_region;
 	__u32 val_region;
+	__u64 flags;
 };
 
 #define DRM_MSM_SIXZONE
@@ -185,6 +187,19 @@ struct drm_msm_sixzone {
 	__u32 sat_adjust_p0;
 	__u32 sat_adjust_p1;
 	__u32 curve_p2[SIXZONE_LUT_SIZE];
+};
+
+/* struct drm_msm_sixzone_v1 - Sixzone layout used by version 1 hardware.
+ * Same as the start of struct drm_msm_sixzone, without the version 2 tail.
+ */
+struct drm_msm_sixzone_v1 {
+	__u64 flags;
+	__u32 threshold;
+	__u32 adjust_p0;
+	__u32 adjust_p1;
+	__u32 sat_hold;
+	__u32 val_hold;
+	struct drm_msm_sixzone_curve curve[SIXZONE_LUT_SIZE];
 };
 
 #define GAMUT_3D_MODE_17 1

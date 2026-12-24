@@ -342,9 +342,9 @@ void sde_setup_dspp_sixzone_v17(struct sde_hw_dspp *ctx, void *cfg)
 		return;
 	}
 
-	if (hw_cfg->len != sizeof(struct drm_msm_sixzone)) {
+	if (hw_cfg->len != sizeof(struct drm_msm_sixzone_v1)) {
 		DRM_ERROR("invalid size of payload len %d exp %zd\n",
-			hw_cfg->len, sizeof(struct drm_msm_sixzone));
+			hw_cfg->len, sizeof(struct drm_msm_sixzone_v1));
 		return;
 	}
 

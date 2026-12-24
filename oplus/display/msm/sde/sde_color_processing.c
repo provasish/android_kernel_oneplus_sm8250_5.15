@@ -3078,6 +3078,11 @@ static void _dspp_sixzone_install_property(struct drm_crtc *crtc)
 	kms = get_kms(crtc);
 	catalog = kms->catalog;
 	version = catalog->dspp[0].sblk->sixzone.version >> 16;
+
+	/* The colour HAL sends the 4.19 layouts, keep the sizes in step */
+	BUILD_BUG_ON(sizeof(struct drm_msm_memcol) != 56);
+	BUILD_BUG_ON(sizeof(struct drm_msm_sixzone_v1) != 3104);
+
 	switch (version) {
 	case 1:
 	case 2:
@@ -3085,7 +3090,8 @@ static void _dspp_sixzone_install_property(struct drm_crtc *crtc)
 			"SDE_DSPP_PA_SIXZONE_V", version);
 		_sde_cp_crtc_install_blob_property(crtc, feature_name,
 			SDE_CP_CRTC_DSPP_SIXZONE,
-			sizeof(struct drm_msm_sixzone));
+			version == 1 ? sizeof(struct drm_msm_sixzone_v1) :
+				sizeof(struct drm_msm_sixzone));
 		break;
 	default:
 		DRM_ERROR("version %d not supported\n", version);
