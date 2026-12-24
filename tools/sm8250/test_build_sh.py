@@ -126,6 +126,43 @@ class BuildShellTests(unittest.TestCase):
         # identity gate rejects this deliberately malformed temporary summary.
         self.assertIn("unsupported stock summary schema", result.stderr)
 
+    def test_pack_boot_forwards_feature_overrides_for_native_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            dtb_dir = Path(temp)
+            dtb = dtb_dir / "kona-v2.1-19805.dtb"
+            dtb.write_bytes(b"placeholder")
+            (dtb_dir / "dtb-report.json").write_bytes(b"placeholder")
+            (dtb_dir / "stock-summary.json").write_text("{}")
+            (dtb_dir / "vmlinux.symvers").write_text("")
+            result = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--module-root", str(dtb_dir / "modules"),
+                "--module-manifest", str(dtb_dir / "manifest.json"),
+                "--dtb", str(dtb),
+                "--native-modules",
+                "--vmlinux-symvers", str(dtb_dir / "vmlinux.symvers"),
+                "--feature", "hybridswap=yes",
+                "--validate-only",
+            )
+            self.assertNotIn("unknown pack-boot argument", result.stderr)
+            self.assertIn("unsupported stock summary schema", result.stderr)
+
+            # Without --native-modules, --feature is rejected by pack_boot.py.
+            rejected = self.run_pack(
+                "--stock-dir", str(dtb_dir),
+                "--stock-boot", str(dtb_dir / "stock.img"),
+                "--kernel-image", str(dtb_dir / "Image"),
+                "--module-root", str(dtb_dir / "modules"),
+                "--module-manifest", str(dtb_dir / "manifest.json"),
+                "--dtb", str(dtb),
+                "--feature", "hybridswap=yes",
+                "--validate-only",
+            )
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn("--feature requires --native-modules", rejected.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -48,9 +48,10 @@ oplus_locking_strategy.ko
 oplus_bsp_task_sched.ko
 oplus_bsp_qos_sched.ko
 
-# OPLUS memory telemetry & dynamic readahead (Phase 6A/6B)
+# OPLUS memory telemetry, dynamic readahead & ZRAM optimization (Phase 6A/6B)
 oplus_bsp_kswapd_opt.ko
 oplus_bsp_dynamic_readahead.ko
+oplus_bsp_zram_opt.ko
 
 # PCIe / CNSS / Wi-Fi (QCA6390) / SDX55M Baseband (ESOC + MHI + QMAP rmnet)
 pci_msm_drv.ko

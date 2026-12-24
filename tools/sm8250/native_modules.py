@@ -391,9 +391,19 @@ def main(argv: list[str] | None = None) -> int:
     stage.add_argument("--kernel-release")
     stage.add_argument("--kernel-image", type=Path)
     stage.add_argument("--manifest", type=Path, required=True)
+    stage.add_argument("--feature", action="append", default=[], metavar="NAME=VALUE",
+                       help="override board feature toggle (e.g. hybridswap=yes)")
     args = parser.parse_args(argv)
     if args.command == "stage":
         try:
+            feature_overrides: dict[str, str] = {}
+            for pair in args.feature:
+                if "=" not in pair:
+                    raise ValueError("--feature must use NAME=VALUE")
+                key, value = pair.split("=", 1)
+                if not key.startswith("OPLUS_FEATURE_"):
+                    key = "OPLUS_FEATURE_" + key.upper()
+                feature_overrides[key] = value
             release = _read_kernel_release(args.kernel_out, args.kernel_release)
             image = args.kernel_image or (
                 args.kernel_out / "arch" / "arm64" / "boot" / "Image"
@@ -409,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
                 artifact_dirs=artifact_paths,
                 module_root=args.module_root, kernel_release=release,
                 kernel_image=image.resolve(), manifest_path=args.manifest,
+                feature_overrides=feature_overrides or None,
             )
             print(json.dumps({"target": args.target, "module_root": str(args.module_root),
                               "manifest": str(args.manifest) if args.manifest else None,
