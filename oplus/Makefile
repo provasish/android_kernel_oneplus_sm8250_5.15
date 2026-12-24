@@ -76,6 +76,12 @@ DEFAULT_OPLUS_SUBDIRS += kswapd_opt
 
 DEFAULT_OPLUS_SUBDIRS += dynamic_readahead
 
+DEFAULT_OPLUS_SUBDIRS += zram_opt
+
+ifeq ($(OPLUS_FEATURE_HYBRIDSWAP),yes)
+DEFAULT_OPLUS_SUBDIRS += hybridswap_zram
+endif
+
 ifneq ($(strip $(OPLUS_MODULES)),)
 OPLUS_SUBDIRS := $(strip $(OPLUS_MODULES))
 else

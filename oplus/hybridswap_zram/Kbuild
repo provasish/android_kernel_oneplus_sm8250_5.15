@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS HybridSwap ZRAM (SM8550 5.15 donor 46a6623) for SM8250 5.15.
+# Runs in first-stage boot ramdisk; depends only on core + zsmalloc.ko +
+# panel_event_notifier.ko (no vendor post-fs dependencies).
+
+ccflags-y += \
+	-I$(srctree)/mm \
+	-I$(srctree)/qcom/include \
+	-DOPLUS_FEATURE_DISPLAY \
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1 \
+	-DCONFIG_HYBRIDSWAP_ZRAM_MODULE=1 \
+	-DCONFIG_HYBRIDSWAP=1 \
+	-DCONFIG_HYBRIDSWAP_SWAPD=1 \
+	-DCONFIG_HYBRIDSWAP_CORE=1
+
+obj-m += oplus_bsp_hybridswap_zram.o
+
+oplus_bsp_hybridswap_zram-y := \
+	zcomp.o \
+	zram_drv.o \
+	hybridswap/hybridmain.o \
+	hybridswap/hybridswapd.o \
+	hybridswap/display.o \
+	hybridswap/hybridswap.o
