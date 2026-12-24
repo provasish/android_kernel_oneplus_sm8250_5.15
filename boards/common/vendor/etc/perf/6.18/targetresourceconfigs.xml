@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+ * SM8250 (kona) 6.18 Mainline Perf HAL Target Resource Overrides
+ *
+ * Targets mainline Linux 6.18 (EEVDF + schedutil + uclamp + cpuset/cpuctl)
+ * with NO WALT, NO cpu_boost, NO core_ctl, NO lpm_levels, NO msm_performance,
+ * NO downstream bus_dcvs/bw_hwmon, and NO downstream KGSL.
+ *
+ * Filtered natively by libqti-perfd.so via Kernel="6.18" (prefix matched
+ * against TargetConfig::readKernelVersion() "%d.%d" from osrelease).
+ * All absent vendor/downstream nodes are explicitly marked Supported="no"
+ * so vendor.qti.hardware.perf@2.2-service never spams ENOENT.
+-->
+
+<ResourceConfigs>
+    <PerfResources>
+
+        <!-- Major 0x1: Power collapse (mainline exposes /dev/cpu_dma_latency only) -->
+        <Config MajorValue="0x1" MinorValue="0x0" Kernel="6.18" Node="/dev/cpu_dma_latency" />
+        <Config MajorValue="0x1" MinorValue="0x1" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x1" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x1" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x1" MinorValue="0x4" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x1" MinorValue="0x5" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0x2: msm_performance multi-cluster string format is incompatible with single-int scaling_{min,max}_freq -->
+        <Config MajorValue="0x2" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x2" MinorValue="0x1" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0x3: Mainline EEVDF + cpuset + cpuctl/uclamp (all WALT / legacy nodes disabled) -->
+        <Config MajorValue="0x3" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x4" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x5" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x6" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x7" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x8" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x9" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xB" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xC" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xD" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xF" Kernel="6.18" Node="/dev/cpuset/top-app/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x10" Kernel="6.18" Node="/dev/cpuset/foreground/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x11" Kernel="6.18" Node="/dev/cpuset/system-background/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x12" Kernel="6.18" Node="/dev/cpuset/background/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x13" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x14" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x15" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x16" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x17" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x18" Kernel="6.18" Node="/dev/cpuctl/top-app/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x19" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1A" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1B" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1C" Kernel="6.18" Node="/dev/cpuctl/top-app/cpu.uclamp.min" />
+        <Config MajorValue="0x3" MinorValue="0x1D" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1E" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1F" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x20" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x21" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x22" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x23" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x24" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x25" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x26" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x27" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x28" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x29" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2A" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2B" Kernel="6.18" Node="/dev/cpuctl/top-app/cpu.uclamp.min" />
+        <Config MajorValue="0x3" MinorValue="0x2C" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2D" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2E" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2F" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x30" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x31" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x32" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x33" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x34" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x35" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x36" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x37" Kernel="6.18" Node="/dev/cpuctl/foreground/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x38" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x39" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x3A" Kernel="6.18" Node="/dev/cpuctl/top-app/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x3B" Kernel="6.18" Node="/dev/cpuctl/foreground/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x3D" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0x4: core_ctl absent on mainline 6.18 -->
+        <Config MajorValue="0x4" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x4" MinorValue="0x1" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0x5: Mainline schedutil exposes rate_limit_us only -->
+        <Config MajorValue="0x5" MinorValue="0xF" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x5" MinorValue="0x10" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x5" MinorValue="0x11" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x5" MinorValue="0x12" Kernel="6.18" Node="/sys/devices/system/cpu/cpu0/cpufreq/schedutil/rate_limit_us" />
+        <Config MajorValue="0x5" MinorValue="0x13" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0x6: Downstream cpubw / LLCC bw_hwmon / bus_dcvs absent on mainline -->
+        <Config MajorValue="0x6" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x1" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x4" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x5" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x6" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x7" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x8" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x9" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xA" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xB" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xC" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xD" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xE" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xF" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x10" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x11" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x12" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0x8: KSM absent -->
+        <Config MajorValue="0x8" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0x8" MinorValue="0x1" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0xA: Downstream KGSL / gpubw absent (mainline uses DRM/msm) -->
+        <Config MajorValue="0xA" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x1" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x4" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x5" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x6" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x7" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x8" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x9" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0xA" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0xB: cpu_boost, swap_ratio, process_reclaim absent on mainline -->
+        <Config MajorValue="0xB" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xB" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xB" MinorValue="0x6" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0xC: Downstream llccbw / DDR bw_hwmon / bus_dcvs absent on mainline -->
+        <Config MajorValue="0xC" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x1" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x4" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x5" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x6" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x7" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x8" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x9" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xA" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xB" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xC" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xD" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xE" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xF" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x10" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x11" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0xD: Downstream memlat / bus_dcvs absent on mainline -->
+        <Config MajorValue="0xD" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x1" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x4" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x5" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x6" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x7" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x8" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x9" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xA" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xB" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xC" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xD" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xE" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xF" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x10" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x11" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x12" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x13" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x14" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x15" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x16" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x17" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x18" Kernel="6.18" Supported="no" />
+
+        <!-- Major 0xE: Downstream NPU bw_hwmon absent on mainline -->
+        <Config MajorValue="0xE" MinorValue="0x0" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x1" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x2" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x3" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x4" Kernel="6.18" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x5" Kernel="6.18" Supported="no" />
+
+    </PerfResources>
+</ResourceConfigs>

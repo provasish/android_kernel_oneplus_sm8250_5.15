@@ -1,0 +1,121 @@
+# Select by uname in a vendor service. Never apply new defaults to stock 4.19.
+service sm8250_sched_select /vendor/bin/init.sm8250-post-boot.sh --select
+    class late_start
+    user root
+    group root system wakelock graphics
+    disabled
+    oneshot
+    seclabel u:r:vendor_qti_init_shell:s0
+
+service sm8250_sched_post_boot /vendor/bin/init.sm8250-post-boot.sh --apply
+    class late_start
+    user root
+    group root system wakelock graphics
+    disabled
+    oneshot
+    seclabel u:r:vendor_qti_init_shell:s0
+
+on property:sys.boot_completed=1
+    start sm8250_sched_select
+
+on property:vendor.post_boot.parsed.sm8250.mode=baseline
+    write /proc/sys/vm/page-cluster 3
+    write /dev/cpuset/background/cpus 0-3
+    write /dev/cpuset/system-background/cpus 0-3
+    start sm8250_sched_post_boot
+
+# vendor_qti_init_shell cannot read cgroup or proc_page_cluster files.
+# Leave proc_sched and proc_watermark_boost_factor at kernel defaults.
+on property:vendor.post_boot.parsed.sm8250.mode=tuned
+    write /proc/sys/vm/page-cluster 0
+    write /dev/cpuset/background/cpus 0-3
+    write /dev/cpuset/system-background/cpus 0-3
+    write /dev/cpuset/audio-app/cpus 0-7
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/top-app/cpu.uclamp.max max
+    write /dev/cpuctl/foreground/cpu.uclamp.max max
+    write /dev/cpuctl/background/cpu.uclamp.max 50
+    write /dev/cpuctl/system-background/cpu.uclamp.max 60
+    write /dev/cpuctl/dex2oat/cpu.uclamp.max 60
+    # Pre-create kswapd-like cpuset (mkdir is denied to vendor_qti_init_shell).
+    mkdir /dev/cpuset/kswapd-like 0755 root root
+    write /dev/cpuset/kswapd-like/cpus 0-6
+    write /dev/cpuset/kswapd-like/mems 0
+    start sm8250_sched_post_boot
+
+# Only change ownership on the active governor. Proc sysctls reject chmod.
+on property:vendor.post_boot.parsed.sm8250.gov=walt
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/walt/up_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/walt/up_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/walt/down_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/walt/down_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_load
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_load
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/walt/pl
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/walt/pl
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/walt/rtg_boost_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/walt/rtg_boost_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/walt/boost
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/walt/boost
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/walt/up_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/walt/up_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/walt/down_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/walt/down_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/walt/hispeed_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/walt/hispeed_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/walt/hispeed_load
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/walt/hispeed_load
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/walt/pl
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/walt/pl
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/walt/rtg_boost_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/walt/rtg_boost_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/walt/boost
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/walt/boost
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/walt/up_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/walt/up_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/walt/down_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/walt/down_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/walt/hispeed_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/walt/hispeed_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/walt/hispeed_load
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/walt/hispeed_load
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/walt/pl
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/walt/pl
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/walt/rtg_boost_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/walt/rtg_boost_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/walt/boost
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/walt/boost
+
+on property:vendor.post_boot.parsed.sm8250.gov=uag
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/uag/up_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/uag/up_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/uag/down_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/uag/down_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/uag/hispeed_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/uag/hispeed_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/uag/hispeed_load
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/uag/hispeed_load
+    chown root system /sys/devices/system/cpu/cpufreq/policy0/uag/target_loads
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/uag/target_loads
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/uag/up_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/uag/up_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/uag/down_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/uag/down_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/uag/hispeed_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/uag/hispeed_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/uag/hispeed_load
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/uag/hispeed_load
+    chown root system /sys/devices/system/cpu/cpufreq/policy4/uag/target_loads
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/uag/target_loads
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/uag/up_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/uag/up_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/uag/down_rate_limit_us
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/uag/down_rate_limit_us
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/uag/hispeed_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/uag/hispeed_freq
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/uag/hispeed_load
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/uag/hispeed_load
+    chown root system /sys/devices/system/cpu/cpufreq/policy7/uag/target_loads
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy7/uag/target_loads

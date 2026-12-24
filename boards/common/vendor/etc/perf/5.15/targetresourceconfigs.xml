@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+ * SM8250 (kona) 5.15 GKI Perf HAL Target Resource Overrides
+ *
+ * Consumed by vendor.qti.hardware.perf@2.2-service (libqti-perfd.so).
+ * TargetConfig::readKernelVersion() parses /proc/sys/kernel/osrelease with
+ * sscanf("%d.%d.") and formats "%d.%d", and PerfDataStore::TargetResourcesCB()
+ * filters <Config> entries by prefix match on the Kernel attribute:
+ *   strncmp(cur_kernel, xml_kernel, strlen(xml_kernel)) == 0
+ *
+ * Every enabled Node path below was verified live on Find X3
+ * (5.15, SELinux Enforcing). Absent 4.19 nodes are
+ * explicitly marked Supported="no" to avoid ENOENT noise.
+ *
+ * Note: Node strings must stay under 150 bytes (strlcpy buffer limit in
+ * PerfDataStore::TargetResourcesCB).
+-->
+
+<ResourceConfigs>
+    <PerfResources>
+
+        <!-- Major 0x1: Power collapse / PM QoS -->
+        <Config MajorValue="0x1" MinorValue="0x0" Kernel="5.15" Node="/dev/cpu_dma_latency" />
+        <Config MajorValue="0x1" MinorValue="0x1" Kernel="5.15" Supported="no" /> <!-- lpm_levels perf-l2-pc absent -->
+        <Config MajorValue="0x1" MinorValue="0x2" Kernel="5.15" Node="/proc/sys/walt/sched_busy_hyst_ns" />
+        <Config MajorValue="0x1" MinorValue="0x3" Kernel="5.15" Supported="no" /> <!-- lpm_levels ref_stddev absent -->
+        <Config MajorValue="0x1" MinorValue="0x4" Kernel="5.15" Supported="no" /> <!-- lpm_levels tmr_add absent -->
+        <Config MajorValue="0x1" MinorValue="0x5" Kernel="5.15" Supported="no" /> <!-- lpm_levels lpm_ipi_prediction absent -->
+
+        <!-- Major 0x2: cpufreq (msm_performance parameters dir absent on 5.15) -->
+        <!-- Do not repoint to scaling_{min,max}_freq: perfd writes "cpu:freq ..." multi-cluster strings. -->
+        <Config MajorValue="0x2" MinorValue="0x0" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x2" MinorValue="0x1" Kernel="5.15" Supported="no" />
+
+        <!-- Major 0x3: WALT scheduler, cpuset, and cpuctl/uclamp -->
+        <Config MajorValue="0x3" MinorValue="0x0" Kernel="5.15" Node="/proc/sys/walt/sched_boost" />
+        <Config MajorValue="0x3" MinorValue="0x1" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x3" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x4" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x5" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x6" Kernel="5.15" Node="/proc/sys/walt/sched_init_task_load" />
+        <Config MajorValue="0x3" MinorValue="0x7" Kernel="5.15" Node="/proc/sys/walt/sched_upmigrate" />
+        <Config MajorValue="0x3" MinorValue="0x8" Kernel="5.15" Node="/proc/sys/walt/sched_downmigrate" />
+        <Config MajorValue="0x3" MinorValue="0x9" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xB" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xC" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xD" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0xF" Kernel="5.15" Node="/dev/cpuset/top-app/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x10" Kernel="5.15" Node="/dev/cpuset/foreground/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x11" Kernel="5.15" Node="/dev/cpuset/system-background/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x12" Kernel="5.15" Node="/dev/cpuset/background/cpus" />
+        <Config MajorValue="0x3" MinorValue="0x13" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x14" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x15" Kernel="5.15" Node="/proc/sys/walt/sched_group_upmigrate" />
+        <Config MajorValue="0x3" MinorValue="0x16" Kernel="5.15" Node="/proc/sys/walt/sched_group_downmigrate" />
+        <Config MajorValue="0x3" MinorValue="0x17" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x18" Kernel="5.15" Node="/dev/cpuctl/top-app/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x19" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1A" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1B" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x1C" Kernel="5.15" Node="/dev/cpuctl/top-app/cpu.schedtune.boost" />
+        <Config MajorValue="0x3" MinorValue="0x1D" Kernel="5.15" Node="/proc/sys/walt/sched_busy_hysteresis_enable_cpus" />
+        <Config MajorValue="0x3" MinorValue="0x1E" Kernel="5.15" Node="/proc/sys/walt/sched_min_task_util_for_colocation" />
+        <Config MajorValue="0x3" MinorValue="0x1F" Kernel="5.15" Node="/proc/sys/walt/sched_min_task_util_for_boost" />
+        <Config MajorValue="0x3" MinorValue="0x20" Kernel="5.15" Supported="no" /> <!-- /proc/%d/sched_boost absent -->
+        <Config MajorValue="0x3" MinorValue="0x21" Kernel="5.15" Node="/proc/sys/walt/sched_user_hint" />
+        <Config MajorValue="0x3" MinorValue="0x22" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x23" Kernel="5.15" Node="/proc/sys/walt/sched_coloc_downmigrate_ns" />
+        <Config MajorValue="0x3" MinorValue="0x24" Kernel="5.15" Node="/proc/sys/walt/sched_coloc_busy_hysteresis_enable_cpus" />
+        <Config MajorValue="0x3" MinorValue="0x25" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x26" Kernel="5.15" Node="/proc/sys/walt/sched_window_stats_policy" />
+        <Config MajorValue="0x3" MinorValue="0x27" Kernel="5.15" Node="/proc/sys/walt/sched_many_wakeup_threshold" />
+        <Config MajorValue="0x3" MinorValue="0x28" Kernel="5.15" Node="/proc/sys/walt/sched_sync_hint_enable" />
+        <Config MajorValue="0x3" MinorValue="0x29" Kernel="5.15" Node="/proc/sys/walt/sched_ravg_window_nr_ticks" />
+        <Config MajorValue="0x3" MinorValue="0x2A" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x2B" Kernel="5.15" Node="/dev/cpuctl/top-app/cpu.uclamp.min" />
+        <Config MajorValue="0x3" MinorValue="0x2C" Kernel="5.15" Supported="no" /> <!-- /proc/%d/sched_boost absent -->
+        <Config MajorValue="0x3" MinorValue="0x2D" Kernel="5.15" Supported="no" /> <!-- /proc/%d/sched_boost absent -->
+        <Config MajorValue="0x3" MinorValue="0x2E" Kernel="5.15" Node="/proc/sys/walt/sched_task_unfilter_period" />
+        <Config MajorValue="0x3" MinorValue="0x2F" Kernel="5.15" Node="/proc/sys/walt/sched_conservative_pl" />
+        <Config MajorValue="0x3" MinorValue="0x30" Kernel="5.15" Node="/proc/sys/walt/sched_coloc_busy_hyst_cpu_busy_pct" />
+        <Config MajorValue="0x3" MinorValue="0x31" Kernel="5.15" Node="/proc/sys/walt/sched_coloc_busy_hyst_cpu_ns" />
+        <Config MajorValue="0x3" MinorValue="0x32" Kernel="5.15" Node="/proc/sys/walt/walt_rtg_cfs_boost_prio" />
+        <Config MajorValue="0x3" MinorValue="0x33" Kernel="5.15" Node="/proc/sys/walt/sched_force_lb_enable" />
+        <Config MajorValue="0x3" MinorValue="0x34" Kernel="5.15" Supported="no" /> <!-- /proc/%d/sched_low_latency absent -->
+        <Config MajorValue="0x3" MinorValue="0x35" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x36" Kernel="5.15" Node="/proc/sys/walt/walt_low_latency_task_threshold" />
+        <Config MajorValue="0x3" MinorValue="0x37" Kernel="5.15" Node="/dev/cpuctl/foreground/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x38" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x39" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x3" MinorValue="0x3A" Kernel="5.15" Node="/dev/cpuctl/top-app/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x3B" Kernel="5.15" Node="/dev/cpuctl/foreground/cpu.uclamp.latency_sensitive" />
+        <Config MajorValue="0x3" MinorValue="0x3D" Kernel="5.15" Supported="no" />
+
+        <!-- Major 0x5: schedutil governor (only rate_limit_us exists on 5.15) -->
+        <Config MajorValue="0x5" MinorValue="0xF" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x5" MinorValue="0x10" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x5" MinorValue="0x11" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x5" MinorValue="0x12" Kernel="5.15" Node="/sys/devices/system/cpu/cpu0/cpufreq/schedutil/rate_limit_us" />
+        <Config MajorValue="0x5" MinorValue="0x13" Kernel="5.15" Supported="no" />
+
+        <!-- Major 0x6: CPU-LLCC BW -> bus_dcvs/LLCC (boost_freq is rw; hw_{min,max}_freq are ro) -->
+        <Config MajorValue="0x6" MinorValue="0x0" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x1" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x2" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x3" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x4" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x5" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x6" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x7" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x8" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x9" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xA" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xB" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xC" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xD" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xE" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0xF" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x10" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x6" MinorValue="0x11" Kernel="5.15" Node="/sys/devices/system/cpu/bus_dcvs/LLCC/boost_freq" />
+        <Config MajorValue="0x6" MinorValue="0x12" Kernel="5.15" Supported="no" />
+
+        <!-- Major 0x8: KSM (absent on 5.15 GKI) -->
+        <Config MajorValue="0x8" MinorValue="0x0" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0x8" MinorValue="0x1" Kernel="5.15" Supported="no" />
+
+        <!-- Major 0xA: GPU (kgsl-3d0 nodes exist; legacy soc:qcom,gpubw absent) -->
+        <Config MajorValue="0xA" MinorValue="0x0" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/default_pwrlevel" />
+        <Config MajorValue="0xA" MinorValue="0x1" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/min_pwrlevel" />
+        <Config MajorValue="0xA" MinorValue="0x2" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/max_pwrlevel" />
+        <Config MajorValue="0xA" MinorValue="0x3" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/devfreq/min_freq" />
+        <Config MajorValue="0xA" MinorValue="0x4" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/devfreq/max_freq" />
+        <Config MajorValue="0xA" MinorValue="0x5" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0x6" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xA" MinorValue="0xA" Kernel="5.15" Node="/sys/class/kgsl/kgsl-3d0/devfreq/mod_percent" />
+
+        <!-- Major 0xB: Misc (input_boost moved under /proc/sys/walt/input_boost) -->
+        <Config MajorValue="0xB" MinorValue="0x2" Kernel="5.15" Node="/proc/sys/walt/input_boost/input_boost_freq" />
+        <Config MajorValue="0xB" MinorValue="0x3" Kernel="5.15" Supported="no" /> <!-- vm/swap_ratio absent -->
+        <Config MajorValue="0xB" MinorValue="0x6" Kernel="5.15" Supported="no" /> <!-- process_reclaim absent -->
+
+        <!-- Major 0xC: LLCC-DDR BW -> bus_dcvs/DDR (boost_freq is rw; hw_{min,max}_freq are ro) -->
+        <Config MajorValue="0xC" MinorValue="0x0" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x1" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x2" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x3" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x4" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x5" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x6" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x7" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x8" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x9" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xA" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xB" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xC" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xD" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xE" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0xF" Kernel="5.15" Node="/sys/devices/system/cpu/bus_dcvs/DDR/boost_freq" />
+        <Config MajorValue="0xC" MinorValue="0x10" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xC" MinorValue="0x11" Kernel="5.15" Supported="no" />
+
+        <!-- Major 0xD: Memlat -> bus_dcvs/{L3,LLCC,DDR}/boost_freq -->
+        <Config MajorValue="0xD" MinorValue="0x0" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x1" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x2" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x3" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x4" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x5" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x6" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x7" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x8" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x9" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xA" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xB" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xC" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xD" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xE" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0xF" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x10" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x11" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x12" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x13" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x14" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x15" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xD" MinorValue="0x16" Kernel="5.15" Node="/sys/devices/system/cpu/bus_dcvs/L3/boost_freq" />
+        <Config MajorValue="0xD" MinorValue="0x17" Kernel="5.15" Node="/sys/devices/system/cpu/bus_dcvs/LLCC/boost_freq" />
+        <Config MajorValue="0xD" MinorValue="0x18" Kernel="5.15" Node="/sys/devices/system/cpu/bus_dcvs/DDR/boost_freq" />
+
+        <!-- Major 0xE: NPU legacy devfreq nodes absent on 5.15 -->
+        <Config MajorValue="0xE" MinorValue="0x0" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x1" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x2" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x3" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x4" Kernel="5.15" Supported="no" />
+        <Config MajorValue="0xE" MinorValue="0x5" Kernel="5.15" Supported="no" />
+
+    </PerfResources>
+</ResourceConfigs>
