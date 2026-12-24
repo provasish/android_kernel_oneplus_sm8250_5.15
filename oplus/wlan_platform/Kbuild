@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Qualcomm WLAN Platform companion DLKMs (cnss_prealloc, cnss_utils, cnss_nl,
+# cnss_plat_ipc_qmi_svc, wlan_firmware_service) matching SM8250 5.15 cnss2 ABI.
+# Upstream baseline: CLO vendor/qcom-opensource/wlan/platform @ c4bc8cea3359.
+
+LINUXINCLUDE := -I$(src)/include $(LINUXINCLUDE)
+
+ccflags-y += \
+	-I$(src)/include \
+	-DCONFIG_CNSS_OUT_OF_TREE=1 \
+	-DCONFIG_WCNSS_MEM_PRE_ALLOC=1 \
+	-DCONFIG_CNSS_PLAT_IPC_QMI_SVC=1
+
+obj-m += cnss_prealloc.o
+obj-m += cnss_utils.o
+obj-m += cnss_nl.o
+
+obj-m += cnss_plat_ipc_qmi_svc.o
+cnss_plat_ipc_qmi_svc-y := cnss_plat_ipc_qmi.o cnss_plat_ipc_service_v01.o
+
+obj-m += wlan_firmware_service.o
+wlan_firmware_service-y := wlan_firmware_service_v01.o device_management_service_v01.o

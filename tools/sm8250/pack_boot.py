@@ -359,8 +359,24 @@ def read_verified_module_tree(root: Path, files: list[dict]) -> dict[str, bytes]
     return contents
 
 
+def parse_feature_overrides(raw_pairs: list[str] | tuple[str, ...]) -> dict[str, str]:
+    """Parse repeatable --feature NAME=VALUE arguments into OPLUS_FEATURE_* keys."""
+    overrides: dict[str, str] = {}
+    for pair in raw_pairs:
+        if "=" not in pair:
+            raise ValueError("--feature must use NAME=VALUE")
+        key, value = pair.split("=", 1)
+        if not key or not value:
+            raise ValueError("--feature must use non-empty NAME=VALUE")
+        if not key.startswith("OPLUS_FEATURE_"):
+            key = "OPLUS_FEATURE_" + key.upper()
+        overrides[key] = value
+    return overrides
+
+
 def resolve_module_source(root: Path, manifest_path: Path, target: str,
-                          *, native_kernel: bytes | None = None) -> dict:
+                          *, native_kernel: bytes | None = None,
+                          feature_overrides: dict[str, str] | None = None) -> dict:
     """Bind modules to the pinned donor, or explicitly to a native kernel Image."""
     require_input_file(manifest_path, "module manifest")
     try:
@@ -406,7 +422,10 @@ def resolve_module_source(root: Path, manifest_path: Path, target: str,
         release = re.search(rb"Linux version (5\.15\.\d+[^\s\x00]*) ", native_kernel)
         if not release:
             raise ValueError("native kernel Image has no Linux 5.15 release banner")
-        result = validate_native_tree(root, target, release[1].decode("ascii"))
+        result = validate_native_tree(
+            root, target, release[1].decode("ascii"),
+            feature_overrides=feature_overrides,
+        )
         if not result["ok"]:
             raise ValueError("native board module validation failed: {}".format(result["issues"]))
         suffix = result["kernel_vermagic_suffix"]
@@ -562,6 +581,8 @@ def main() -> None:
                     help="target-locked boot module manifest")
     ap.add_argument("--native-modules", action="store_true",
                     help="use a staged board module tree bound to --kernel-image and --vmlinux-symvers")
+    ap.add_argument("--feature", action="append", default=[], metavar="NAME=VALUE",
+                    help="override board feature toggle for --native-modules (e.g. hybridswap=yes)")
     ap.add_argument("--dtb", required=True, type=Path)
     ap.add_argument("--dtc", type=str, help="dtc executable; defaults to PATH lookup")
     ap.add_argument("--enforcing", choices=("yes", "no"), default="yes")
@@ -592,6 +613,9 @@ def main() -> None:
         ap.error("--native-modules requires --kernel-image and --vmlinux-symvers")
     if args.native_modules and args.allow_crc_mismatch:
         ap.error("--native-modules cannot use legacy CRC exceptions")
+    if args.feature and not args.native_modules:
+        ap.error("--feature requires --native-modules")
+    feature_overrides = parse_feature_overrides(args.feature)
     if args.ksu_lkm and (args.ksuinit is None or args.kernelsu_ko is None):
         ap.error("--ksu-lkm requires both --ksuinit and --kernelsu-ko")
     if not args.ksu_lkm and (args.ksuinit is not None or args.kernelsu_ko is not None):
@@ -642,6 +666,7 @@ def main() -> None:
     module_source = resolve_module_source(
         args.module_root, args.module_manifest, args.board,
         native_kernel=kernel if args.native_modules else None,
+        feature_overrides=feature_overrides or None,
     )
     module_manifest = module_source["manifest"]
     module_archive = module_source["archive"]
@@ -907,6 +932,7 @@ def main() -> None:
         "stock_identity_sha256": stock_summary["stock_identity_sha256"],
         "stock_boot_sha256": stock_digest,
         "module_source_mode": "native" if args.native_modules else "pinned-donor",
+        "feature_overrides": feature_overrides,
         "module_source_id": module_source["source_id"],
         "module_source_image_sha256": module_source["source_sha256"],
         "module_manifest_status": module_source["validation"]["status"],

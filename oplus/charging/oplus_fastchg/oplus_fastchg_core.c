@@ -9,6 +9,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/power_supply.h>
+#include <linux/qti_power_supply.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
@@ -158,6 +159,12 @@ int oplus_chg_read_telemetry_ex(struct oplus_chg_telemetry *t, bool force_sync)
 	}
 	if (pc)
 		psy_read_int(pc, POWER_SUPPLY_PROP_ONLINE, &t->pc_port_online);
+
+	oplus_bms_get_usb_source(&t->usb_real_type, &t->pd_active, &t->pd_sdp);
+	if (t->usb_present && t->pd_sdp) {
+		t->usb_type = POWER_SUPPLY_TYPE_USB;
+		t->pc_port_online = 1;
+	}
 
 	if (bms)
 		power_supply_put(bms);
@@ -378,7 +385,7 @@ static void oplus_apply_mp2650_policy(const struct oplus_chg_telemetry *t)
 		return;
 	}
 
-	is_hv_pd = (t->usb_type == POWER_SUPPLY_TYPE_USB_PD && t->usb_vbus_mv >= 7500);
+	is_hv_pd = (t->pd_active != 0 && !t->pd_sdp && t->usb_vbus_mv >= 7500);
 
 	/* JEITA float voltage & FCC table (SM8250 2S DT) */
 	if (t->temp_deci < OPLUS_TEMP_COLD_DECI) {
@@ -396,14 +403,17 @@ static void oplus_apply_mp2650_policy(const struct oplus_chg_telemetry *t)
 	}
 
 	/* Input current limit based on verified source type */
-	if (t->pc_port_online || t->usb_type == POWER_SUPPLY_TYPE_USB)
+	if (t->pd_sdp)
+		target_icl = OPLUS_ICL_CDP_MA;
+	else if (t->pc_port_online || t->usb_type == POWER_SUPPLY_TYPE_USB)
 		target_icl = OPLUS_ICL_SDP_MA;
 	else if (t->usb_type == POWER_SUPPLY_TYPE_USB_CDP)
 		target_icl = OPLUS_ICL_CDP_MA;
 	else if (is_hv_pd)
 		target_icl = OPLUS_ICL_PD_9V_MA;
 	else if (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
-		 t->usb_type == POWER_SUPPLY_TYPE_USB_PD)
+		 t->usb_type == POWER_SUPPLY_TYPE_USB_PD ||
+		 t->usb_real_type == QTI_POWER_SUPPLY_TYPE_USB_FLOAT)
 		target_icl = OPLUS_ICL_DCP_MA;
 
 	/* Honor ColorOS thermal cool_down */
@@ -413,13 +423,21 @@ static void oplus_apply_mp2650_policy(const struct oplus_chg_telemetry *t)
 	/* Update non-VOOC HAL state (preserve latched VOOC/SVOOC info per 4.19 until real unplug) */
 	if (!g_oplus_chg.sv_active && !g_oplus_chg.sv_to_normal &&
 	    !g_oplus_chg.sv_to_warm && !g_oplus_chg.sv_dummy_started) {
-		if (is_hv_pd) {
+		if (t->pd_sdp || t->pc_port_online ||
+		    t->usb_type == POWER_SUPPLY_TYPE_USB ||
+		    t->usb_type == POWER_SUPPLY_TYPE_USB_CDP) {
+			g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_DEFAULT;
+			g_oplus_chg.fast_chg_type = OPLUS_CHG_SUBTYPE_DEFAULT;
+			g_oplus_chg.adapter_power_mw = t->pd_sdp ? 7500 : 2500;
+			g_oplus_chg.ui_power_mw = 0;
+		} else if (is_hv_pd) {
 			g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_PD;
 			g_oplus_chg.fast_chg_type = OPLUS_CHG_SUBTYPE_PD;
 			g_oplus_chg.adapter_power_mw = 18000;
 			g_oplus_chg.ui_power_mw = 18000;
 		} else if (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
-			   t->usb_type == POWER_SUPPLY_TYPE_USB_PD) {
+			   t->usb_type == POWER_SUPPLY_TYPE_USB_PD ||
+			   t->usb_real_type == QTI_POWER_SUPPLY_TYPE_USB_FLOAT) {
 			g_oplus_chg.protocol_type = OPLUS_CHG_SUBTYPE_DEFAULT;
 			g_oplus_chg.fast_chg_type = OPLUS_CHG_SUBTYPE_DEFAULT;
 			g_oplus_chg.adapter_power_mw = 10000;
@@ -861,7 +879,9 @@ static ssize_t ac_online_show(struct device *dev,
 	int on = (g_oplus_chg.sv_active || g_oplus_chg.sv_ing ||
 		  g_oplus_chg.sv_transition_keep ||
 		  (g_oplus_chg.telem.usb_present && !g_oplus_chg.telem.pc_port_online &&
-		   g_oplus_chg.telem.usb_type != POWER_SUPPLY_TYPE_USB)) ? 1 : 0;
+		   !g_oplus_chg.telem.pd_sdp &&
+		   g_oplus_chg.telem.usb_type != POWER_SUPPLY_TYPE_USB &&
+		   g_oplus_chg.telem.usb_type != POWER_SUPPLY_TYPE_USB_CDP)) ? 1 : 0;
 	return sysfs_emit(buf, "%d\n", on);
 }
 static struct device_attribute dev_attr_ac_online =
@@ -1032,11 +1052,12 @@ static ssize_t chg_diag_show(struct device *dev,
 
 	len += scnprintf(buf + len, PAGE_SIZE - len,
 		"oplus_fastchg: valid=%d soc=%d%% soh=%d%% fcc=%dmAh rm=%dmAh design=%dmAh vpack=%dmV vcell=%dmV (cells_ok=%d c1=%dmV c2=%dmV diff=%dmV) "
-		"ibatt=%dmA temp=%d(0.1C) usb_present=%d usb_online=%d usb_type=%d pc=%d vbus_pmic=%dmV\n",
+		"ibatt=%dmA temp=%d(0.1C) usb_present=%d usb_online=%d usb_type=%d real=%d pd=%d pd_sdp=%d pc=%d vbus_pmic=%dmV\n",
 		t->valid ? 1 : 0, t->soc, t->soh, t->fcc_uah / 1000, t->rm_uah / 1000,
 		t->design_cap_mah, t->vpack_mv, t->vcell_mv,
 		t->cells_valid ? 1 : 0, t->cell1_mv, t->cell2_mv, t->cell_diff_mv,
 		t->ibatt_ma, t->temp_deci, t->usb_present, t->usb_online, t->usb_type,
+		t->usb_real_type, t->pd_active, t->pd_sdp ? 1 : 0,
 		t->pc_port_online, t->usb_vbus_mv);
 	len += scnprintf(buf + len, PAGE_SIZE - len,
 		"hal: tech=%d proto=%d fast_chg_type=0x%x adapter_mw=%d ui_mw=%d mmi_en=%d notify=0x%x "

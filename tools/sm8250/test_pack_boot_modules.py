@@ -111,6 +111,36 @@ class ModuleManifestPackingTests(unittest.TestCase):
                 resolve(kernel)
             check.return_value["kernel_vermagic_suffix"] = " SMP modversions aarch64"
             self.assertIsNone(resolve(kernel)["archive"])
+            check.assert_called_with(
+                self.root, "findx3", "5.15.197-test", feature_overrides=None
+            )
+
+            resolved = pack_boot.resolve_module_source(
+                self.root,
+                self.manifest_path,
+                "findx3",
+                native_kernel=kernel,
+                feature_overrides={"OPLUS_FEATURE_HYBRIDSWAP": "yes"},
+            )
+            self.assertIsNone(resolved["archive"])
+            check.assert_called_with(
+                self.root,
+                "findx3",
+                "5.15.197-test",
+                feature_overrides={"OPLUS_FEATURE_HYBRIDSWAP": "yes"},
+            )
+
+    def test_parse_feature_overrides_normalizes_and_validates(self) -> None:
+        self.assertEqual(
+            pack_boot.parse_feature_overrides(
+                ["hybridswap=no", "OPLUS_FEATURE_HYBRIDSWAP=yes"]
+            ),
+            {"OPLUS_FEATURE_HYBRIDSWAP": "yes"},
+        )
+        with self.assertRaisesRegex(ValueError, "NAME=VALUE"):
+            pack_boot.parse_feature_overrides(["hybridswap"])
+        with self.assertRaisesRegex(ValueError, "non-empty"):
+            pack_boot.parse_feature_overrides(["hybridswap="])
 
     def test_rejects_wrong_source_identity_or_normalized_digest(self) -> None:
         wrong_source = copy.deepcopy(self.manifest)

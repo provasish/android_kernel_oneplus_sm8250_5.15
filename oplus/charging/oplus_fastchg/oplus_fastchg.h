@@ -107,6 +107,9 @@ struct oplus_chg_telemetry {
 	int usb_online;
 	int usb_present;
 	int usb_type;		/* POWER_SUPPLY_TYPE_* */
+	int usb_real_type;	/* raw APSD / QTI_POWER_SUPPLY_TYPE_* */
+	int pd_active;		/* QTI_POWER_SUPPLY_PD_* */
+	bool pd_sdp;		/* Type-C PD host with USB_COMM (PC C-to-C) */
 	int usb_vbus_mv;
 	int usb_ibus_ma;
 	int pc_port_online;

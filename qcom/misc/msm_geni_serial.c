@@ -2871,8 +2871,19 @@ static int stop_rx_sequencer(struct uart_port *uport)
 		/* Check if Cancel Interrupt arrived but irq is delayed */
 		s_irq_status = geni_read_reg(uport->membase, SE_GENI_S_IRQ_STATUS);
 		if (s_irq_status & S_CMD_CANCEL_EN) {
-			/* Clear delayed Cancel IRQ */
-			geni_write_reg(S_CMD_CANCEL_EN, uport->membase, SE_GENI_S_IRQ_CLEAR);
+			/* Clear delayed Cancel IRQ and paired completion/DMA status */
+			geni_write_reg(s_irq_status & (S_CMD_CANCEL_EN |
+						       S_CMD_DONE_EN |
+						       S_RX_FIFO_LAST_EN),
+				       uport->membase, SE_GENI_S_IRQ_CLEAR);
+			if (port->xfer_mode == GENI_SE_DMA) {
+				dma_rx_status = geni_read_reg(uport->membase,
+							      SE_DMA_RX_IRQ_STAT);
+				if (dma_rx_status)
+					geni_write_reg(dma_rx_status,
+						       uport->membase,
+						       SE_DMA_RX_IRQ_CLR);
+			}
 			UART_LOG_DBG(port->ipc_log_misc, uport->dev,
 				     "%s Cancel Command succeeded 0x%x\n", __func__, s_irq_status);
 			/* Reset the error code and skip abort operation */
@@ -3502,8 +3513,12 @@ static bool handle_rx_dma_xfer(u32 s_irq_status, struct uart_port *uport)
 		}
 
 		if (dma_rx_status & RX_EOT || dma_rx_status & RX_DMA_DONE) {
+			u32 geni_status = geni_read_reg(uport->membase, SE_GENI_STATUS);
+
 			msm_geni_serial_handle_dma_rx(uport, drop_rx);
-			if (!(dma_rx_status & RX_GENI_CANCEL_IRQ)) {
+			if (!(dma_rx_status & RX_GENI_CANCEL_IRQ) &&
+			    !(s_irq_status & (S_CMD_CANCEL_EN | S_CMD_ABORT_EN)) &&
+			    (geni_status & S_GENI_CMD_ACTIVE)) {
 				UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev,
 					     "%s mapping rx dma\n", __func__);
 				geni_se_common_rx_dma_start(uport->membase,
@@ -3511,7 +3526,8 @@ static bool handle_rx_dma_xfer(u32 s_irq_status, struct uart_port *uport)
 							    &msm_port->rx_dma);
 			} else {
 				UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev,
-					     "%s not mapping rx dma\n", __func__);
+					     "%s not mapping rx dma (geni_status=0x%x dma_rx=0x%x sirq=0x%x)\n",
+					     __func__, geni_status, dma_rx_status, s_irq_status);
 			}
 		}
 

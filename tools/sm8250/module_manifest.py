@@ -20,6 +20,12 @@ TARGETS = {"findx3", "kebab", "rmx3371"}
 PARTITIONS = {"boot", "vendor"}
 MODULE_ROOT = "lib/modules/5.15"
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+FEATURE_EXCLUDES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("boot", "hybridswap"): ("zram.ko",),
+}
+MUTUALLY_EXCLUSIVE_GROUPS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "boot": (("zram.ko", "oplus_bsp_hybridswap_zram.ko"),),
+}
 
 
 def sha256(data: bytes) -> str:
@@ -505,14 +511,22 @@ def resolve_board_modules(
     for key, on in enabled:
         feature = key.removeprefix("OPLUS_FEATURE_").lower()
         list_path = base / "boards" / "features" / feature / f"modules.{partition}"
-        feature_row = {"name": feature, "variable": key, "enabled": on}
-        if on and list_path.is_file():
-            list_label = list_path.relative_to(base).as_posix()
-            values, errs = _read_lines(list_path, list_label)
-            sources.append(list_label)
-            issues.extend(errs)
-            feature_row["modules"] = values
-            items.extend(values)
+        feature_row: dict[str, Any] = {"name": feature, "variable": key, "enabled": on}
+        if on:
+            excluded = FEATURE_EXCLUDES.get((partition, feature), ())
+            if excluded:
+                excluded_set = set(excluded)
+                removed = [item for item in items if item in excluded_set]
+                if removed:
+                    items = [item for item in items if item not in excluded_set]
+                    feature_row["excluded"] = removed
+            if list_path.is_file():
+                list_label = list_path.relative_to(base).as_posix()
+                values, errs = _read_lines(list_path, list_label)
+                sources.append(list_label)
+                issues.extend(errs)
+                feature_row["modules"] = values
+                items.extend(values)
         features.append(feature_row)
 
     target_list = base / "boards" / target / f"modules.{partition}.extra"
@@ -525,6 +539,11 @@ def resolve_board_modules(
     duplicates = sorted(name for name, count in Counter(items).items() if count > 1)
     if duplicates:
         issues.append(_issue("duplicate_board_module", modules=duplicates))
+    item_set = set(items)
+    for group in MUTUALLY_EXCLUSIVE_GROUPS.get(partition, ()):
+        present = [name for name in group if name in item_set]
+        if len(present) > 1:
+            issues.append(_issue("mutually_exclusive_board_modules", modules=present))
     return {"target": target, "partition": partition, "sources": sources,
             "features": features, "modules": items, "duplicates": duplicates, "issues": issues}
 

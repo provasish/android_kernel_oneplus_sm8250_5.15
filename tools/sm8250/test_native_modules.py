@@ -7,7 +7,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import module_manifest
 import native_modules
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class NativeModulesTests(unittest.TestCase):
@@ -115,6 +119,125 @@ class NativeModulesTests(unittest.TestCase):
                     module_root=self.base / "new-root", kernel_release="5.15-o-current",
                     kernel_image=self.image, manifest_path=manifest,
                 )
+
+    def test_hybridswap_feature_replaces_stock_zram_exclusively(self) -> None:
+        (self.base / "boards/features/hybridswap").mkdir(parents=True)
+        (self.base / "boards/common/modules.boot.common").write_text(
+            "zsmalloc.ko\nzram.ko\npanel_event_notifier.ko\n", encoding="utf-8"
+        )
+        (self.base / "boards/features/hybridswap/modules.boot").write_text(
+            "oplus_bsp_hybridswap_zram.ko\n", encoding="utf-8"
+        )
+        (self.base / "boards/findx3/board.mk").write_text(
+            "OPLUS_FEATURE_HYBRIDSWAP ?= no\n", encoding="utf-8"
+        )
+        for name in (
+            "zsmalloc.ko",
+            "zram.ko",
+            "panel_event_notifier.ko",
+            "oplus_bsp_hybridswap_zram.ko",
+        ):
+            (self.artifacts / name).write_bytes(b"ELF test artifact " + name.encode())
+
+        deps = {
+            "zsmalloc.ko": "",
+            "zram.ko": "zsmalloc",
+            "panel_event_notifier.ko": "",
+            "oplus_bsp_hybridswap_zram.ko": "panel_event_notifier,zsmalloc",
+        }
+
+        def meta(path: Path) -> dict[str, str]:
+            return {
+                "name": path.stem.replace("-", "_"),
+                "vermagic": "5.15.197-o-g4cbd4a6bb0b0 SMP preempt mod_unload modversions aarch64",
+                "depends": deps[path.name],
+            }
+
+        stock_root = self.base / "stock-zram-root"
+        with patch.object(native_modules, "_module_info", side_effect=meta):
+            stock = native_modules.stage_native_modules(
+                repository=self.base,
+                target="findx3",
+                artifact_dirs=[self.artifacts],
+                module_root=stock_root,
+                kernel_release="5.15.197-o-g4cbd4a6bb0b0",
+                kernel_image=self.image,
+            )
+        self.assertTrue(stock["validation"]["ok"])
+        self.assertEqual(
+            (stock_root / "modules.load").read_text(encoding="utf-8").splitlines(),
+            ["zsmalloc.ko", "zram.ko", "panel_event_notifier.ko"],
+        )
+        self.assertFalse((stock_root / "oplus_bsp_hybridswap_zram.ko").exists())
+
+        hyb_root = self.base / "hybridswap-root"
+        with patch.object(native_modules, "_module_info", side_effect=meta):
+            hyb = native_modules.stage_native_modules(
+                repository=self.base,
+                target="findx3",
+                artifact_dirs=[self.artifacts],
+                module_root=hyb_root,
+                kernel_release="5.15.197-o-g4cbd4a6bb0b0",
+                kernel_image=self.image,
+                feature_overrides={"OPLUS_FEATURE_HYBRIDSWAP": "yes"},
+            )
+        self.assertTrue(hyb["validation"]["ok"])
+        self.assertEqual(
+            (hyb_root / "modules.load").read_text(encoding="utf-8").splitlines(),
+            ["zsmalloc.ko", "panel_event_notifier.ko", "oplus_bsp_hybridswap_zram.ko"],
+        )
+        self.assertEqual(
+            (hyb_root / "modules.dep").read_text(encoding="utf-8"),
+            "zsmalloc.ko:\n"
+            "panel_event_notifier.ko:\n"
+            "oplus_bsp_hybridswap_zram.ko: panel_event_notifier.ko zsmalloc.ko\n",
+        )
+        self.assertFalse((hyb_root / "zram.ko").exists())
+
+        # Reject any board configuration that re-introduces zram.ko alongside hybridswap.
+        (self.base / "boards/findx3/modules.boot.extra").write_text("zram.ko\n", encoding="utf-8")
+        conflict = module_manifest.resolve_board_modules(
+            self.base, "findx3", "boot",
+            feature_overrides={"OPLUS_FEATURE_HYBRIDSWAP": "yes"},
+        )
+        self.assertTrue(
+            any(issue["code"] == "mutually_exclusive_board_modules" for issue in conflict["issues"])
+        )
+
+    def test_repo_boards_resolve_hybridswap_and_zram_opt(self) -> None:
+        for target in ("findx3", "kebab"):
+            stock_boot = module_manifest.resolve_board_modules(REPO_ROOT, target, "boot")
+            self.assertEqual(stock_boot["issues"], [])
+            self.assertIn("zram.ko", stock_boot["modules"])
+            self.assertNotIn("oplus_bsp_hybridswap_zram.ko", stock_boot["modules"])
+
+            hyb_boot = module_manifest.resolve_board_modules(
+                REPO_ROOT, target, "boot",
+                feature_overrides={"OPLUS_FEATURE_HYBRIDSWAP": "yes"},
+            )
+            self.assertEqual(hyb_boot["issues"], [])
+            self.assertNotIn("zram.ko", hyb_boot["modules"])
+            self.assertIn("oplus_bsp_hybridswap_zram.ko", hyb_boot["modules"])
+            self.assertLess(
+                hyb_boot["modules"].index("zsmalloc.ko"),
+                hyb_boot["modules"].index("oplus_bsp_hybridswap_zram.ko"),
+            )
+            self.assertLess(
+                hyb_boot["modules"].index("panel_event_notifier.ko"),
+                hyb_boot["modules"].index("oplus_bsp_hybridswap_zram.ko"),
+            )
+
+            vendor = module_manifest.resolve_board_modules(REPO_ROOT, target, "vendor")
+            self.assertEqual(vendor["issues"], [])
+            self.assertIn("oplus_bsp_zram_opt.ko", vendor["modules"])
+            self.assertLess(
+                vendor["modules"].index("oplus_bsp_mm_osvelte.ko"),
+                vendor["modules"].index("oplus_bsp_zram_opt.ko"),
+            )
+            self.assertLess(
+                vendor["modules"].index("oplus_bsp_sched_assist.ko"),
+                vendor["modules"].index("oplus_bsp_zram_opt.ko"),
+            )
 
 
 if __name__ == "__main__":

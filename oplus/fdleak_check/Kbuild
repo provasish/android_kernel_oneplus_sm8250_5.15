@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS FD Leak Check (SM8550 5.15 donor) for SM8250 5.15.
+# Non-panicking kretprobe on get_unused_fd_flags + /proc/fdleak_detect.
+# Tracks per-tgid state internally instead of ots->fdleak_flag because live
+# oplus_bsp_sched_assist.ko is built without CONFIG_OPLUS_FEATURE_FDLEAK_CHECK.
+
+ccflags-y += -I$(src)
+
+obj-m += oplus_fdleak_check.o

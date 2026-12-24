@@ -18,6 +18,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
+#include <linux/qti_power_supply.h>
 #include <linux/slab.h>
 #include <linux/timer.h>
 #include <linux/workqueue.h>
@@ -146,12 +147,16 @@ struct oplus_rk826_dev {
 	bool adapter_model_pending;
 	bool normalchg_disabled;
 	bool w_soc_temp_to_mcu;
+	bool need_adapter_reset;
+	bool adapter_reset_tried;
 	int pre_ret_info;
 	int ramp_lvl;
 	int volt_taper_lvl;
 	u8 vlow_streak;
 	u8 unplug_debounce;
 	unsigned long unplug_since_jiffies;
+	unsigned long float_seen_jiffies;
+	unsigned long vooc_wait_since_jiffies;
 	u8 last_rx_data;
 	u8 last_adapter_id;
 	int last_ret_info;
@@ -823,6 +828,9 @@ static void rk826_fastchg_work_fn(struct work_struct *work)
 		rk->vlow_streak = 0;
 		rk->unplug_debounce = 0;
 		rk->normalchg_disabled = false;
+		rk->need_adapter_reset = false;
+		rk->adapter_reset_tried = false;
+		rk->vooc_wait_since_jiffies = 0;
 		rk->adapter_model_pending = (rk->vooc_version >= 5);
 		g_oplus_chg.allow_i2c_reading = false;
 		oplus_bms_set_allow_reading(false);
@@ -1053,6 +1061,41 @@ out:
 	mutex_unlock(&rk->proto_lock);
 }
 
+static void rk826_reset_adapter_locked(struct oplus_rk826_dev *rk,
+				       const char *reason)
+{
+	int mp_vbus = 0;
+
+	dev_info(rk->dev, "rk826: resetting adapter via MP2650 suspend (%s)\n",
+		 reason);
+	rk826_hw_disengage_locked(rk);
+	rk->need_adapter_reset = false;
+	rk->adapter_reset_tried = true;
+	rk->vooc_wait_since_jiffies = 0;
+
+	/*
+	 * Stock 4.19 oplus_chg_reset_adapter_work(): suspend MP2650 (~1.2s)
+	 * so adapter load drops near 0 mA and a SuperVOOC adapter resets its
+	 * handshake state machine for a fresh 0x52 probe without unplugging.
+	 */
+	oplus_mp2650_suspend_charger(true);
+	msleep(1200);
+	oplus_mp2650_suspend_charger(false);
+	msleep(100);
+
+	if (g_oplus_chg.mp2650_ready)
+		mp_vbus = oplus_mp2650_get_vbus_mv();
+
+	if (oplus_chg_is_charging_allowed() && !g_oplus_chg.otg_active &&
+	    mp_vbus >= 2500) {
+		oplus_mp2650_enable_charging(true);
+		rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
+		rk826_reset_mcu(rk);
+		rk826_eint_register(rk);
+		rk->vooc_wait_since_jiffies = jiffies;
+	}
+}
+
 void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 {
 	struct oplus_rk826_dev *rk = g_rk826;
@@ -1100,23 +1143,47 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 			g_oplus_chg.sv_to_normal = false;
 			g_oplus_chg.sv_to_warm = false;
 			g_oplus_chg.sv_dummy_started = false;
+			rk->last_adapter_id = 0;
 		}
+		rk->float_seen_jiffies = 0;
+		rk->need_adapter_reset = false;
+		rk->adapter_reset_tried = false;
+		rk->vooc_wait_since_jiffies = 0;
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
 	rk->unplug_debounce = 0;
 	rk->unplug_since_jiffies = 0;
 
-	/* Never disrupt PC USB (SDP) data connection */
-	if (t->pc_port_online || t->usb_type == POWER_SUPPLY_TYPE_USB) {
+	/* Never disrupt PC USB (SDP / CDP / Type-C PD-SDP) data connection */
+	if (t->pc_port_online || t->pd_sdp ||
+	    t->usb_type == POWER_SUPPLY_TYPE_USB ||
+	    t->usb_type == POWER_SUPPLY_TYPE_USB_CDP ||
+	    t->usb_real_type == POWER_SUPPLY_TYPE_USB ||
+	    t->usb_real_type == POWER_SUPPLY_TYPE_USB_CDP) {
 		if (rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
 			rk826_exit_fastchg_locked(rk, "pc_usb_sdp", false, false, false, false);
+		rk->float_seen_jiffies = 0;
+		rk->need_adapter_reset = false;
+		rk->adapter_reset_tried = false;
+		rk->vooc_wait_since_jiffies = 0;
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
 
 	/* Already in VOOC/SuperVOOC mode */
 	if (rk->switch_mode == OPLUS_SWITCH_VOOC_MODE) {
+		if (!g_oplus_chg.sv_active && !g_oplus_chg.sv_ing &&
+		    !g_oplus_chg.sv_transition_keep &&
+		    oplus_chg_is_charging_allowed() &&
+		    rk->last_adapter_id != 0 && !rk->adapter_reset_tried) {
+			if (!rk->vooc_wait_since_jiffies)
+				rk->vooc_wait_since_jiffies = jiffies;
+			else if (time_after_eq(jiffies,
+					       rk->vooc_wait_since_jiffies +
+					       msecs_to_jiffies(6000)))
+				rk826_reset_adapter_locked(rk, "vooc_wait_timeout");
+		}
 		mutex_unlock(&rk->proto_lock);
 		return;
 	}
@@ -1130,12 +1197,30 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		return;
 	}
 
+	/*
+	 * Give non-PD FLOAT ports a short grace period so PC USB enumeration
+	 * can upgrade FLOAT -> SDP before RK826 takes over D+/D-.
+	 */
+	if (t->usb_real_type == QTI_POWER_SUPPLY_TYPE_USB_FLOAT && !t->pd_active) {
+		if (!rk->float_seen_jiffies)
+			rk->float_seen_jiffies = jiffies;
+		if (time_before(jiffies, rk->float_seen_jiffies + msecs_to_jiffies(1500))) {
+			mutex_unlock(&rk->proto_lock);
+			return;
+		}
+	} else {
+		rk->float_seen_jiffies = 0;
+	}
+
 	eligible = t->valid &&
 		   oplus_chg_is_charging_allowed() &&
+		   !t->pd_sdp &&
 		   !g_oplus_chg.sv_to_normal &&
 		   !g_oplus_chg.sv_to_warm &&
+		   t->usb_vbus_mv < 7500 &&
 		   (t->usb_type == POWER_SUPPLY_TYPE_USB_DCP ||
-		    t->usb_type == POWER_SUPPLY_TYPE_USB_PD) &&
+		    t->usb_type == POWER_SUPPLY_TYPE_USB_PD ||
+		    t->usb_real_type == QTI_POWER_SUPPLY_TYPE_USB_FLOAT) &&
 		   t->temp_deci >= rk->low_temp &&
 		   t->temp_deci < rk->high_temp &&
 		   t->soc >= rk->low_soc &&
@@ -1143,13 +1228,19 @@ void oplus_rk826_evaluate_switch(const struct oplus_chg_telemetry *t)
 		   t->vpack_mv < (OPLUS_VFLOAT_NORMAL_MV * OPLUS_CELL_COUNT);
 
 	if (eligible) {
-		dev_info(rk->dev,
-			 "rk826: switching D+/D- to VOOC mode (type=%d soc=%d temp=%d vpack=%dmV dummy=%d)\n",
-			 t->usb_type, t->soc, t->temp_deci, t->vpack_mv,
-			 g_oplus_chg.sv_dummy_started ? 1 : 0);
-		rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
-		rk826_reset_mcu(rk);
-		rk826_eint_register(rk);
+		if (rk->need_adapter_reset) {
+			rk826_reset_adapter_locked(rk, "inhibit_release");
+		} else {
+			dev_info(rk->dev,
+				 "rk826: switching D+/D- to VOOC mode (type=%d real=%d pd=%d pd_sdp=%d soc=%d temp=%d vpack=%dmV dummy=%d)\n",
+				 t->usb_type, t->usb_real_type, t->pd_active, t->pd_sdp ? 1 : 0,
+				 t->soc, t->temp_deci, t->vpack_mv,
+				 g_oplus_chg.sv_dummy_started ? 1 : 0);
+			rk826_set_switch_mode(rk, OPLUS_SWITCH_VOOC_MODE);
+			rk826_reset_mcu(rk);
+			rk826_eint_register(rk);
+			rk->vooc_wait_since_jiffies = jiffies;
+		}
 	}
 
 	mutex_unlock(&rk->proto_lock);
@@ -1169,9 +1260,12 @@ void oplus_rk826_abort_fastchg(const char *reason)
 
 	mutex_lock(&rk->proto_lock);
 	if (keep_transition) {
-		if (g_oplus_chg.sv_active ||
-		    rk->switch_mode == OPLUS_SWITCH_VOOC_MODE)
+		if (g_oplus_chg.sv_active || g_oplus_chg.sv_ing ||
+		    rk->switch_mode == OPLUS_SWITCH_VOOC_MODE) {
+			rk->need_adapter_reset = true;
+			rk->adapter_reset_tried = false;
 			rk826_exit_fastchg_locked(rk, reason, false, false, false, true);
+		}
 	} else if (g_oplus_chg.sv_active || g_oplus_chg.sv_transition_keep ||
 		   rk->switch_mode == OPLUS_SWITCH_VOOC_MODE) {
 		rk826_exit_fastchg_locked(rk, reason, false, false, false, false);

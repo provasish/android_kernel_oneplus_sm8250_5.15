@@ -9,6 +9,7 @@
  * Copyright (C) 2019 Texas Instruments Incorporated - http://www.ti.com/
  *	Andrew F. Davis <afd@ti.com>
  */
+#include <linux/atomic.h>
 #include <linux/cma.h>
 #include <linux/delay.h>
 #include <linux/sched/signal.h>
@@ -642,63 +643,92 @@ struct ion_heap_query {
 #define ION_SYSTEM_HEAP_ID	25
 #define ION_HEAP_TYPE_SYSTEM	0U
 
+enum qsee_ion_ext_heap {
+	QSEE_ION_HEAP_SYSTEM = 0,
+	QSEE_ION_HEAP_SYSTEM_UNCACHED,
+	QSEE_ION_HEAP_SECURE_CDSP,
+	QSEE_ION_HEAP_NR,
+};
+
+static const char * const qsee_ion_ext_heap_names[QSEE_ION_HEAP_NR] = {
+	[QSEE_ION_HEAP_SYSTEM] = "qcom,system",
+	[QSEE_ION_HEAP_SYSTEM_UNCACHED] = "qcom,system-uncached",
+	[QSEE_ION_HEAP_SECURE_CDSP] = "qcom,secure-cdsp",
+};
+
+static struct dma_heap *qsee_ion_ext_heaps[QSEE_ION_HEAP_NR];
+
+/*
+ * External dma-buf heaps (qcom,system*, qcom,secure-cdsp) are registered by
+ * qcom_dma_heaps.ko / qcom_dma_heap_probe.ko after qseecom.ko loads. Cache
+ * handles lazily on first successful lookup so hot allocations avoid taking
+ * dma-heap's global heap_list_lock, without negative-caching NULL.
+ */
+static struct dma_heap *qsee_ion_get_heap(enum qsee_ion_ext_heap id)
+{
+	struct dma_heap *heap, *prev;
+
+	heap = smp_load_acquire(&qsee_ion_ext_heaps[id]);
+	if (likely(heap))
+		return heap;
+
+	heap = dma_heap_find(qsee_ion_ext_heap_names[id]);
+	if (!heap)
+		return NULL;
+
+	prev = cmpxchg_release(&qsee_ion_ext_heaps[id], NULL, heap);
+	if (unlikely(prev)) {
+		dma_heap_put(heap);
+		return prev;
+	}
+	return heap;
+}
+
+static void qsee_ion_put_heaps(void)
+{
+	int i;
+
+	for (i = 0; i < QSEE_ION_HEAP_NR; i++) {
+		struct dma_heap *heap = xchg(&qsee_ion_ext_heaps[i], NULL);
+
+		if (heap)
+			dma_heap_put(heap);
+	}
+}
+
 static struct dma_buf *qsee_ion_cdsp_allocate(unsigned long size)
 {
-	struct dma_heap *heap;
-	struct dma_buf *buf;
+	struct dma_heap *heap = qsee_ion_get_heap(QSEE_ION_HEAP_SECURE_CDSP);
 
-	heap = dma_heap_find("qcom,secure-cdsp");
 	if (!heap)
 		return ERR_PTR(-ENODEV);
 
-	buf = dma_heap_buffer_alloc(heap, size, O_RDWR, 0);
-	dma_heap_put(heap);
-	return buf;
+	return dma_heap_buffer_alloc(heap, size, O_RDWR, 0);
 }
 
 static bool qsee_ion_cdsp_heap_present(void)
 {
-	struct dma_heap *heap;
-
-	heap = dma_heap_find("qcom,secure-cdsp");
-	if (!heap)
-		return false;
-	dma_heap_put(heap);
-	return true;
+	return qsee_ion_get_heap(QSEE_ION_HEAP_SECURE_CDSP) != NULL;
 }
 
 static struct dma_buf *qsee_ion_system_allocate(unsigned long size,
 						unsigned int flags)
 {
-	const char *name = (flags & ION_FLAG_CACHED) ?
-			   "qcom,system" : "qcom,system-uncached";
-	struct dma_heap *heap;
-	struct dma_buf *buf;
+	enum qsee_ion_ext_heap id = (flags & ION_FLAG_CACHED) ?
+				    QSEE_ION_HEAP_SYSTEM :
+				    QSEE_ION_HEAP_SYSTEM_UNCACHED;
+	struct dma_heap *heap = qsee_ion_get_heap(id);
 
-	heap = dma_heap_find(name);
 	if (!heap)
 		return ERR_PTR(-ENODEV);
 
-	buf = dma_heap_buffer_alloc(heap, size, O_RDWR, 0);
-	dma_heap_put(heap);
-	return buf;
+	return dma_heap_buffer_alloc(heap, size, O_RDWR, 0);
 }
 
 static bool qsee_ion_system_heap_present(void)
 {
-	struct dma_heap *heap;
-
-	heap = dma_heap_find("qcom,system");
-	if (heap) {
-		dma_heap_put(heap);
-		return true;
-	}
-	heap = dma_heap_find("qcom,system-uncached");
-	if (heap) {
-		dma_heap_put(heap);
-		return true;
-	}
-	return false;
+	return qsee_ion_get_heap(QSEE_ION_HEAP_SYSTEM) ||
+	       qsee_ion_get_heap(QSEE_ION_HEAP_SYSTEM_UNCACHED);
 }
 
 static long qsee_ion_allocate(void __user *argp)
@@ -760,7 +790,6 @@ static long qsee_ion_allocate(void __user *argp)
 			buf = ERR_PTR(-ENOMEM);
 			continue;
 		}
-		chosen = region->ion_name;
 		buf = cma_heap_allocate(region->heap, size, O_RDWR,
 					data.flags & ION_FLAG_CACHED);
 		if (!IS_ERR(buf) || PTR_ERR(buf) == -EINTR)
@@ -770,9 +799,6 @@ static long qsee_ion_allocate(void __user *argp)
 		return PTR_ERR(buf);
 
 got_buf:
-	pr_info_ratelimited("qsee_ion_allocate: mask=%#x flags=%#x size=%lu heap=%s\n",
-			    data.heap_id_mask, data.flags, size,
-			    chosen ?: "?");
 	fd = get_unused_fd_flags(O_CLOEXEC);
 	if (fd < 0) {
 		dma_buf_put(buf);
@@ -895,4 +921,5 @@ int qseecom_ion_register(void)
 void qseecom_ion_unregister(void)
 {
 	misc_deregister(&qsee_ion_dev);
+	qsee_ion_put_heaps();
 }

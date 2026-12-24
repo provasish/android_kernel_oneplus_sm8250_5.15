@@ -7,7 +7,19 @@
 # Per-device hardware cohorts are gated by property:ro.boot.prjname=<id>
 # (bootloader_prop, readable by vendor_init).
 
-service sm8250_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix sm8250_pdc_wakeup sm8250_sleep_stats nxp-nci oplus_nfc horae_shell_temp oplus_bsp_mm_osvelte oplus_bsp_midas oplus_procs_load oplus_freqqos_monitor oplus_bsp_task_cpustats oplus_bsp_sched_assist oplus_schedinfo oplus_bsp_task_load oplus_bsp_frame_boost ua_cpu_ioctl task_overload game_opt oplus_binder_strategy oplus_locking_strategy oplus_bsp_task_sched oplus_bsp_qos_sched oplus_bsp_kswapd_opt oplus_bsp_dynamic_readahead
+service sm8250_input_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 buildvariant oplusboot oplus_project oplus_bsp_fw_update oplus_fp_common goodix_optical_fp oplus_bsp_tp_custom oplus_bsp_tp_comon oplus_bsp_tp_syna_comnon oplus_bsp_tp_tcm_oncell qpnp_power_on msm_geni_serial oplus_sensor rq_stats smp2p_sleepstate sm8250_bt_wakeup_fix sm8250_pdc_wakeup sm8250_sleep_stats nxp-nci oplus_nfc horae_shell_temp oplus_bsp_mm_osvelte oplus_bsp_midas oplus_procs_load oplus_freqqos_monitor oplus_bsp_task_cpustats oplus_bsp_sched_assist oplus_schedinfo oplus_bsp_task_load oplus_bsp_frame_boost ua_cpu_ioctl task_overload game_opt oplus_binder_strategy oplus_locking_strategy oplus_bsp_task_sched oplus_bsp_qos_sched oplus_bsp_kswapd_opt oplus_bsp_dynamic_readahead crypto_zstdn oplus_bsp_zram_opt oplus_bsp_memleak_detect oplus_bsp_sigkill_diagnosis init_watchdog oplus_data_module oplus_network_linkpower_module
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+# OPLUS network & Wi-Fi enhancements
+service sm8250_oplus_net_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 oplus_connectivity_sla oplus_connectivity_routerboost oplus_wificapcenter oplus_dns_hook oplus_score oplus_game_first oplus_vnet oplus_networks_tuning oplus_app_monitor oplus_qr_scan oplus_stats_calc
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+# OPLUS memory reclaim, CPUFreq/EAS chain & DFR diagnostics
+service sm8250_oplus_opt_modules /vendor/bin/vendor_modprobe.sh -a -d /vendor/lib/modules/5.15 oplus_bsp_kshrink_slabd oplus_bsp_mapped_protect oplus_bsp_kshrink_lruvecd oplus_bsp_pcppages_opt oplus_bsp_abort_mm_opt oplus_bsp_proactive_compact oplus_bsp_uxmem_opt oplus_bsp_look_around oplus_bsp_eas_opt oplus_omrg cpufreq_bouncing cpufreq_effiency cpufreq_health cpufreq_uag oplus_bsp_waker_identify oplus_fdleak_check oplus_freeze_debug oplus_stability_helper
     disabled
     oneshot
     seclabel u:r:vendor_modprobe:s0
@@ -64,6 +76,8 @@ service sm8250_s2idle_wlan_fix /vendor/bin/vendor_modprobe.sh -d /vendor/lib/mod
 
 on post-fs
     exec_start sm8250_input_modules
+    exec_start sm8250_oplus_net_modules
+    exec_start sm8250_oplus_opt_modules
     exec_start sm8250_cnss_modules
     exec_start sm8250_modem_esoc
     # MHI must be registered before ESOC_PWR_ON enumerates 0002:01:00.0.
@@ -129,7 +143,7 @@ on post-fs-data
 # qrtr_mhi modules must tolerate QCRIL starting before AMSS, so this file
 # carries no qcrild/IMS sequencing.
 
-# Stage 6: shutdown-time cpuidle deep-state gate (zero standby cost, 5.15 only)
+# Shutdown-time cpuidle deep-state gate (zero standby cost, 5.15 only)
 # Runs via vendor_qti_init_shell because vendor_init lacks file write on
 # sysfs_devices_system_cpu under Enforcing.
 on property:sys.shutdown.requested=*

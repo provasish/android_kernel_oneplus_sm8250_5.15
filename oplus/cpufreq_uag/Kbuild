@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS UAG CPUFreq Governor (SM8550 5.15 donor) for SM8250 5.15.
+# Builds cpufreq_uag.ko ONLY (ua_cpu_ioctl.ko is already in oplus/ua_cpu_ioctl/).
+#
+# CRITICAL SM8250 adaptations:
+# - CONFIG_OPLUS_UAG_AMU_AWARE is intentionally DISABLED (stall_util_cal.c excluded):
+#   SM8250 Cortex-A77/A55 does NOT implement ARMv8.4 AMU hardware even though
+#   CONFIG_ARM64_AMU_EXTN=y in the GKI .config.
+# - CONFIG_OPLUS_UAG_SOFT_LIMIT is intentionally DISABLED:
+#   arch_set_thermal_pressure is not exported in vmlinux.symvers.
+# - CONFIG_CPU_FREQ_DEFAULT_GOV_UAG is NOT set: loading cpufreq_uag.ko only
+#   registers the "uag" governor without switching away from "walt".
+
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) \
+	-I$(src) \
+	-I$(src)/../eas_opt \
+	-I$(src)/../oplus_omrg \
+	-I$(src)/../cpufreq_bouncing \
+	-I$(src)/../cpufreq_effiency \
+	-I$(src)/../cpufreq_health \
+	-I$(src)/../sched_assist \
+	-I$(src)/../frame_boost \
+	-DCONFIG_OPLUS_CPU_FREQ_GOV_UAG_MODULE=1 \
+	-DCONFIG_UAG_NONLINEAR_FREQ_CTL=1 \
+	-DCONFIG_OPLUS_UAG_USE_TL=1 \
+	-DCONFIG_OPLUS_MULTI_LV_TL=1 \
+	-DCONFIG_OPLUS_FEATURE_TOUCH_BOOST=1 \
+	-DCONFIG_OPLUS_FEATURE_EAS_OPT_MODULE=1 \
+	-DCONFIG_OPLUS_FEATURE_FAKE_CAP_MODULE=1 \
+	-DCONFIG_OPLUS_CPUFREQ_IOWAIT_PROTECT_MODULE=1 \
+	-DCONFIG_OPLUS_OMRG_MODULE=1 \
+	-DCONFIG_OPLUS_FEATURE_GKI_CPUFREQ_BOUNCING_MODULE=1 \
+	-DCONFIG_OPLUS_FEATURE_SUGOV_POWER_EFFIENCY_MODULE=1 \
+	-DCONFIG_OPLUS_FEATURE_OCH_MODULE=1
+
+obj-m += cpufreq_uag.o
+cpufreq_uag-y := \
+	cpufreq_uag_main.o \
+	nonlinear_opp_cap.o \
+	touch_boost.o

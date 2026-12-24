@@ -801,6 +801,9 @@ EXPORT_SYMBOL_GPL(oplus_bms_get_cached_snapshot);
 static atomic_t g_bms_sv_active = ATOMIC_INIT(0);
 static atomic_t g_bms_chg_vbus_mv = ATOMIC_INIT(0);
 static atomic_t g_bms_chg_inhibit = ATOMIC_INIT(0);
+static atomic_t g_bms_usb_real_type = ATOMIC_INIT(0);
+static atomic_t g_bms_usb_pd_active = ATOMIC_INIT(0);
+static atomic_t g_bms_usb_pd_sdp = ATOMIC_INIT(0);
 
 void oplus_bms_set_fastchg_state(bool sv_active, int chg_vbus_mv)
 {
@@ -829,6 +832,25 @@ bool oplus_bms_get_chg_inhibit(void)
 	return atomic_read(&g_bms_chg_inhibit) != 0;
 }
 EXPORT_SYMBOL_GPL(oplus_bms_get_chg_inhibit);
+
+void oplus_bms_set_usb_source(int real_type, int pd_active, bool pd_sdp)
+{
+	atomic_set(&g_bms_usb_real_type, real_type);
+	atomic_set(&g_bms_usb_pd_active, pd_active);
+	atomic_set(&g_bms_usb_pd_sdp, pd_sdp ? 1 : 0);
+}
+EXPORT_SYMBOL_GPL(oplus_bms_set_usb_source);
+
+void oplus_bms_get_usb_source(int *real_type, int *pd_active, bool *pd_sdp)
+{
+	if (real_type)
+		*real_type = atomic_read(&g_bms_usb_real_type);
+	if (pd_active)
+		*pd_active = atomic_read(&g_bms_usb_pd_active);
+	if (pd_sdp)
+		*pd_sdp = atomic_read(&g_bms_usb_pd_sdp) != 0;
+}
+EXPORT_SYMBOL_GPL(oplus_bms_get_usb_source);
 
 static int oplus_bms_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {

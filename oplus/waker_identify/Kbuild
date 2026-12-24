@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Waker Identify (SM8550 5.15 donor) for SM8250 5.15.
+# Non-panicking /proc/waker_identify/* wakeup-chain tracer.
+
+ccflags-y += \
+	-I$(srctree) \
+	-I$(srctree)/kernel/sched \
+	-I$(src)
+
+obj-m += oplus_bsp_waker_identify.o
+oplus_bsp_waker_identify-y := waker_identify.o

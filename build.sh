@@ -45,6 +45,7 @@ Environment overrides:
   OPLUS_TARGET, KDIR (verified core O= output), MODULES_OUT, CLANG_PATH,
   KERNEL_OUT, JOBS, DTC, CPP, FDTOVERLAY, STOCK_DIR, DTB_OUT_DIR, MIGRATION_DIR
   OPLUS_FEATURE_SELINUX_ENFORCING, OPLUS_FEATURE_KSU, OPLUS_FEATURE_KMSG_WB
+  OPLUS_FEATURE_HYBRIDSWAP
   OPLUS_FEATURE_TOUCH_SYNA, OPLUS_FEATURE_TOUCH_SEC, OPLUS_FEATURE_TOUCH_FOCAL
   OPLUS_FEATURE_CHG_2S_65W, OPLUS_FEATURE_CHG_1S_30W, OPLUS_FEATURE_WIRELESS_CHG
   OPLUS_FEATURE_TRI_STATE_KEY, OPLUS_FEATURE_PM8008
@@ -499,6 +500,7 @@ cmd_modules() {
 	resolved_subdirs="$(make --no-print-directory -C "$source_copy/oplus" \
 		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
 		OPLUS_FEATURE_KMSG_WB="${OPLUS_FEATURE_KMSG_WB:-yes}" \
+		OPLUS_FEATURE_HYBRIDSWAP="${OPLUS_FEATURE_HYBRIDSWAP:-no}" \
 		OPLUS_MODULES="$normalized_modules" print-subdirs)"
 	local subdir_arr=()
 	read -r -a subdir_arr <<< "$resolved_subdirs"
@@ -565,6 +567,7 @@ EOF
 		KDIR="$kdir" CORE_SRC="$ROOT_DIR" OUT_MODS="$artifacts" \
 		OPLUS_TARGET="$target" OPLUS_PROJECT_ID="$project_id" \
 		OPLUS_FEATURE_KMSG_WB="${OPLUS_FEATURE_KMSG_WB:-yes}" \
+		OPLUS_FEATURE_HYBRIDSWAP="${OPLUS_FEATURE_HYBRIDSWAP:-no}" \
 		OPLUS_MODULES="${subdir_arr[*]}" \
 		EXTRA_SYMVERS="$extra_symvers_joined" \
 		ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -918,6 +921,7 @@ cmd_pack_boot() {
 	local dtb_report_was_explicit=0
 	local dtc="${DTC:-}"
 	local validate_only=0
+	local native_modules=0
 	local enforcing="${OPLUS_FEATURE_SELINUX_ENFORCING:-yes}"
 	local extra_pack_args=()
 	while [[ $# -gt 0 ]]; do
@@ -943,7 +947,7 @@ cmd_pack_boot() {
 			esac
 			shift 2
 			;;
-		--llvm-strip|--bootconfig-profile|--cmdline-extra|--ksuinit|--kernelsu-ko|--vmlinux-symvers|--vendor-modules-dir|--allow-crc-mismatch)
+		--llvm-strip|--bootconfig-profile|--cmdline-extra|--ksuinit|--kernelsu-ko|--vmlinux-symvers|--vendor-modules-dir|--allow-crc-mismatch|--feature)
 			if [[ $# -lt 2 ]]; then
 				echo "error: $1 requires a value" >&2
 				return 2
@@ -951,7 +955,8 @@ cmd_pack_boot() {
 			extra_pack_args+=("$1" "$2")
 			shift 2
 			;;
-		--strip-debug|--ksu-lkm|--native-modules) extra_pack_args+=("$1"); shift ;;
+		--strip-debug|--ksu-lkm) extra_pack_args+=("$1"); shift ;;
+		--native-modules) native_modules=1; extra_pack_args+=("$1"); shift ;;
 		--validate-only) validate_only=1; shift ;;
 		*) echo "error: unknown pack-boot argument: $1" >&2; return 2 ;;
 		esac
@@ -1055,6 +1060,9 @@ cmd_pack_boot() {
 		dtc="${KDIR:-$ROOT_DIR/out/core}/scripts/dtc/dtc"
 	fi
 	if [[ -n "$dtc" ]]; then pack_args+=(--dtc "$dtc"); fi
+	if [[ "$native_modules" -eq 1 && -n "${OPLUS_FEATURE_HYBRIDSWAP:-}" ]]; then
+		pack_args+=(--feature "hybridswap=${OPLUS_FEATURE_HYBRIDSWAP}")
+	fi
 	if [[ "${#extra_pack_args[@]}" -gt 0 ]]; then pack_args+=("${extra_pack_args[@]}"); fi
 	python3 -B "${pack_args[@]}"
 }
@@ -1069,7 +1077,11 @@ modules)       cmd_modules "$@" ;;
 qcom-modules)  cmd_qcom_modules "$@" ;;
 stage-boot-modules)
 	target="$(require_explicit_target)" || exit $?
-	python3 -B "$ROOT_DIR/tools/sm8250/native_modules.py" stage "$@" --target "$target"
+	extra_feature_args=()
+	if [[ -n "${OPLUS_FEATURE_HYBRIDSWAP:-}" ]]; then
+		extra_feature_args+=(--feature "hybridswap=${OPLUS_FEATURE_HYBRIDSWAP}")
+	fi
+	python3 -B "$ROOT_DIR/tools/sm8250/native_modules.py" stage "${extra_feature_args[@]}" "$@" --target "$target"
 	;;
 dtb)           cmd_dtb "$@" ;;
 extract-stock) cmd_extract_stock "$@" ;;

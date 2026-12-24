@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Wi-Fi CapCenter (SM8550 5.15 donor) for SM8250 5.15.
+# Out-of-tree standalone Kbuild; no relative vendor/oplus paths.
+
+ccflags-y += -I$(src) -Wno-unused-variable -Wno-unused-function
+
+obj-m += oplus_wificapcenter.o

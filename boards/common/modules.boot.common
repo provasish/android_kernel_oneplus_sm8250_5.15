@@ -91,6 +91,8 @@ refgen.ko
 qcom_llcc_pmu.ko
 qcom-pmu-lib.ko
 qcom-cpufreq-hw.ko
+memlat.ko
+bwmon.ko
 sched-walt.ko
 msm_performance.ko
 rq_stats.ko

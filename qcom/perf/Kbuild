@@ -10,6 +10,8 @@ ccflags-y += -I$(src) \
 	-DCONFIG_QCOM_LLCC_PMU_MODULE=1 \
 	-DCONFIG_QCOM_PMU_LIB_MODULE=1 \
 	-DCONFIG_QCOM_DCVS_MODULE=1 \
+	-DCONFIG_QCOM_MEMLAT_MODULE=1 \
+	-DCONFIG_QCOM_BWMON_MODULE=1 \
 	-DCONFIG_SCHED_WALT_MODULE=1 \
 	-DCONFIG_MSM_PERFORMANCE_MODULE=1 \
 	-DCONFIG_THERMAL_TSENS_LEGACY_MODULE=1
@@ -46,6 +48,9 @@ qcom-pmu-lib-y := pmu_lib.o
 
 obj-m += qcom-dcvs.o
 qcom-dcvs-y := dcvs.o dcvs_icc.o dcvs_epss.o dcvs_cpufreq.o trace-dcvs.o
+
+obj-m += memlat.o
+obj-m += bwmon.o
 
 obj-m += sched-walt.o
 sched-walt-y := \

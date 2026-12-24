@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS kshrink_slabd (SM8550 5.15 donor) for SM8250 5.15.
+# Exports should_shrink_async() and hooks android_vh_shrink_slab_bypass
+# (preserving any pre-set *bypass = true from hybridswap_zram).
+
+ccflags-y += -I$(srctree)
+
+obj-m += oplus_bsp_kshrink_slabd.o
+oplus_bsp_kshrink_slabd-y := kshrink_slabd.o

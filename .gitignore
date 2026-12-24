@@ -172,3 +172,4 @@ sphinx_*/
 *.zip
 *.log
 *.trace
+tools/sm8250/__pycache__/

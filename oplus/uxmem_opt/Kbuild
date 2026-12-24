@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS uxmem_opt (SM8550 5.15 donor) for SM8250 5.15.
+# Loaded in vendor post-fs after oplus_bsp_mm_osvelte.ko and oplus_bsp_sched_assist.ko.
+
+include $(src)/../sched_assist/oplus_sched_flags.mk
+
+ccflags-y += $(OPLUS_SCHED_CCFLAGS) \
+	-I$(srctree)/mm \
+	-I$(src)/../mm_osvelte \
+	-I$(src)/../sched_assist \
+	-I$(src)/../sched_info \
+	-DCONFIG_OPLUS_FEATURE_MM_OSVELTE_MODULE=1
+
+obj-m += oplus_bsp_uxmem_opt.o
+oplus_bsp_uxmem_opt-y := uxmem_opt.o

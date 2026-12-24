@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Stability Helper (SM8550 5.15 donor) for SM8250 5.15.
+# Non-panicking signal-sender diagnostic hook on android_vh_do_send_sig_info.
+
+obj-m += oplus_stability_helper.o
