@@ -88,6 +88,16 @@ esac
 G=(git -c safe.directory='*' -C "$ROOT")
 "${G[@]}" rev-parse HEAD >/dev/null || die "$ROOT is not a git checkout"
 
+### KernelSU changes, only in place during the build
+KSU_PATCH=$HERE/kernelsu-init-rules.diff
+ksu_patch() { patch -s -p1 -d "$ROOT/KernelSU" "$@" -i "$KSU_PATCH"; }
+ksu_patch -R -f --dry-run >/dev/null 2>&1 && ksu_patch -R # left by a killed run
+ksu_patch -f --dry-run >/dev/null || die "$KSU_PATCH does not apply"
+trap 'ksu_patch -R -f || echo "error: could not undo $KSU_PATCH" >&2' EXIT
+ksu_patch
+# do not call the kernel "dirty" because of it
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=submodule.KernelSU.ignore GIT_CONFIG_VALUE_0=dirty
+
 ### output directory
 marker=$OUT/.rmx3371-build
 if [ -d "$OUT" ] && [ ! -e "$marker" ] && [ -n "$(ls -A "$OUT")" ]; then

@@ -1,0 +1,29 @@
+Stop ROM services that can not work here, and start the storage helper,
+without relying on the installed root app.
+
+--- a/kernel/runtime/ksud_integration.c
++++ b/kernel/runtime/ksud_integration.c
+@@ -48,6 +48,23 @@
+     "on property:sys.boot_completed=1\n"
+     "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " boot-completed\n"
+     "\n"
++    // el-diablo: these ROM services can not work on this kernel and restart for
++    // ever. Four exits before the boot is complete make Android undo a staged
++    // Play system update and reboot twice, so stop them at the first exit.
++    "on property:init.svc.vendor.ss_ramdump=restarting\n"
++    "    stop vendor.ss_ramdump\n"
++    "\n"
++    "on property:init.svc.vl53l1_daemon_main=restarting\n"
++    "    stop vl53l1_daemon_main\n"
++    "\n"
++    "on property:init.svc.vendor.dataqti=restarting\n"
++    "    stop vendor.dataqti\n"
++    "\n"
++    // ksud skips all scripts when its version does not match the kernel; the
++    // helper runs once per boot, whoever starts it first
++    "on property:sys.boot_completed=1\n"
++    "    exec_background u:r:" KERNEL_SU_DOMAIN ":s0 root -- /system/bin/sh /data/adb/service.d/load_cam.sh wait\n"
++    "\n"
+     "\n";
+ // clang-format on
+ 
