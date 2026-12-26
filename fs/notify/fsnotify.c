@@ -434,6 +434,7 @@ static unsigned int fsnotify_iter_select_report_types(
 		return 0;
 
 	/* Set the report mask for marks from same group as max prio group */
+	iter_info->current_group = max_prio_group;
 	iter_info->report_mask = 0;
 	fsnotify_foreach_obj_type(type) {
 		mark = iter_info->marks[type];
