@@ -139,6 +139,9 @@ kernel_config() { # variant
 	data = ("\n".join(names) + "\n").encode()
 	if hashlib.sha256(data).hexdigest() != kmi.EXPECTED_SHA256:
 	    sys.exit("error: the exported symbol list changed")
+	# new names of listed functions since 5.15.227, used by our modules
+	names += ["netif_napi_add_weight", "timer_delete", "timer_delete_sync"]
+	data = ("\n".join(sorted(set(names))) + "\n").encode()
 	if not out.exists() or out.read_bytes() != data:
 	    out.write_bytes(data)
 	EOF
@@ -168,6 +171,9 @@ build_core() { # variant
 	# KernelSU looks for the installed headers when its Makefile is read
 	quiet "$OUT/log/headers-$1.log" make -C "$ROOT" O="$o" "${MK[@]}" -j"$jobs" headers
 	quiet "$OUT/log/core-$1.log" make -C "$ROOT" O="$o" "${MK[@]}" -j"$jobs" Image modules
+	# when the exported symbol list changed, the first run recompiles the
+	# exporting files too late for its own link of vmlinux
+	quiet "$OUT/log/core-$1.2.log" make -C "$ROOT" O="$o" "${MK[@]}" -j"$jobs" Image modules
 	case "$(cat "$o/include/config/kernel.release")" in
 	*El-Diablo*) ;;
 	*) die "the kernel release must contain El-Diablo, the helper scripts look for it" ;;
@@ -250,7 +256,10 @@ build_modules() { # variant
 		rm -rf "${SRC:?}"
 	fi
 	mkdir -p "$SRC"
-	"${G[@]}" ls-files -z -- OplusKernelEnvConfig.mk boards oplus qcom net/wireless |
+	# leave out files that are deleted but not committed yet
+	local paths=(OplusKernelEnvConfig.mk boards oplus qcom net/wireless)
+	LC_ALL=C comm -z -23 <("${G[@]}" ls-files -z -- "${paths[@]}" | LC_ALL=C sort -zu) \
+		<("${G[@]}" ls-files -dz -- "${paths[@]}" | LC_ALL=C sort -zu) |
 		tar -C "$ROOT" --null -T - -cf - | tar -C "$SRC" -xf -
 	cat "$KO/vmlinux.symvers" "$KO/include/generated/autoconf.h" > "$OUT/src.core"
 
